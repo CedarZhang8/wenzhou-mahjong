@@ -238,6 +238,24 @@ function option(
     ...(meldIndex === undefined ? {} : { meldIndex }),
   };
 }
+// One representative for each printed-face multiset; equal physical copies are interchangeable.
+function faceChoices(tiles: Tile[], count: number): Tile[][] {
+  const groups = [...new Set(tiles.map((t) => t.kind))].map((k) =>
+    tiles.filter((t) => t.kind === k),
+  );
+  const out: Tile[][] = [];
+  const visit = (index: number, left: number, chosen: Tile[]) => {
+    if (left === 0) {
+      out.push(chosen);
+      return;
+    }
+    if (index === groups.length) return;
+    for (let n = 0; n <= Math.min(left, groups[index].length); n++)
+      visit(index + 1, left - n, [...chosen, ...groups[index].slice(0, n)]);
+  };
+  visit(0, count, []);
+  return out;
+}
 function responseOptions(
   g: GameState,
   seat: number,
@@ -253,9 +271,9 @@ function responseOptions(
   const hand = g.hands[seat],
     kind = naturalKind(tile.kind, g.wild);
   const same = hand.filter((t) => naturalKind(t.kind, g.wild) === kind);
-  if (same.length >= 2) out.push(option("pung", same.slice(0, 2)));
+  for (const tiles of faceChoices(same, 2)) out.push(option("pung", tiles));
   if (same.length >= 3 && g.events.length < 120)
-    out.push(option("kong", same.slice(0, 3)));
+    for (const tiles of faceChoices(same, 3)) out.push(option("kong", tiles));
   if (seat === (source + 1) % g.hands.length && kind[0] !== "z") {
     const rank = Number(kind[1]);
     for (
@@ -266,10 +284,14 @@ function responseOptions(
       const needed = [start, start + 1, start + 2]
         .filter((v) => v !== rank)
         .map((v) => kind[0] + v);
-      const tiles = needed.map((k) =>
-        hand.find((t) => naturalKind(t.kind, g.wild) === k),
+      const choices = needed.map((k) =>
+        faceChoices(
+          hand.filter((t) => naturalKind(t.kind, g.wild) === k),
+          1,
+        ),
       );
-      if (tiles.every(Boolean)) out.push(option("chow", tiles as Tile[]));
+      for (const a of choices[0])
+        for (const b of choices[1]) out.push(option("chow", [...a, ...b]));
     }
   }
   return out;
@@ -289,16 +311,18 @@ export function availableActions(g: GameState, seat: number): ActionOption[] {
   const kinds = new Set(hand.map((t) => naturalKind(t.kind, g.wild)));
   for (const k of kinds) {
     const same = hand.filter((t) => naturalKind(t.kind, g.wild) === k);
-    if (same.length >= 4) out.push(option("concealedKong", same.slice(0, 4)));
+    for (const tiles of faceChoices(same, 4))
+      out.push(option("concealedKong", tiles));
   }
   g.melds[seat].forEach((meld, i) => {
     if (meld.type === "pung") {
-      const t = hand.find(
+      const matching = hand.filter(
         (t) =>
           naturalKind(t.kind, g.wild) ===
           naturalKind(meld.tiles[0].kind, g.wild),
       );
-      if (t) out.push(option("addedKong", [t], i));
+      for (const tiles of faceChoices(matching, 1))
+        out.push(option("addedKong", tiles, i));
     }
   });
   return out;

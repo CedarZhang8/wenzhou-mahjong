@@ -78,6 +78,12 @@ export async function verifyAudit(
       if (!Array.isArray(a.actions) || a.actions.length > 5000)
         throw Error("缺少行动记录");
       const game = startGame(m);
+      if (
+        receipt.indicator &&
+        (JSON.stringify(receipt.indicator) !== JSON.stringify(game.indicator) ||
+          receipt.wild !== game.wild)
+      )
+        throw Error("展示的财神指示牌与固定牌墙不一致");
       const owners = new Map<string, Set<string>>();
       const observe = () =>
         game.hands.forEach((hand, seat) => {

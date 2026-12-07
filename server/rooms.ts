@@ -320,6 +320,11 @@ export class RoomService {
           !game.pending || r.players.every((p) => p.connection),
           "有人离线，响应已暂停",
         );
+        if (game.pending && r.round!.responseClock!.remainingMs <= 0) {
+          this.drainResponses(r);
+          this.persist(r);
+          throw Error("响应时间已结束，未选择的操作已自动过");
+        }
         act(game, r.round!.manifest!, p.seat, {
           type: "choose",
           optionId: cmd.optionId,

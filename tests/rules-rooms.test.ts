@@ -41,6 +41,9 @@ function setup(n: 3 | 4 = 3) {
     store,
     sessions,
     send,
+    elapse(ms: number) {
+      now += ms;
+    },
     advance(ms: number) {
       now += ms;
       service.tick();
@@ -246,6 +249,47 @@ test("legacy free-layout room migrates to a row preserving left-to-right order a
     );
     assert.ok(restored.hand.every((t) => t.z === 8 && t.angle === 0));
     assert.equal(restored.commitment, commitment);
+  } finally {
+    x.cleanup();
+  }
+});
+
+test("expired response cannot overturn an on-time win before the timer tick", () => {
+  const x = setup();
+  try {
+    open(x);
+    const raw = x.store.loadAll()[0] as any,
+      g = raw.round.game;
+    g.wild = "p9";
+    g.hands[0] = ["z2", "m1"].map((kind, i) => ({ kind, id: "source" + i }));
+    const wait = "m1 m2 m3 m4 m5 m6 p1 p2 p3 s1 s2 s3 z1 z1 z1 z2".split(" ");
+    g.hands[1] = wait.map((kind, i) => ({ kind, id: "b" + i }));
+    g.hands[2] = wait.map((kind, i) => ({ kind, id: "c" + i }));
+    raw.players.forEach(
+      (p: any, i: number) =>
+        (p.hand = g.hands[i].map((t: any, j: number) => ({
+          ...t,
+          x: j * 0.94,
+          z: 8,
+          angle: 0,
+        }))),
+    );
+    x.store.save(raw);
+    x.restart();
+    x.sessions.forEach((s, i) => x.service.attach(s, "r" + i));
+    const seats = x.sessions
+      .slice()
+      .sort(
+        (a, b) =>
+          x.service.view(a).players.find((p) => p.id === a.playerId)!.seat -
+          x.service.view(b).players.find((p) => p.id === b.playerId)!.seat,
+      );
+    x.send(seats[0], "discard", { tileId: "source0", x: 0, z: 0, angle: 0 });
+    x.elapse(5000);
+    x.send(seats[2], "choose", { optionId: "win" });
+    x.elapse(5001);
+    assert.throws(() => x.send(seats[1], "choose", { optionId: "win" }));
+    assert.equal(x.service.view(seats[0]).game!.settlement!.winner, 2);
   } finally {
     x.cleanup();
   }

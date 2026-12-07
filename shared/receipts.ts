@@ -8,6 +8,8 @@ export type Receipt = {
   observed?: (Tile & { ownerId: string })[];
   drawn?: number;
   luckyDice?: [number, number] | null;
+  indicator?: { tile: Tile; position: number } | null;
+  wild?: string | null;
 };
 export function observeReceipt(
   previous: Receipt | null,
@@ -33,6 +35,12 @@ export function observeReceipt(
     JSON.stringify(previous.luckyDice) !== JSON.stringify(s.game?.luckyDice)
   )
     throw Error("财神骰子发生变化");
+  if (
+    previous?.indicator &&
+    (JSON.stringify(previous.indicator) !== JSON.stringify(s.game?.indicator) ||
+      previous.wild !== s.game?.wild)
+  )
+    throw Error("展示的财神指示牌发生变化");
   const observed = new Map((previous?.observed ?? []).map((t) => [t.id, t]));
   for (const t of [
     ...s.hand.map((t) => ({ ...t, ownerId: s.myId })),
@@ -58,6 +66,8 @@ export function observeReceipt(
     commitment: s.commitment,
     seats,
     luckyDice: s.game?.luckyDice,
+    indicator: s.game?.indicator ? structuredClone(s.game.indicator) : null,
+    wild: s.game?.wild,
     dice: s.dice,
     cut: s.cut,
     observed: [...observed.values()],

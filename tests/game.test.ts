@@ -170,3 +170,95 @@ test("terminal audit replays claims and tail draws and rejects tampering", async
   changed.manifest.luckyDice![0] = (changed.manifest.luckyDice![0] % 6) + 1;
   assert.equal((await verifyAudit(changed, receipt)).valid, false);
 });
+
+test("meld choices preserve choice between a wild and its white substitute", () => {
+  const x = setup();
+  x.g.wild = "m2";
+  x.g.hands[0] = tiles("m1 p3");
+  x.g.hands[1] = tiles("m2 z7 m3", "b");
+  act(x.g, x.m, 0, { type: "discard", tileId: "t0" });
+  const chows = availableActions(x.g, 1).filter((o) => o.type === "chow");
+  assert.equal(chows.length, 2);
+  assert.ok(
+    chows.some((o) => o.kinds.includes("z7") && !o.kinds.includes("m2")),
+  );
+  const y = setup();
+  y.g.wild = "m2";
+  y.g.hands[0] = tiles("m2 p3");
+  y.g.hands[1] = tiles("m2 m2 z7 z7 z7 m3", "b");
+  act(y.g, y.m, 0, { type: "discard", tileId: "t0" });
+  assert.equal(
+    availableActions(y.g, 1).filter((o) => o.type === "pung").length,
+    3,
+  );
+  assert.equal(
+    availableActions(y.g, 1).filter((o) => o.type === "kong").length,
+    3,
+  );
+  const z = setup();
+  z.g.wild = "m2";
+  z.g.hands[0] = tiles("m2 m2 z7 z7 z7 z7");
+  assert.equal(
+    availableActions(z.g, 0).filter((o) => o.type === "concealedKong").length,
+    3,
+  );
+  z.g.melds[0] = [
+    { type: "pung", tiles: tiles("m2 m2 z7", "k"), from: 1, concealed: false },
+  ];
+  assert.equal(
+    availableActions(z.g, 0).filter((o) => o.type === "addedKong").length,
+    2,
+  );
+});
+test("audit binds shown indicator position, tile and displayed wild, including continuity", async () => {
+  const { observeReceipt } = await import("../shared/receipts.js");
+  const { verifyAudit } = await import("../shared/audit.js");
+  const { hashManifest } = await import("../server/fairness.js");
+  const x = setup();
+  const s: any = {
+    roundId: x.m.roundId,
+    commitment: hashManifest(x.m),
+    players: x.m.seats.map((id, seat) => ({ id, seat })),
+    myId: "p0",
+    hand: [],
+    publicTiles: [],
+    remaining: 128 - x.g.events.length,
+    dice: x.m.dice,
+    cut: x.g.cut,
+    game: {
+      melds: [],
+      luckyDice: x.m.luckyDice,
+      indicator: x.g.indicator,
+      wild: x.g.wild,
+    },
+  };
+  const receipt = observeReceipt(null, s)!;
+  const bad = structuredClone(s);
+  bad.game.indicator.tile = x.m.wall.find(
+    (t) => t.kind !== x.g.wild && !x.g.events.some((e) => e.tileId === t.id),
+  )!;
+  bad.game.wild = bad.game.indicator.tile.kind;
+  const forged = observeReceipt(null, bad)!;
+  const audit = {
+    status: "abandoned" as const,
+    manifest: x.m,
+    commitment: s.commitment,
+    cut: x.g.cut,
+    events: x.g.events,
+    actions: x.g.actions,
+  };
+  assert.equal((await verifyAudit(audit, forged)).valid, false);
+  assert.throws(() => observeReceipt(receipt, bad));
+  const pos = structuredClone(s);
+  pos.game.indicator.position = (pos.game.indicator.position + 1) % 128;
+  assert.equal(
+    (await verifyAudit(audit, observeReceipt(null, pos))).valid,
+    false,
+  );
+  const name = structuredClone(s);
+  name.game.wild = "invalid";
+  assert.equal(
+    (await verifyAudit(audit, observeReceipt(null, name))).valid,
+    false,
+  );
+});
