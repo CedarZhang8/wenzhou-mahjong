@@ -60,4 +60,27 @@ export function resolveTiles<T extends Pose & { id: string }>(
       }
   }
   tiles.forEach((t) => constrain(t, bounds));
+  // Boundary projection may undo a separating impulse. Place unresolved bodies
+  // at the nearest free bounded pose, preserving the actively held tile.
+  const settled: T[] = [];
+  for (const tile of [...tiles].sort(
+    (a, b) => Number(b.id === pinned) - Number(a.id === pinned),
+  )) {
+    if (settled.some((t) => overlap(tile, t, width, height))) {
+      let best: { x: number; z: number; distance: number } | null = null;
+      for (let x = bounds.minX; x <= bounds.maxX; x += 0.2)
+        for (let z = bounds.minZ; z <= bounds.maxZ; z += 0.2) {
+          const distance = (x - tile.x) ** 2 + (z - tile.z) ** 2;
+          if (best && distance >= best.distance) continue;
+          const candidate = { ...tile, x, z };
+          if (settled.every((t) => !overlap(candidate, t, width, height)))
+            best = { x, z, distance };
+        }
+      if (best) {
+        tile.x = best.x;
+        tile.z = best.z;
+      }
+    }
+    settled.push(tile);
+  }
 }

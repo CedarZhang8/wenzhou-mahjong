@@ -9,15 +9,20 @@ export function AuditPanel({
   snapshot: Snapshot;
   onClose: () => void;
 }) {
+  const receipt = snapshot.roundId
+    ? JSON.parse(
+        localStorage.getItem(`oujian.receipt.${snapshot.roundId}`) || "null",
+      )
+    : null;
   const [result, setResult] = useState("");
   useEffect(() => {
     if (snapshot.audit)
-      verifyAudit(snapshot.audit).then((r) => setResult(r.message));
+      verifyAudit(snapshot.audit, receipt).then((r) => setResult(r.message));
   }, [snapshot.audit]);
   const download = () => {
     if (!snapshot.audit) return;
     const url = URL.createObjectURL(
-      new Blob([JSON.stringify(snapshot.audit, null, 2)], {
+      new Blob([JSON.stringify({ audit: snapshot.audit, receipt }, null, 2)], {
         type: "application/json",
       }),
     );

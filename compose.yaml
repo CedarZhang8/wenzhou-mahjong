@@ -1,0 +1,12 @@
+services:
+  mahjong:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - mahjong-data:/app/data
+    stop_grace_period: 30s
+volumes:
+  mahjong-data:

@@ -33,7 +33,14 @@ export async function createApp(options: {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "same-origin");
     res.setHeader("Cache-Control", "no-store");
-    const url = new URL(req.url ?? "/", "http://local");
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://local");
+    } catch {
+      res.writeHead(400);
+      res.end();
+      return;
+    }
     if (url.pathname === "/api/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true, version: "0.1.0" }));
@@ -213,7 +220,16 @@ export async function createApp(options: {
               : e instanceof Error
                 ? e.message
                 : "操作失败";
-        send(p, { type: "error", message, requestId, fatal: !p.session });
+        send(p, {
+          type: "error",
+          message,
+          requestId,
+          fatal: !p.session,
+          code:
+            e instanceof Error && "code" in e && e.code === "RESUME_REJECTED"
+              ? "RESUME_REJECTED"
+              : undefined,
+        });
       }
     });
     socket.on("close", () => {

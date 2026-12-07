@@ -1,3 +1,4 @@
+import type { Receipt } from "./receipts.js";
 import {
   canonicalManifest,
   wallCut,
@@ -6,8 +7,15 @@ import {
 } from "./protocol.js";
 export async function verifyAudit(
   a: Audit,
+  receipt: Receipt | null,
 ): Promise<{ valid: boolean; message: string }> {
   try {
+    if (!receipt) throw Error("缺少本机保存的局前承诺，无法验证");
+    if (
+      receipt.roundId !== a.manifest.roundId ||
+      receipt.commitment !== a.commitment
+    )
+      throw Error("校验记录与本机局前承诺不一致");
     const bytes = new TextEncoder().encode(canonicalManifest(a.manifest));
     const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
     const hash = Array.from(new Uint8Array(digest), (b) =>
@@ -35,6 +43,29 @@ export async function verifyAudit(
     )
       throw Error("骰子点数无效");
     if (a.cut !== wallCut(m.dice, 0, 128)) throw Error("切口与骰子不一致");
+    if (
+      receipt.seats &&
+      JSON.stringify(receipt.seats) !== JSON.stringify(m.seats)
+    )
+      throw Error("座位与局前记录不一致");
+    if (
+      receipt.dice &&
+      (JSON.stringify(receipt.dice) !== JSON.stringify(m.dice) ||
+        receipt.cut !== a.cut)
+    )
+      throw Error("骰子与本机记录不一致");
+    if (a.events.length < (receipt.drawn ?? 0)) throw Error("拿牌记录被截断");
+    for (const tile of receipt.observed ?? []) {
+      const actual = m.wall.find((t) => t.id === tile.id);
+      const event = a.events.find((e) => e.tileId === tile.id);
+      if (
+        !actual ||
+        actual.kind !== tile.kind ||
+        !event ||
+        m.seats[event.seat] !== tile.ownerId
+      )
+        throw Error("已见牌与拿牌记录不一致");
+    }
     const dealt = m.seats.length * 16 + 1;
     if (
       !["exhausted", "abandoned"].includes(a.status) ||

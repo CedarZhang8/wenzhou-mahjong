@@ -25,33 +25,33 @@
 ### Task 1: Fixed wall, dice and room model
 Files: shared/protocol.ts, shared/audit.ts, server/fairness.ts, server/rooms.ts, server/store.ts, server/physics.ts; tests/fairness.test.ts, tests/rooms.test.ts, tests/physics.test.ts.
 Interfaces: prepareMaterial(count): Material; buildWall(material): Tile[]; commitment(manifest): string; RoomService.command(identity,command): void; view(room,playerId): Snapshot; Store.save(room), loadAll().
-- [ ] Write failing tests for 128 unique physical tiles, 3/4 dealing, immutable wall across draws, repeat roll idempotency, hidden-information projection, one-hour expiry/reset/restart, owner-only movement and collision bounds.
-- [ ] Run `npm test`; observe missing-module/behavior failures.
-- [ ] Implement persistent random preparation, seat rolls, commitment acknowledgement, opening dice/cut, hands, sequential practice turns, room lifecycle and planar tile collisions.
-- [ ] Run `npm test`; all cases pass; commit.
+- [x] Write failing tests for 128 unique physical tiles, 3/4 dealing, immutable wall across draws, repeat roll idempotency, hidden-information projection, one-hour expiry/reset/restart, owner-only movement and collision bounds.
+- [x] Run `npm test`; observe missing-module/behavior failures.
+- [x] Implement persistent random preparation, seat rolls, commitment acknowledgement, opening dice/cut, hands, sequential practice turns, room lifecycle and planar tile collisions.
+- [x] Run `npm test`; all cases pass; commit.
 
 ### Task 2: WebSocket transport and runnable service
 Files: server/app.ts, server/index.ts, tests/socket.test.ts, package.json, tsconfig*.json, vite.config.ts.
 Interfaces: createApp({dbPath,port,host}): {server,service,close}; JSON envelopes with requestId, token/session and strict commands; individualized snapshots.
-- [ ] Write failing integration test for actual three clients create/join/ready/roll/drag/resume, no private leakage, old socket replacement, invalid message and auth rejection.
-- [ ] Run the new integration test and verify failure.
-- [ ] Implement heartbeat, origin/payload/rate limits, transactional snapshot persistence, private broadcast, SPA serving and health endpoint.
-- [ ] Run unit and integration suites and TypeScript check; commit.
+- [x] Write failing integration test for actual three clients create/join/ready/roll/drag/resume, no private leakage, old socket replacement, invalid message and auth rejection.
+- [x] Run the new integration test and verify failure.
+- [x] Implement heartbeat, origin/payload/rate limits, transactional snapshot persistence, private broadcast, SPA serving and health endpoint.
+- [x] Run unit and integration suites and TypeScript check; commit.
 
 ### Task 3: 3D client and interaction
 Files: client/App.tsx, client/useRoom.ts, client/TableScene.ts, client/TableView.tsx, client/styles.css, client/tiles.ts, client/components/*; public/tiles/*; tests/browser.spec.ts.
 Interfaces: TableView(snapshot,onCommand); pointer ownership per tile; drag hand layout and public tile commands; automatic commitment receipt; error/toast and reconnection states.
-- [ ] Add browser acceptance scenarios for create/join, room link, dice preparation, manual drag persistence and touch cancel; run to see missing app failures.
-- [ ] Implement generated concept tokens, lobby overlay, table geometry/materials, real tile art, seat names, pending/dealt/dice states and audit drawer. Use procedural tabletop geometry as explicitly permitted by user; no fake game state.
-- [ ] Run real browser multi-context workflow, desktop and iPad viewport; compare concept/render via view_image; fix interaction and visual defects.
-- [ ] Run full suite/build; commit.
+- [x] Add browser acceptance scenarios for create/join, room link, dice preparation, manual drag persistence and touch cancel; run to see missing app failures.
+- [x] Implement generated concept tokens, lobby overlay, table geometry/materials, real tile art, seat names, pending/dealt/dice states and audit drawer. Use procedural tabletop geometry as explicitly permitted by user; no fake game state.
+- [x] Run real browser multi-context workflow, desktop and iPad viewport; compare concept/render via view_image; fix interaction and visual defects.
+- [x] Run full suite/build; commit.
 
 ### Task 4: Delivery and review
 Files: README.md, Dockerfile, compose.yaml, .github/workflows/ci.yml, docs/verification.md.
-- [ ] Document start/build/deploy commands, foundation limitations, storage and backups; write healthcheck and persistence volume configuration.
-- [ ] Fresh review of final branch; fix consequential findings with regression tests.
-- [ ] Run tests, typecheck, build, browser acceptance; record evidence and honest physical-iPad limitation.
-- [ ] Push branch and create draft PR for review; keep app running locally and report URL.
+- [x] Document start/build/deploy commands, foundation limitations, storage and backups; write healthcheck and persistence volume configuration.
+- [x] Fresh review of final branch; fix consequential findings with regression tests.
+- [x] Run tests, typecheck, build, browser acceptance; record evidence and honest physical-iPad limitation.
+- [x] Push branch and create draft PR for review; keep app running locally and report URL.
 
 ## Implementation ledger
 - Ruling: execute inline without another permission gate; user explicitly authorized development. Use one fresh final reviewer.
@@ -59,3 +59,8 @@ Files: README.md, Dockerfile, compose.yaml, .github/workflows/ci.yml, docs/verif
 - Ruling: no special win types or scoring in this milestone. Practice discard/automatic draw ends at eight remaining tiles, reveals audit, and allows unanimous readiness for another deal.
 - Visual spec: docs/design/table-concept.png. Palette #152322, felt #28594f, walnut #563d2d, ivory #f4ebd8, muted brass #d8bb80. System Chinese sans-serif; quiet full-table layout. Code-drawn 3D furniture and texture are user-authorized; CC0 tile assets supply faithful glyphs. Invented concept players and red/green dragons are replaced by actual room state and configured deck.
 - Tasks 1/2: implemented. 11 unit/integration tests passed after observing initial missing-module failures; TypeScript checks passed. Real WebSocket test covers three-player preparation and private deal, invalid input and replacement connection. More recovery/expiry edge cases will be added before final review.
+
+- Tasks 1–3: completed and exercised with 3 and 4 real WebSocket browser contexts, native pointer drag and CDP multi-touch, reload and interrupted-gesture recovery. Observed initial missing implementation failures, then verified passing behavior. Actual visual review is recorded in docs/verification.md.
+- Final reviewer: foundation_code_review, one independent review. All 12 consequential findings addressed; regression coverage added for atomic persistence, hidden-wall access, original receipt binding, command context, reconnect and collision boundaries. No deferred win/scoring work was added.
+- Delivery: Node production startup, Docker/Compose persistence and healthcheck, GitHub CI, README and scope limitations supplied. Docker and physical iPad remain explicitly unverified; no server credentials were supplied for public deployment.
+- Plan ruling: omit a second permission/merge menu because branch publication and a reviewable draft PR are already authorized; retain the implementation worktree for continued development.

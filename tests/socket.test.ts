@@ -11,7 +11,20 @@ async function client(url: string) {
     ws,
     messages,
     send(msg: any) {
-      ws.send(JSON.stringify({ requestId: crypto.randomUUID(), ...msg }));
+      const snapshot = messages
+        .filter((m) => m.type === "snapshot")
+        .at(-1)?.snapshot;
+      const context = ["create", "join", "resume"].includes(msg.type)
+        ? {}
+        : {
+            roundId: snapshot?.roundId ?? null,
+            ...(msg.type === "discard"
+              ? { turnIndex: snapshot.turnIndex }
+              : {}),
+          };
+      ws.send(
+        JSON.stringify({ requestId: crypto.randomUUID(), ...context, ...msg }),
+      );
     },
     async until(fn: (m: any) => boolean) {
       for (let n = 0; n < 150; n++) {

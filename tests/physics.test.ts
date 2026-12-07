@@ -15,3 +15,19 @@ test("dragged tile pushes neighboring tile and all tiles stay within table bound
     assert.ok(Math.abs(t.z) <= 4.5);
   }
 });
+test("coincident tiles at a maximum corner separate inward without crossing boundaries", () => {
+  for (const [bounds, height] of [
+    [{ minX: -8.2, maxX: 8.2, minZ: 6.1, maxZ: 8.1 }, 0.48],
+    [PUBLIC_BOUNDS, 1.18],
+  ] as const) {
+    const tiles = [
+      { id: "pinned", x: bounds.maxX, z: bounds.maxZ, angle: 0 },
+      { id: "free", x: bounds.maxX, z: bounds.maxZ, angle: 0 },
+    ];
+    resolveTiles(tiles, bounds, 0.86, height, "pinned");
+    assert.ok(
+      Math.abs(tiles[1].x - tiles[0].x) >= 0.85 ||
+        Math.abs(tiles[1].z - tiles[0].z) >= height - 0.01,
+    );
+  }
+});

@@ -8,7 +8,10 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:5173",
     viewport: { width: 1440, height: 960 },
-    launchOptions: { channel: "chrome", args: ["--enable-unsafe-swiftshader"] },
+    launchOptions: {
+      ...(process.env.CI ? {} : { channel: "chrome" }),
+      args: ["--enable-unsafe-swiftshader"],
+    },
   },
   webServer: {
     command: "npm run dev",

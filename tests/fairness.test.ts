@@ -57,7 +57,15 @@ test("audit binds wall AND dice; changed card, salt, cut or draw event fails", a
     events: result.events,
     status: "abandoned" as const,
   };
-  assert.equal((await verifyAudit(audit)).valid, true);
+  assert.equal(
+    (
+      await verifyAudit(audit, {
+        roundId: manifest.roundId,
+        commitment: hashManifest(manifest),
+      })
+    ).valid,
+    true,
+  );
   for (const change of [
     (a: any) => (a.manifest.dice[0] = (a.manifest.dice[0] % 6) + 1),
     (a: any) => (a.manifest.salt += "x"),
@@ -66,7 +74,11 @@ test("audit binds wall AND dice; changed card, salt, cut or draw event fails", a
   ]) {
     const copy = structuredClone(audit);
     change(copy);
-    assert.equal((await verifyAudit(copy)).valid, false);
+    assert.equal(
+      (await verifyAudit(copy, { roundId: manifest.roundId, commitment: hash }))
+        .valid,
+      false,
+    );
   }
 });
 test("all dice outcomes produce valid upper-layer cut in a fixed four-sided wall", () => {
@@ -91,7 +103,15 @@ test("a terminal practice audit cannot hide draws by truncating its event list",
     events,
     status: "exhausted" as const,
   };
-  assert.equal((await verifyAudit(audit)).valid, false);
+  assert.equal(
+    (
+      await verifyAudit(audit, {
+        roundId: manifest.roundId,
+        commitment: hashManifest(manifest),
+      })
+    ).valid,
+    false,
+  );
 });
 test("an abandoned, never-opened wall can still be audited without exposing it mid-round", async () => {
   const m = prepareMaterial(),
@@ -104,5 +124,69 @@ test("an abandoned, never-opened wall can still be audited without exposing it m
     events: [],
     status: "abandoned" as const,
   };
-  assert.equal((await verifyAudit(audit)).valid, true);
+  assert.equal(
+    (
+      await verifyAudit(audit, {
+        roundId: manifest.roundId,
+        commitment: hashManifest(manifest),
+      })
+    ).valid,
+    true,
+  );
+});
+test("an internally valid replacement audit fails against the original pinned receipt", async () => {
+  const a = makeManifest("original", ["a", "b", "c"], prepareMaterial()),
+    b = makeManifest("replacement", ["a", "b", "c"], prepareMaterial());
+  const cut = cutOffset(b.dice, 0, 128);
+  const audit = {
+    manifest: b,
+    commitment: hashManifest(b),
+    cut,
+    events: deal(b.wall, cut, 3).events,
+    status: "abandoned" as const,
+  };
+  assert.equal(
+    (
+      await verifyAudit(audit, {
+        roundId: a.roundId,
+        commitment: hashManifest(a),
+      } as any)
+    ).valid,
+    false,
+  );
+});
+test("audit checks saved observed cards, seats, dice and minimum draw count", async () => {
+  const manifest = makeManifest("observed", ["a", "b", "c"], prepareMaterial()),
+    commitment = hashManifest(manifest),
+    cut = cutOffset(manifest.dice, 0, 128),
+    { events, hands } = deal(manifest.wall, cut, 3);
+  const audit = {
+    manifest,
+    commitment,
+    cut,
+    events,
+    status: "abandoned" as const,
+  };
+  const receipt = {
+    roundId: manifest.roundId,
+    commitment,
+    seats: manifest.seats,
+    dice: manifest.dice,
+    cut,
+    drawn: 49,
+    observed: hands[0].map((t) => ({ ...t, ownerId: "a" })),
+  };
+  assert.equal((await verifyAudit(audit, receipt)).valid, true);
+  for (const change of [
+    (r: any) => (r.observed[0].kind = "wrong"),
+    (r: any) => (r.observed[0].ownerId = "b"),
+    (r: any) => r.drawn++,
+    (r: any) => r.seats.reverse(),
+    (r: any) => r.cut++,
+  ]) {
+    const bad = structuredClone(receipt);
+    change(bad);
+    assert.equal((await verifyAudit(audit, bad)).valid, false);
+  }
+  assert.equal((await verifyAudit(audit, null)).valid, false);
 });

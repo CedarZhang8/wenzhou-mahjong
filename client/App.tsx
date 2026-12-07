@@ -162,6 +162,7 @@ export default function App() {
       <div className="table-stage">
         <TableView
           snapshot={s}
+          active={canAct}
           send={(c) => {
             if (canAct) room.send(c);
           }}

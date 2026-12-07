@@ -93,12 +93,16 @@ export class RoomService {
       r.players.some((p) => p.id === s.playerId),
       "座位凭证无效",
     );
-    return r;
+    return structuredClone(r);
   }
   private persist(r: Room) {
     r.version++;
-    this.rooms.set(r.id, r);
-    this.store.save(r);
+    this.store.transaction(() => {
+      this.store.save(r);
+      if (r.phase === "exhausted")
+        this.archive(r, "牌墙剩余 8 张，理牌体验结束");
+    });
+    this.rooms.set(r.id, structuredClone(r));
     this.onChange(r.id);
   }
   private findToken(token: string) {
@@ -164,7 +168,9 @@ export class RoomService {
       );
       return existing;
     }
-    const r = [...this.rooms.values()].find((r) => r.code === code);
+    const r = structuredClone(
+      [...this.rooms.values()].find((r) => r.code === code),
+    );
     assert(r, "没有找到这个房间");
     assert(
       r.phase === "lobby" && r.players.length < r.capacity,
@@ -192,7 +198,10 @@ export class RoomService {
   resume(token: string) {
     this.tick();
     const s = this.findToken(token);
-    assert(s, "房间已解散，或恢复凭证已失效");
+    if (!s)
+      throw Object.assign(new Error("房间已解散，或恢复凭证已失效"), {
+        code: "RESUME_REJECTED",
+      });
     return s;
   }
   attach(s: Session, connectionId: string) {
@@ -205,11 +214,12 @@ export class RoomService {
     r.allOfflineSince = null;
     if (r.phase === "playing" && r.pendingDraw && p.seat === r.turnSeat)
       this.draw(r);
+    this.advanceReady(r);
     this.persist(r);
     return old;
   }
   detach(s: Session, connectionId: string) {
-    const r = this.rooms.get(s.roomId);
+    const r = structuredClone(this.rooms.get(s.roomId));
     if (!r) return;
     const p = r.players.find((p) => p.id === s.playerId);
     if (!p || p.connection !== connectionId) return;
@@ -219,11 +229,12 @@ export class RoomService {
     this.persist(r);
   }
   heartbeat(s: Session, connectionId: string) {
-    const r = this.rooms.get(s.roomId),
+    const r = structuredClone(this.rooms.get(s.roomId)),
       p = r?.players.find((p) => p.id === s.playerId);
     if (r && p?.connection === connectionId) {
       p.leaseUntil = this.now() + LEASE;
       this.store.save(r);
+      this.rooms.set(r.id, r);
     }
   }
   active(s: Session, id: string) {
@@ -237,6 +248,7 @@ export class RoomService {
     const current = this.get(s);
     const key = s.playerId + ":" + cmd.requestId;
     if (current.seen.includes(key)) return;
+    assert(cmd.roundId === (current.round?.id ?? null), "操作所属牌局已结束");
     const r = structuredClone(current);
     const p = r.players.find((p) => p.id === s.playerId)!;
     assert(p.connection, "请重连后再操作");
@@ -244,13 +256,7 @@ export class RoomService {
       case "ready": {
         assert(r.phase === "lobby" || r.phase === "exhausted", "本局已经开始");
         p.ready = !p.ready;
-        if (
-          r.players.length === r.capacity &&
-          r.players.every((p) => p.ready && p.connection)
-        ) {
-          if (r.phase === "lobby") r.phase = "seating";
-          else this.prepare(r);
-        }
+        this.advanceReady(r);
         break;
       }
       case "seatRoll": {
@@ -328,6 +334,7 @@ export class RoomService {
         break;
       }
       case "discard": {
+        assert(cmd.turnIndex === r.publicTiles.length, "此出牌操作已过期");
         assert(
           r.phase === "playing" && r.turnSeat === p.seat && !r.pendingDraw,
           "还没有轮到你出牌",
@@ -348,7 +355,8 @@ export class RoomService {
         resolveTiles(r.publicTiles, PUBLIC_BOUNDS, 0.86, 1.18, tile.id);
         r.turnSeat = (r.turnSeat + 1) % r.capacity;
         r.pendingDraw = true;
-        if (r.players[r.turnSeat].connection) this.draw(r);
+        if (128 - r.round!.head <= 8 || r.players[r.turnSeat].connection)
+          this.draw(r);
         break;
       }
       case "movePublic": {
@@ -370,6 +378,16 @@ export class RoomService {
       Math.abs(x) <= PUBLIC_BOUNDS.maxX && Math.abs(z) <= PUBLIC_BOUNDS.maxZ,
       "请放到牌桌中央",
     );
+  }
+  private advanceReady(r: Room) {
+    if (
+      (r.phase === "lobby" || r.phase === "exhausted") &&
+      r.players.length === r.capacity &&
+      r.players.every((p) => p.ready && p.connection)
+    ) {
+      if (r.phase === "lobby") r.phase = "seating";
+      else this.prepare(r);
+    }
   }
   private prepare(r: Room) {
     r.roundNumber++;
@@ -411,7 +429,6 @@ export class RoomService {
       r.phase = "exhausted";
       r.pendingDraw = false;
       r.players.forEach((p) => (p.ready = false));
-      this.archive(r, "牌墙剩余 8 张，理牌体验结束");
       return;
     }
     const position = (round.cut + round.head) % 128,
@@ -459,6 +476,12 @@ export class RoomService {
       );
   }
   audit(roundId: string, token: string): Audit {
+    assert(
+      ![...this.rooms.values()].some(
+        (r) => r.round?.id === roundId && r.phase !== "exhausted",
+      ),
+      "本局尚未结束",
+    );
     const record = this.store.getArchive(roundId) as {
       audit: Audit;
       hashes: string[];
@@ -470,8 +493,10 @@ export class RoomService {
     return record.audit;
   }
   private expire(r: Room) {
-    this.archive(r, "全员连续离线一小时，房间解散");
-    this.store.remove(r.id);
+    this.store.transaction(() => {
+      this.archive(r, "全员连续离线一小时，房间解散");
+      this.store.remove(r.id);
+    });
     this.rooms.delete(r.id);
     this.onExpired(r.id);
   }
@@ -518,6 +543,7 @@ export class RoomService {
       cut: round?.opened ? round.cut : null,
       wallPositions,
       remaining: round ? 128 - round.head : 128,
+      turnIndex: r.publicTiles.length,
       turnId: r.phase === "playing" ? r.players[r.turnSeat].id : null,
       paused: r.phase === "playing" && !r.players[r.turnSeat].connection,
       allOfflineSince: r.allOfflineSince,

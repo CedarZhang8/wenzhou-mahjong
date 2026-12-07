@@ -32,6 +32,11 @@ export class TableScene {
   private meshes = new Map<string, THREE.Group>();
   private items = new Map<string, Item>();
   private drags = new Map<number, Drag>();
+  private active = false;
+  setActive(active: boolean) {
+    this.active = active;
+    if (!active) this.cancelAll();
+  }
   private snapshot: Snapshot | null = null;
   private ray = new THREE.Raycaster();
   private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.05);
@@ -239,7 +244,7 @@ export class TableScene {
     for (const index of positions) {
       const side = Math.floor(index / 32),
         stack = Math.floor((index % 32) / 2),
-        layer = index % 2;
+        layer = 1 - (index % 2);
       const p = this.rotate((stack - 7.5) * 0.86, 6.7, (side * Math.PI) / 2);
       const q = this.toLocal(p.x, p.z);
       next.push({
@@ -392,7 +397,8 @@ export class TableScene {
     return this.ray.ray.intersectPlane(this.plane, new THREE.Vector3());
   }
   private down = (e: PointerEvent) => {
-    if (e.button !== 0 || this.snapshot?.phase !== "playing") return;
+    if (!this.active || e.button !== 0 || this.snapshot?.phase !== "playing")
+      return;
     this.project(e);
     const hits = this.ray.intersectObjects([...this.meshes.values()], true);
     const id = hits[0]?.object.userData.id as string | undefined;
@@ -444,11 +450,18 @@ export class TableScene {
     e.preventDefault();
   };
   private sendDrag(drag: Drag, final: boolean) {
+    if (!this.active) return;
     const { x, z, angle } = drag.pose;
     if (drag.type === "hand") {
       if (z >= 6.1) {
         this.send({ type: "moveHand", tileId: drag.id, x, z, angle });
-      } else if (final && Math.abs(x) <= 5.8 && Math.abs(z) <= 4.5) {
+      } else if (
+        final &&
+        this.snapshot?.turnId === this.snapshot?.myId &&
+        !this.snapshot?.paused &&
+        Math.abs(x) <= 5.8 &&
+        Math.abs(z) <= 4.5
+      ) {
         const w = this.toWorld(x, z);
         if (Math.abs(w.x) <= 5.8 && Math.abs(w.z) <= 4.5)
           this.send({

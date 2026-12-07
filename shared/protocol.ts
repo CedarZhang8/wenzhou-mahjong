@@ -59,13 +59,14 @@ export type Snapshot = {
   wallPositions: number[];
   remaining: number;
   turnId: string | null;
+  turnIndex: number;
   paused: boolean;
   allOfflineSince: number | null;
   roundNumber: number;
   audit: Audit | null;
 };
 const requestId = z.string().min(1).max(80);
-const base = { requestId };
+const base = { requestId, roundId: z.string().max(80).nullable() };
 const tileId = z.string().min(1).max(80);
 const coord = z.number().finite().min(-12).max(12);
 const angle = z
@@ -86,7 +87,14 @@ export const commandSchema = z.discriminatedUnion("type", [
     .strict(),
   z.object({ ...base, type: z.literal("openWall") }).strict(),
   z.object({ ...base, type: z.literal("moveHand"), ...pose }).strict(),
-  z.object({ ...base, type: z.literal("discard"), ...pose }).strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal("discard"),
+      turnIndex: z.number().int().nonnegative(),
+      ...pose,
+    })
+    .strict(),
   z.object({ ...base, type: z.literal("movePublic"), ...pose }).strict(),
 ]);
 export type Command = z.infer<typeof commandSchema>;
@@ -122,7 +130,13 @@ export type ServerMessage =
   | { type: "snapshot"; snapshot: Snapshot }
   | { type: "session"; code: string; playerId: string }
   | { type: "ack"; requestId: string }
-  | { type: "error"; message: string; requestId?: string; fatal?: boolean }
+  | {
+      type: "error";
+      message: string;
+      requestId?: string;
+      fatal?: boolean;
+      code?: "RESUME_REJECTED";
+    }
   | { type: "expired" };
 export const TILE_KINDS = [
   ...["m", "p", "s"].flatMap((s) =>

@@ -1,3 +1,4 @@
+import { observeReceipt } from "../shared/receipts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   Auth,
@@ -26,7 +27,10 @@ function readSaved(): Saved | null {
       localStorage.getItem(storageKey) || "null",
     );
     const invited = new URLSearchParams(location.search).get("room");
-    return invited && invited !== current?.code
+    return invited &&
+      invited !==
+        (current?.code ??
+          (current?.intent?.type === "join" ? current.intent.code : undefined))
       ? (readRegistry()[invited] ?? null)
       : current;
   } catch {
@@ -41,6 +45,7 @@ export function useRoom() {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [recentCode, setRecentCode] = useState("");
+  const latest = useRef<Snapshot | null>(null);
   const socket = useRef<WebSocket | null>(null),
     saved = useRef<Saved | null>(readSaved()),
     auth = useRef<Auth | null>(null),
@@ -66,7 +71,18 @@ export function useRoom() {
         setError("连接正在恢复，请稍候");
         return;
       }
-      const c = { ...command, requestId: randomId() } as Command;
+      const state = latest.current;
+      if (
+        command.type === "discard" &&
+        (!state || state.turnId !== state.myId || state.paused)
+      )
+        return;
+      const c = {
+        ...command,
+        requestId: randomId(),
+        roundId: state?.roundId ?? null,
+        ...(command.type === "discard" ? { turnIndex: state?.turnIndex } : {}),
+      } as Command;
       pending.current.set(c.requestId, c);
       socket.current.send(JSON.stringify(c));
       if (!["moveHand", "movePublic", "ackCommit"].includes(c.type))
@@ -76,6 +92,10 @@ export function useRoom() {
   );
   const connect = useCallback(() => {
     if (!alive.current || !auth.current) return;
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
     if (socket.current) {
       socket.current.onclose = null;
       socket.current.close();
@@ -107,9 +127,19 @@ export function useRoom() {
         const u = new URL(location.href);
         u.searchParams.set("room", message.code);
         history.replaceState(null, "", u);
-        for (const c of pending.current.values()) ws.send(JSON.stringify(c));
+        for (const [id, c] of pending.current) {
+          if (["moveHand", "movePublic"].includes(c.type))
+            pending.current.delete(id);
+          else ws.send(JSON.stringify(c));
+        }
       } else if (message.type === "snapshot") {
         const s = message.snapshot;
+        if (
+          latest.current?.roomId === s.roomId &&
+          latest.current.version > s.version
+        )
+          return;
+        latest.current = s;
         setSnapshot((previous) =>
           !previous ||
           previous.roomId !== s.roomId ||
@@ -118,15 +148,21 @@ export function useRoom() {
             : previous,
         );
         if (s.commitment && s.roundId) {
-          const key = `oujian.commit.${s.roundId}`;
-          const old = localStorage.getItem(key);
-          if (old && old !== s.commitment) {
-            setError("牌墙承诺发生变化，已停止本次连接");
+          try {
+            const key = `oujian.receipt.${s.roundId}`;
+            const previous = JSON.parse(localStorage.getItem(key) || "null");
+            if (previous || s.phase === "committed")
+              localStorage.setItem(
+                key,
+                JSON.stringify(observeReceipt(previous, s)),
+              );
+          } catch (e) {
+            setError(e instanceof Error ? e.message : "无法保存牌墙承诺");
             auth.current = null;
+            setStatus("idle");
             ws.close();
             return;
           }
-          localStorage.setItem(key, s.commitment);
           if (!acked.current.has(s.roundId) && s.phase === "committed") {
             acked.current.add(s.roundId);
             ws.send(
@@ -134,6 +170,7 @@ export function useRoom() {
                 type: "ackCommit",
                 requestId: randomId(),
                 commitment: s.commitment,
+                roundId: s.roundId,
               }),
             );
           }
@@ -149,6 +186,22 @@ export function useRoom() {
         setError(message.message);
         if (message.requestId) pending.current.delete(message.requestId);
         setBusy(false);
+        if (message.code === "RESUME_REJECTED") {
+          const old = saved.current;
+          if (old?.code) {
+            localStorage.setItem(
+              `oujian.archived-seat.${old.code}`,
+              JSON.stringify(old),
+            );
+            const registry = readRegistry();
+            if (registry[old.code]?.token === old.token)
+              delete registry[old.code];
+            localStorage.setItem(registryKey, JSON.stringify(registry));
+          }
+          saved.current = null;
+          save();
+          pending.current.clear();
+        }
         if (message.fatal) {
           auth.current = null;
           ws.close();
@@ -165,6 +218,13 @@ export function useRoom() {
     ws.onclose = (e) => {
       if (!alive.current || socket.current !== ws) return;
       if (e.code === 4001) {
+        auth.current = null;
+        pending.current.clear();
+        setBusy(false);
+        if (timer.current) {
+          clearTimeout(timer.current);
+          timer.current = null;
+        }
         setStatus("replaced");
         setError("这个座位已在另一个页面打开");
         return;
@@ -209,6 +269,7 @@ export function useRoom() {
     setError("");
     pending.current.clear();
     setSnapshot(null);
+    latest.current = null;
     const known = code ? readRegistry()[code] : undefined;
     const token = known?.token ?? randomId() + randomId();
     const intent: Auth = known

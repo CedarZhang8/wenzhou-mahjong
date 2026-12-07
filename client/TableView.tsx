@@ -3,12 +3,14 @@ import { TableScene, type SceneCommand } from "./TableScene";
 import type { Snapshot } from "../shared/protocol";
 export function TableView({
   snapshot,
+  active,
   send,
   selected,
   onSelect,
   overhead,
 }: {
   snapshot: Snapshot | null;
+  active: boolean;
   send: SceneCommand;
   selected: string | null;
   onSelect: (id: string | null) => void;
@@ -33,6 +35,7 @@ export function TableView({
     }
     return () => scene.current?.dispose();
   }, []);
+  useEffect(() => scene.current?.setActive(active), [active]);
   useEffect(() => {
     scene.current?.update(snapshot);
   }, [snapshot]);

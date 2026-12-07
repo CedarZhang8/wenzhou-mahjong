@@ -27,6 +27,8 @@ function setup(n = 3) {
     service.command(s, {
       type,
       requestId: crypto.randomUUID(),
+      roundId: service.view(s).roundId,
+      ...(type === "discard" ? { turnIndex: service.view(s).turnIndex } : {}),
       ...data,
     } as any);
   return {
@@ -69,7 +71,11 @@ test("private projection, repeat dice, owner permissions, hand layout and fixed 
     assert.equal(others.hand.length, 16);
     assert.ok(!JSON.stringify(before).includes(others.hand[0].id));
     assert.ok(!JSON.stringify(before).includes("salt"));
-    const cmd = { type: "openWall", requestId: "same-open" } as const;
+    const cmd = {
+      type: "openWall",
+      requestId: "same-open",
+      roundId: before.roundId,
+    } as const;
     x.service.command(dealer, cmd);
     x.service.command(dealer, cmd);
     assert.deepEqual(x.service.view(dealer).dice, before.dice);
@@ -231,11 +237,161 @@ test("full practice wall consumes fixed positions through exhaustion and audit a
     assert.equal(s.phase, "exhausted");
     assert.equal(s.remaining, 8);
     const { verifyAudit } = await import("../shared/audit.js");
-    assert.equal((await verifyAudit(s.audit!)).valid, true);
+    assert.equal(
+      (
+        await verifyAudit(s.audit!, {
+          roundId: s.roundId!,
+          commitment: s.commitment!,
+        })
+      ).valid,
+      true,
+    );
     x.sessions.forEach((s, i) => x.service.detach(s, `c${i}`));
     x.advance(3600001);
     assert.equal(x.service.audit(s.roundId!, token(1)).commitment, commitment);
     assert.throws(() => x.service.audit(s.roundId!, token(999)));
+  } finally {
+    x.cleanup();
+  }
+});
+
+test("failed snapshot write does not change visible or restart state", () => {
+  const x = setup();
+  try {
+    const dealer = open(x);
+    const before = x.service.view(dealer);
+    const save = x.store.save.bind(x.store);
+    x.store.save = () => {
+      throw Error("disk failure");
+    };
+    assert.throws(() =>
+      x.send(dealer, "discard", {
+        tileId: before.hand[0].id,
+        x: 0,
+        z: 0,
+        angle: 0,
+      }),
+    );
+    x.store.save = save;
+    assert.deepEqual(x.service.view(dealer), before);
+  } finally {
+    x.cleanup();
+  }
+});
+test("failed finalization cannot publish a hidden wall archive while the round remains playing", () => {
+  const x = setup();
+  try {
+    open(x);
+    let s = x.service.view(x.sessions[0]);
+    while (s.remaining > 8) {
+      const current = x.sessions.find((p) => p.playerId === s.turnId)!;
+      x.send(current, "discard", {
+        tileId: x.service.view(current).hand[0].id,
+        x: 0,
+        z: 0,
+        angle: 0,
+      });
+      s = x.service.view(x.sessions[0]);
+    }
+    const current = x.sessions.find((p) => p.playerId === s.turnId)!;
+    const save = x.store.save.bind(x.store);
+    x.store.save = () => {
+      throw Error("disk failure");
+    };
+    assert.throws(() =>
+      x.send(current, "discard", {
+        tileId: x.service.view(current).hand[0].id,
+        x: 0,
+        z: 0,
+        angle: 0,
+      }),
+    );
+    x.store.save = save;
+    const recovered = new RoomService(x.store, () => 100010);
+    assert.equal(recovered.view(current).phase, "playing");
+    assert.throws(() => recovered.audit(s.roundId!, token(1)));
+  } finally {
+    x.cleanup();
+  }
+});
+test("unanimous ready room advances when ready offline player reconnects", () => {
+  const x = setup();
+  try {
+    x.send(x.sessions[0], "ready");
+    x.service.detach(x.sessions[0], "c0");
+    x.send(x.sessions[1], "ready");
+    x.send(x.sessions[2], "ready");
+    assert.equal(x.service.view(x.sessions[0]).phase, "lobby");
+    x.service.attach(x.sessions[0], "back");
+    assert.equal(x.service.view(x.sessions[0]).phase, "seating");
+  } finally {
+    x.cleanup();
+  }
+});
+test("a stale rejected off-turn discard cannot execute when that player later becomes current", () => {
+  const x = setup();
+  try {
+    const dealer = open(x);
+    const next = x.sessions.find(
+      (s) =>
+        x.service.view(s).players.find((p) => p.id === s.playerId)?.seat === 1,
+    )!;
+    const state = x.service.view(next);
+    const cmd = {
+      type: "discard",
+      requestId: "replay-old-intent",
+      roundId: state.roundId,
+      turnIndex: (state as any).turnIndex,
+      tileId: state.hand[0].id,
+      x: 0,
+      z: 0,
+      angle: 0,
+    } as any;
+    assert.throws(() => x.service.command(next, cmd));
+    x.send(dealer, "discard", {
+      tileId: x.service.view(dealer).hand[0].id,
+      x: 0,
+      z: 0,
+      angle: 0,
+    });
+    const count = x.service.view(next).hand.length;
+    assert.throws(() => x.service.command(next, cmd));
+    assert.equal(x.service.view(next).hand.length, count);
+  } finally {
+    x.cleanup();
+  }
+});
+test("last discard finalizes at eight remaining even if the next player is offline", () => {
+  const x = setup();
+  try {
+    open(x);
+    while (x.service.view(x.sessions[0]).remaining > 8) {
+      const state = x.service.view(x.sessions[0]),
+        current = x.sessions.find((s) => s.playerId === state.turnId)!;
+      x.send(current, "discard", {
+        tileId: x.service.view(current).hand[0].id,
+        x: 0,
+        z: 0,
+        angle: 0,
+      });
+    }
+    const state = x.service.view(x.sessions[0]),
+      current = x.sessions.find((s) => s.playerId === state.turnId)!,
+      seat = state.players.find((p) => p.id === current.playerId)!.seat,
+      next = x.sessions.find(
+        (s) =>
+          state.players.find((p) => p.id === s.playerId)!.seat ===
+          (seat + 1) % 3,
+      )!;
+    x.service.detach(next, `c${x.sessions.indexOf(next)}`);
+    x.send(current, "discard", {
+      tileId: x.service.view(current).hand[0].id,
+      x: 0,
+      z: 0,
+      angle: 0,
+    });
+    assert.equal(x.service.view(current).phase, "exhausted");
+    assert.ok(x.service.audit(state.roundId!, token(1)));
   } finally {
     x.cleanup();
   }
