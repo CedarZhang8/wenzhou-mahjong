@@ -2,6 +2,8 @@
 
 与朋友围坐同一张 3D 牌桌，自己理牌，自由摆放弃牌。浏览器客户端通过 WebSocket 连接权威服务端。
 
+[打开公网试玩](https://mahjong.nederlands.com.cn) · [部署与运维说明](docs/deployment.md)
+
 **当前版本是联机理牌体验，尚不是完整麻将对局。** 已实现 3／4 人房间、固定随机牌墙、骰子换座和开牌、自动发摸牌、手动理牌及顺序出牌；吃碰杠、财神、胡牌、计分与连庄待后续核对实现。
 
 ![实际运行的四人桌](docs/verification/table-desktop.png)
@@ -64,7 +66,7 @@ mahjong.example.com {
 
 替换成实际域名。代理需要保留 Host/Origin 并支持 WebSocket 升级；空闲超时至少 60 秒。iPad 与外部玩家应通过 HTTPS 访问，以启用浏览器的完整校验和剪贴板能力。`localhost` 链接仅在当前电脑可用，局域网测试请用电脑的 LAN 地址创建邀请链接。
 
-备份时先停止服务再复制数据库目录（包含可能存在的 `-wal`、`-shm`）；恢复后保持原 `DATABASE_PATH`。不要把数据库、恢复凭证或运行数据加入公开仓库。不要执行 `docker compose down -v`，除非确实要删除全部房间数据。公网服务待提供服务器后部署；Docker 文件在当前无 Docker 的开发机上尚未实跑。
+备份时先停止服务再复制数据库目录（包含可能存在的 `-wal`、`-shm`）；恢复后保持原 `DATABASE_PATH`。不要把数据库、恢复凭证或运行数据加入公开仓库。不要执行 `docker compose down -v`，除非确实要删除全部房间数据。当前公网试玩采用 Node.js + systemd 部署；该服务器访问 Docker Hub 超时，未使用容器。
 
 ## 检查
 
