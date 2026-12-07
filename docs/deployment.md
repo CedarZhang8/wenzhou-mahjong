@@ -2,7 +2,7 @@
 
 入口：https://mahjong.nederlands.com.cn
 
-服务器：阿里云北京区 `sisu-dutch-server`。应用代码版本：`fd2e5bda055cfe26815568a2fec27531b9a3eab0`（联机理牌首版）。
+服务器：阿里云北京区 `sisu-dutch-server`。联机理牌首版为 `fd2e5bda055cfe26815568a2fec27531b9a3eab0`；当前实际版本以 `readlink -f /srv/wenzhou-mahjong/current` 为准。
 
 运行方式为官方 Node.js 24.23.0 + systemd + Nginx。该服务器无法连接 Docker Hub，因此本次没有使用容器；运行时通过 Node.js 官方发布的 SHA-256 清单校验。应用依赖安装和构建以独立的 `wenzhou-mahjong` 用户执行。
 
@@ -29,7 +29,7 @@ curl -fsS http://127.0.0.1:8787/api/health
 
 备份应使用 SQLite 一致性备份，或在短暂停止麻将服务后复制整个数据库目录（含 WAL／SHM），完成后启动服务。不要在运行中只复制主 `.db` 文件。
 
-试玩版包含联机、骰子、固定牌墙、理牌和轮流摸打；吃碰杠胡与计分尚未开放。
+规则试玩版增加吃碰杠胡、财神、逐项计分、单排手动理牌、俯仰视角和动作反馈。旧理牌房继续原玩法，请新建房体验规则。升级保留旧房间、牌墙和凭证；规则版数据库不能直接交给旧服务，回退代码时需同时恢复备份。
 
 ## 公网验收（2026-12-07）
 

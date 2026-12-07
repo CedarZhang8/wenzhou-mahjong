@@ -43,7 +43,7 @@ export async function createApp(options: {
     }
     if (url.pathname === "/api/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, version: "0.1.0" }));
+      res.end(JSON.stringify({ ok: true, version: "0.2.0" }));
       return;
     }
     if (url.pathname.startsWith("/api/audit/")) {
@@ -192,7 +192,7 @@ export async function createApp(options: {
           const a = authSchema.parse(input);
           const s =
             a.type === "create"
-              ? service.create(a.name, a.capacity, a.token)
+              ? service.create(a.name, a.capacity, a.token, a.mode)
               : a.type === "join"
                 ? service.join(a.code, a.name, a.token)
                 : service.resume(a.token);

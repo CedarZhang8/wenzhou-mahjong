@@ -7,7 +7,7 @@ export type Receipt = {
   cut?: number | null;
   observed?: (Tile & { ownerId: string })[];
   drawn?: number;
-  luckyDice?: [number,number]|null;
+  luckyDice?: [number, number] | null;
 };
 export function observeReceipt(
   previous: Receipt | null,
@@ -28,24 +28,36 @@ export function observeReceipt(
       previous.cut !== s.cut)
   )
     throw Error("开牌骰子或切口发生变化");
-  if(previous?.luckyDice && JSON.stringify(previous.luckyDice)!==JSON.stringify(s.game?.luckyDice))throw Error("财神骰子发生变化");
+  if (
+    previous?.luckyDice &&
+    JSON.stringify(previous.luckyDice) !== JSON.stringify(s.game?.luckyDice)
+  )
+    throw Error("财神骰子发生变化");
   const observed = new Map((previous?.observed ?? []).map((t) => [t.id, t]));
   for (const t of [
     ...s.hand.map((t) => ({ ...t, ownerId: s.myId })),
     ...s.publicTiles,
-    ...(s.game?.melds.flatMap(m=>m.tiles.filter((t): t is Tile=>!!t).map(t=>({...t,ownerId:s.players.find(p=>p.seat===m.seat)!.id})))??[]),
-    ...(s.game?.indicator?[{...s.game.indicator.tile,ownerId:""}]:[]),
+    ...(s.game?.melds.flatMap((m) =>
+      m.tiles
+        .filter((t): t is Tile => !!t)
+        .map((t) => ({
+          ...t,
+          ownerId: s.players.find((p) => p.seat === m.seat)!.id,
+        })),
+    ) ?? []),
+    ...(s.game?.indicator ? [{ ...s.game.indicator.tile, ownerId: "" }] : []),
   ]) {
     const old = observed.get(t.id);
     if (old && (old.kind !== t.kind || (!s.game && old.ownerId !== t.ownerId)))
       throw Error("已见牌发生变化");
-    if(!old)observed.set(t.id, { id: t.id, kind: t.kind, ownerId: t.ownerId });
+    if (!old)
+      observed.set(t.id, { id: t.id, kind: t.kind, ownerId: t.ownerId });
   }
   return {
     roundId: s.roundId,
     commitment: s.commitment,
     seats,
-    luckyDice:s.game?.luckyDice,
+    luckyDice: s.game?.luckyDice,
     dice: s.dice,
     cut: s.cut,
     observed: [...observed.values()],

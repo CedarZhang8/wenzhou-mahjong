@@ -12,7 +12,7 @@ export type Material = {
   ids: string[];
   dice: [number, number];
   salt: string;
-  luckyDice?: [number,number];
+  luckyDice?: [number, number];
 };
 export function prepareMaterial(): Material {
   const count = TILE_KINDS.length * 4;
@@ -22,7 +22,7 @@ export function prepareMaterial(): Material {
     ),
     ids: Array.from({ length: count }, () => randomUUID()),
     dice: [randomInt(1, 7), randomInt(1, 7)],
-    luckyDice: [randomInt(1,7), randomInt(1,7)],
+    luckyDice: [randomInt(1, 7), randomInt(1, 7)],
     salt: randomBytes(32).toString("hex"),
   };
 }
@@ -46,15 +46,15 @@ export function makeManifest(
   roundId: string,
   seats: string[],
   m: Material,
-  game?: {dealer:number;base:number},
+  game?: { dealer: number; base: number },
 ): Manifest {
   return {
-    version: game?2:1,
+    version: game ? 2 : 1,
     roundId,
-    rules: game?"wenzhou-128-v2":"foundation-128-v1",
+    rules: game ? "wenzhou-128-v2" : "foundation-128-v1",
     seats: [...seats],
-    dealerSeat: game?.dealer??0,
-    ...(game?{luckyDice:m.luckyDice??m.dice,base:game.base}:{}),
+    dealerSeat: game?.dealer ?? 0,
+    ...(game ? { luckyDice: m.luckyDice ?? m.dice, base: game.base } : {}),
     wall: buildWall(m),
     dice: [...m.dice],
     salt: m.salt,

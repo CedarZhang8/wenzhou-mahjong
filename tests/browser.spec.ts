@@ -15,7 +15,11 @@ function project(
     0.1,
     150,
   );
-  camera.position.set(0, 11, 18);
+  camera.position.set(
+    0,
+    Math.sin((33 * Math.PI) / 180) * 20.4,
+    0.8 + Math.cos((33 * Math.PI) / 180) * 20.4,
+  );
   camera.lookAt(0, 0, 0.8);
   camera.updateMatrixWorld();
   const p = new THREE.Vector3(x, y, z).project(camera);
@@ -129,16 +133,16 @@ for (const capacity of [3, 4] as const)
       let box = (await dealer.locator("canvas").boundingBox())!;
       const original = { ...states[dealerIndex].hand[4] };
       let from = project(box, original.x, original.z),
-        to = project(box, original.x + 0.25, 7.2);
+        to = project(box, original.x + 2.82, 8);
       await dealer.mouse.move(from.x, from.y);
       await dealer.mouse.down();
       await dealer.mouse.move(to.x, to.y, { steps: 12 });
       await dealer.mouse.up();
       await expect
-        .poll(
-          () => states[dealerIndex].hand.find((t) => t.id === original.id)?.z,
+        .poll(() =>
+          states[dealerIndex].hand.findIndex((t) => t.id === original.id),
         )
-        .toBeLessThan(7.7);
+        .toBe(7);
       let lastLayout = "";
       await expect
         .poll(
@@ -157,6 +161,7 @@ for (const capacity of [3, 4] as const)
       expect(states[dealerIndex].hand).toEqual(arranged);
       expect(states[dealerIndex].commitment).toBe(commitment);
       // Two independent fingers move two separate hand tiles; a cancelled finger never discards.
+      await dealer.waitForTimeout(1100);
       const ipad = pages[2],
         cdp = await contexts[2].newCDPSession(ipad);
       box = (await ipad.locator("canvas").boundingBox())!;
@@ -174,7 +179,7 @@ for (const capacity of [3, 4] as const)
       });
       const moved = originals.map((t, i) => ({
         id: i + 1,
-        ...project(box, t.x, 7.1),
+        ...project(box, t.x + (i === 0 ? 1.88 : -1.88), 8),
         radiusX: 2,
         radiusY: 2,
         force: 0.8,
@@ -189,8 +194,11 @@ for (const capacity of [3, 4] as const)
       });
       for (const t of originals)
         await expect
-          .poll(() => states[2].hand.find((h) => h.id === t.id)?.z)
-          .toBeLessThan(7.7);
+          .poll(() => states[2].hand.find((h) => h.id === t.id)?.x)
+          .not.toBe(t.x);
+      expect(states[2].hand.every((t) => t.z === 8 && t.angle === 0)).toBe(
+        true,
+      );
       const beforeCancel = states[2].hand.length,
         cancelTile = states[2].hand[8];
       await cdp.send("Input.dispatchTouchEvent", {
@@ -243,7 +251,14 @@ for (const capacity of [3, 4] as const)
           .toBeTruthy();
       expect(states[0].publicTiles).toEqual(states[1].publicTiles);
       expect(states[1].publicTiles).toEqual(states[2].publicTiles);
-      expect(states[0].remaining).toBe(128 - capacity * 16 - 2);
+      for (const p of pages) {
+        const pass = p.getByRole("button", { name: "过", exact: true });
+        if (await pass.isVisible()) await pass.click();
+      }
+      await expect
+        .poll(() => states[0].remaining)
+        .toBe(128 - capacity * 16 - 2);
+      await expect(pages[0].getByLabel("牌桌动态")).toContainText("摸了一张牌");
       expect(states[0].commitment).toBe(commitment);
       await pages[0].setViewportSize({ width: 1536, height: 1024 });
       await pages[0].waitForTimeout(500);
@@ -273,6 +288,13 @@ for (const capacity of [3, 4] as const)
       await pages[0].getByRole("button", { name: `返回房间 ${code}` }).click();
       await expect(pages[0].getByTestId("hand-count")).toBeVisible();
       expect(states[0].myId).toBe(originalPlayer);
+      await pages[0].getByRole("button", { name: "视角", exact: true }).click();
+      await pages[0].getByLabel("俯仰角", { exact: false }).fill("55");
+      await pages[0].reload();
+      await pages[0].getByRole("button", { name: "视角", exact: true }).click();
+      await expect(pages[0].getByLabel("俯仰角", { exact: false })).toHaveValue(
+        "55",
+      );
       expect(errors).toEqual([]);
     } finally {
       await Promise.all(contexts.map((c) => c.close()));
@@ -432,6 +454,7 @@ test("an idle table stops GPU redraws and wakes after a view change", async ({
     await page.waitForTimeout(350);
     expect(await page.evaluate(() => (window as any).__draws)).toBe(before);
     await page.getByRole("button", { name: "视角", exact: true }).click();
+    await page.getByLabel("俯仰角", { exact: false }).fill("60");
     await expect
       .poll(() => page.evaluate(() => (window as any).__draws))
       .toBeGreaterThan(before);
@@ -439,3 +462,86 @@ test("an idle table stops GPU redraws and wakes after a view change", async ({
     await context.close();
   }
 });
+
+for (const scenario of ["claims", "win"] as const)
+  test(`rules UI: ${scenario === "claims" ? "chow choices and pung priority" : "win, itemized settlement and audit replay"}`, async ({
+    browser,
+  }) => {
+    const { fixture } = await import("./browser-fixture");
+    const f = await fixture(scenario);
+    const contexts = await Promise.all(
+        Array.from({ length: 3 }, () =>
+          browser.newContext({ deviceScaleFactor }),
+        ),
+      ),
+      pages = await Promise.all(contexts.map((c) => c.newPage()));
+    const states: Snapshot[] = [];
+    try {
+      for (let i = 0; i < 3; i++) {
+        await pages[i].addInitScript(
+          ({ token, code }) =>
+            localStorage.setItem(
+              "oujian.session.v1",
+              JSON.stringify({ token, code, name: "玩家" }),
+            ),
+          { token: f.tokens[i], code: f.code },
+        );
+        pages[i].on("websocket", (ws) =>
+          ws.on("framereceived", (frame) => {
+            const m = JSON.parse(String(frame.payload));
+            if (m.type === "snapshot") states[i] = m.snapshot;
+          }),
+        );
+        await pages[i].goto(f.url);
+      }
+      await pages[0]
+        .getByRole("button", { name: "掷骰开牌", exact: true })
+        .click();
+      await expect(pages[0].getByTestId("hand-count")).toHaveText("17 张");
+      if (scenario === "win") {
+        await pages[0].getByRole("button", { name: "胡", exact: true }).click();
+        for (const p of pages)
+          await expect(p.getByLabel("本局结算")).toBeVisible();
+        await expect(pages[0].getByLabel("本局结算")).toContainText("硬八对");
+        expect(states[0].game!.totals.reduce((a, b) => a + b, 0)).toBe(0);
+        await pages[0]
+          .getByRole("button", { name: "校验本局", exact: true })
+          .click();
+        await expect(
+          pages[0].getByRole("dialog", { name: "牌墙校验" }),
+        ).toContainText("逐次拿牌均通过重放校验");
+        await pages[0]
+          .getByRole("button", { name: "关闭校验", exact: true })
+          .click();
+        await pages[0].screenshot({ path: "artifacts/settlement.png" });
+      } else {
+        await pages[0]
+          .getByRole("button", { name: "展开手牌操作", exact: true })
+          .click();
+        await pages[0]
+          .getByRole("button", { name: "二万", exact: true })
+          .click();
+        await pages[0]
+          .getByRole("button", { name: "打出", exact: true })
+          .click();
+        await expect(
+          pages[1].getByRole("button", { name: /^吃 / }),
+        ).toHaveCount(2);
+        await expect(
+          pages[2].getByRole("button", { name: /^碰 / }),
+        ).toBeVisible();
+        await pages[1].screenshot({ path: "artifacts/chow-choice.png" });
+        await pages[1]
+          .getByRole("button", { name: "吃 一万、三万", exact: true })
+          .click();
+        await pages[2].getByRole("button", { name: /^碰 / }).click();
+        await expect.poll(() => states[2].game?.melds[0]?.type).toBe("pung");
+        expect(states[2].turnId).toBe(states[2].myId);
+        expect(states[2].hand).toHaveLength(14);
+        await expect(pages[1].getByLabel("牌桌动态")).toContainText("碰");
+      }
+    } finally {
+      await Promise.all(contexts.map((c) => c.close()));
+      await f.close();
+    }
+  });

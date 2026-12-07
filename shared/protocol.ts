@@ -1,4 +1,4 @@
-import type { GameAction, GameView } from './game.js';
+import type { GameAction, GameView } from "./game.js";
 import { z } from "zod";
 export type Capacity = 3 | 4;
 export type Tile = { id: string; kind: string };
@@ -26,7 +26,7 @@ export type Manifest = {
 };
 export type Audit = {
   status: "exhausted" | "abandoned" | "won";
-  actions?: {seat:number; action:GameAction}[];
+  actions?: { seat: number; action: GameAction }[];
   manifest: Manifest;
   commitment: string;
   cut: number;
@@ -81,7 +81,14 @@ const angle = z
   .max(Math.PI * 4);
 const pose = { tileId, x: coord, z: coord, angle };
 export const commandSchema = z.discriminatedUnion("type", [
-  z.object({ ...base, type: z.literal("choose"), revision:z.number().int().nonnegative(), optionId:z.string().max(400) }).strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal("choose"),
+      revision: z.number().int().nonnegative(),
+      optionId: z.string().max(400),
+    })
+    .strict(),
   z.object({ ...base, type: z.literal("ready") }).strict(),
   z.object({ ...base, type: z.literal("seatRoll") }).strict(),
   z
@@ -112,7 +119,7 @@ export const authSchema = z.discriminatedUnion("type", [
       token: z.string().regex(/^[0-9a-f]{64}$/),
       name: z.string().trim().min(1).max(14),
       capacity: z.union([z.literal(3), z.literal(4)]),
-      mode:z.enum(["foundation", "wenzhou"]).optional(),
+      mode: z.enum(["foundation", "wenzhou"]).optional(),
     })
     .strict(),
   z
@@ -165,7 +172,7 @@ export function canonicalManifest(m: Manifest) {
     wall: m.wall.map((t) => ({ id: t.id, kind: t.kind })),
     dice: m.dice,
     salt: m.salt,
-    ...(m.version===2?{luckyDice:m.luckyDice,base:m.base}:{}),
+    ...(m.version === 2 ? { luckyDice: m.luckyDice, base: m.base } : {}),
   });
 }
 export function wallCut(dice: readonly number[], seat: number, count: number) {

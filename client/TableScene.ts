@@ -5,7 +5,7 @@ import type { Snapshot, Pose } from "../shared/protocol";
 type Item = {
   id: string;
   kind?: string;
-  type: "hand" | "public" | "wall" | "other";
+  type: "hand" | "public" | "wall" | "other" | "meld" | "indicator";
   x: number;
   z: number;
   angle: number;
@@ -52,7 +52,22 @@ export class TableScene {
   private dice = new THREE.Group();
   private lastDice = "";
   private selected: string | null = null;
-  private overhead = false;
+  private pitch = 33;
+  private flights = new Map<
+    string,
+    { from: THREE.Vector3; started: number; duration: number }
+  >();
+  private ghosts: {
+    mesh: THREE.Group;
+    from: THREE.Vector3;
+    to: THREE.Vector3;
+    started: number;
+    target: string;
+  }[] = [];
+  private lastMotion = 0;
+  private lastDiscard: { id: string; at: number } | null = null;
+  private discardRing: THREE.Mesh;
+
   private resources: (THREE.Material | THREE.BufferGeometry | THREE.Texture)[] =
     [];
   private anonymous: THREE.InstancedMesh[] = [];
@@ -189,6 +204,10 @@ export class TableScene {
     this.selectionRing.rotation.x = -Math.PI / 2;
     this.selectionRing.visible = false;
     this.scene.add(this.selectionRing);
+    this.discardRing = this.selectionRing.clone();
+    this.discardRing.visible = false;
+    this.discardRing.scale.setScalar(1.4);
+    this.scene.add(this.discardRing);
     const canvas = this.renderer.domElement;
     canvas.style.touchAction = "none";
     canvas.addEventListener("pointerdown", this.down);
@@ -234,9 +253,21 @@ export class TableScene {
     this.camera.fov = w / h < 1.45 ? 48 : 42;
     this.camera.updateProjectionMatrix();
   }
-  setView(overhead: boolean) {
+  setView(pitch: number) {
+    this.cancelAll();
     this.invalidate();
-    this.overhead = overhead;
+    this.pitch = Math.max(25, Math.min(80, pitch));
+  }
+  private wallPoint(index: number) {
+    const side = Math.floor(index / 32),
+      stack = Math.floor((index % 32) / 2);
+    const p = this.rotate((stack - 7.5) * 0.86, 6.7, (side * Math.PI) / 2),
+      q = this.toLocal(p.x, p.z);
+    return new THREE.Vector3(q.x, 0.75, q.z);
+  }
+  private handPoint(seat: number, x = 0) {
+    const p = this.rotate(x, 8, ((seat - this.seat()) * Math.PI) / 2);
+    return new THREE.Vector3(p.x, 0.75, p.z);
   }
   setSelection(id: string | null) {
     this.invalidate();
@@ -244,7 +275,44 @@ export class TableScene {
   }
   update(snapshot: Snapshot | null) {
     this.invalidate();
+    const previous = this.snapshot;
+    const changedRound = previous?.roundId !== snapshot?.roundId;
+    if (changedRound) {
+      this.lastMotion = 0;
+      this.lastDiscard = null;
+      this.flights.clear();
+      for (const g of this.ghosts) this.scene.remove(g.mesh);
+      this.ghosts = [];
+    }
     this.snapshot = snapshot;
+    const motions = (snapshot?.game?.motions ?? []).filter(
+      (m) => m.id > this.lastMotion,
+    );
+    for (const m of motions) {
+      this.lastMotion = Math.max(this.lastMotion, m.id);
+      if (
+        m.kind === "draw" &&
+        snapshot &&
+        snapshot.players.find((p) => p.seat === m.seat)?.id !== snapshot.myId &&
+        m.position !== undefined &&
+        previous?.roundId === snapshot.roundId
+      ) {
+        const player = snapshot.players.find((p) => p.seat === m.seat)!;
+        const from = this.wallPoint(m.position),
+          to = this.handPoint(m.seat, (player.handCount - 1) * 0.47);
+        const mesh = this.factory.make();
+        mesh.rotation.y = (-(m.seat - this.seat()) * Math.PI) / 2;
+        mesh.position.copy(from);
+        this.scene.add(mesh);
+        this.ghosts.push({
+          mesh,
+          from,
+          to,
+          started: performance.now(),
+          target: `other-${player.id}-${player.handCount - 1}`,
+        });
+      }
+    }
     const next: Item[] = [];
     // Four physical walls, independent of number of participating players.
     const positions = snapshot?.wallPositions.length
@@ -260,12 +328,17 @@ export class TableScene {
       const q = this.toLocal(p.x, p.z);
       next.push({
         id: `wall-${index}`,
-        type: "wall",
+        type:
+          snapshot?.game?.indicator?.position === index ? "indicator" : "wall",
+        kind:
+          snapshot?.game?.indicator?.position === index
+            ? snapshot.game.indicator.tile.kind
+            : undefined,
         ...q,
         angle: (side * Math.PI) / 2 - (this.seat() * Math.PI) / 2,
         y: 0.26 + layer * 0.49,
         flat: true,
-        hidden: true,
+        hidden: snapshot?.game?.indicator?.position !== index,
         scale: 1,
       });
     }
@@ -284,11 +357,34 @@ export class TableScene {
           flat: true,
         });
       }
+      const meldOffsets = new Map<number, number>();
+      for (const meld of snapshot.game?.melds ?? []) {
+        const offset = meldOffsets.get(meld.seat) ?? 0;
+        meld.tiles.forEach((tile, i) => {
+          const pos = this.rotate(
+            -8.5 + (offset + i) * 0.61,
+            5.25,
+            ((meld.seat - this.seat()) * Math.PI) / 2,
+          );
+          next.push({
+            id: tile?.id ?? `concealed-${meld.seat}-${offset + i}`,
+            kind: tile?.kind,
+            type: "meld",
+            ...pos,
+            angle: ((meld.seat - this.seat()) * Math.PI) / 2,
+            y: 0.28,
+            flat: true,
+            hidden: !tile,
+            scale: 0.69,
+          });
+        });
+        meldOffsets.set(meld.seat, offset + meld.tiles.length + 0.5);
+      }
       for (const player of snapshot.players) {
         if (player.id === snapshot.myId) continue;
         for (let i = 0; i < player.handCount; i++) {
           const p = this.rotate(
-            (i - 7.5) * 0.94,
+            (i - (player.handCount - 1) / 2) * 0.94,
             8,
             (player.seat * Math.PI) / 2,
           );
@@ -314,7 +410,9 @@ export class TableScene {
       dummy.position.set(item.x, item.y, item.z);
       dummy.rotation.set(0, -item.angle, 0);
       if (item.flat) dummy.rotateX(Math.PI / 2);
-      dummy.scale.setScalar(item.scale ?? 1);
+      dummy.scale.setScalar(
+        this.ghosts.some((g) => g.target === item.id) ? 0 : (item.scale ?? 1),
+      );
       dummy.updateMatrix();
       this.anonymous[0].setMatrixAt(i, dummy.matrix);
       const backMatrix = dummy.matrix
@@ -328,13 +426,19 @@ export class TableScene {
       mesh.computeBoundingSphere();
     }
     const interactive = next.filter(
-      (item) => item.type === "hand" || item.type === "public",
+      (item) =>
+        item.type === "hand" ||
+        item.type === "public" ||
+        item.type === "meld" ||
+        item.type === "indicator",
     );
+    const previousItems = this.items;
     this.items = new Map(interactive.map((item) => [item.id, item]));
     for (const [id, mesh] of this.meshes)
       if (!this.items.has(id)) {
         this.scene.remove(mesh);
         this.meshes.delete(id);
+        this.flights.delete(id);
         for (const [pointer, drag] of this.drags)
           if (drag.id === id) this.drags.delete(pointer);
       }
@@ -348,6 +452,33 @@ export class TableScene {
         this.scene.add(mesh);
       }
       const mesh = this.meshes.get(item.id)!;
+      const old = previousItems.get(item.id);
+      if (
+        snapshot &&
+        (!old || old.type !== item.type) &&
+        item.type !== "indicator"
+      ) {
+        let from = old
+          ? mesh.position.clone()
+          : new THREE.Vector3(item.x, item.y, item.z);
+        if (item.type === "hand" && !old) {
+          const draw = motions.find(
+            (m) => m.kind === "draw" && m.tile?.id === item.id,
+          );
+          from = this.wallPoint(draw?.position ?? snapshot.cut ?? 0);
+        } else if (item.type === "public") {
+          if (!old)
+            from = this.handPoint(
+              snapshot.players.find((p) => p.id === item.owner)?.seat ?? 0,
+            );
+          this.lastDiscard = { id: item.id, at: performance.now() };
+        }
+        this.flights.set(item.id, {
+          from,
+          started: performance.now(),
+          duration: item.type === "public" ? 480 : 650,
+        });
+      }
       mesh.scale.setScalar(item.scale ?? 1);
       mesh.userData.type = item.type;
     }
@@ -447,7 +578,10 @@ export class TableScene {
     this.invalidate();
     const p = point.add(drag.offset);
     drag.pose.x = Math.max(-8.2, Math.min(8.2, p.x));
-    drag.pose.z = Math.max(-4.5, Math.min(8.1, p.z));
+    drag.pose.z =
+      drag.type === "hand" && p.z >= 6.1
+        ? 8
+        : Math.max(-4.5, Math.min(8.1, p.z));
     const mesh = this.meshes.get(drag.id);
     if (mesh) {
       mesh.position.set(
@@ -472,6 +606,7 @@ export class TableScene {
         final &&
         this.snapshot?.turnId === this.snapshot?.myId &&
         !this.snapshot?.paused &&
+        (!this.snapshot?.game || this.snapshot.game.phase === "turn") &&
         Math.abs(x) <= 5.8 &&
         Math.abs(z) <= 4.5
       ) {
@@ -535,8 +670,8 @@ export class TableScene {
     this.needsRender = !finalFrame;
     const target = new THREE.Vector3(
       0,
-      this.overhead ? 26 : 11,
-      this.overhead ? 10 : 18,
+      Math.sin((this.pitch * Math.PI) / 180) * 20.4,
+      0.8 + Math.cos((this.pitch * Math.PI) / 180) * 20.4,
     );
     this.camera.position.lerp(
       target,
@@ -546,14 +681,41 @@ export class TableScene {
     const dragging = new Set([...this.drags.values()].map((d) => d.id));
     for (const [id, mesh] of this.meshes) {
       const item = this.items.get(id)!;
-      if (!dragging.has(id))
-        mesh.position.lerp(
-          new THREE.Vector3(item.x, item.y, item.z),
-          finalFrame ? 1 : 1 - Math.exp(-seconds * 18),
-        );
+      if (!dragging.has(id)) {
+        const flight = this.flights.get(id),
+          to = new THREE.Vector3(item.x, item.y, item.z);
+        if (flight) {
+          const t = Math.min(1, (now - flight.started) / flight.duration),
+            ease = t * t * (3 - 2 * t);
+          mesh.position.copy(flight.from).lerp(to, ease);
+          mesh.position.y += Math.sin(t * Math.PI) * 1.2;
+          if (t >= 1) this.flights.delete(id);
+        } else
+          mesh.position.lerp(to, finalFrame ? 1 : 1 - Math.exp(-seconds * 18));
+      } else this.flights.delete(id);
       mesh.rotation.set(0, -item.angle, 0);
       if (item.flat) mesh.rotateX(item.hidden ? Math.PI / 2 : -Math.PI / 2);
     }
+    let landed = false;
+    this.ghosts = this.ghosts.filter((g) => {
+      const t = Math.min(1, (now - g.started) / 650);
+      g.mesh.position.copy(g.from).lerp(g.to, t * t * (3 - 2 * t));
+      g.mesh.position.y += Math.sin(t * Math.PI) * 1.3;
+      if (t >= 1) {
+        this.scene.remove(g.mesh);
+        landed = true;
+        return false;
+      }
+      return true;
+    });
+    if (landed) this.update(this.snapshot);
+    const recent =
+      this.lastDiscard && now - this.lastDiscard.at < 900
+        ? this.meshes.get(this.lastDiscard.id)
+        : null;
+    this.discardRing.visible = !!recent;
+    if (recent)
+      this.discardRing.position.set(recent.position.x, 0.14, recent.position.z);
     const selected = this.selected && this.meshes.get(this.selected);
     this.selectionRing.visible = !!selected;
     if (selected)

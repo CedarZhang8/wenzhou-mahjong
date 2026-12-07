@@ -7,14 +7,14 @@ export function TableView({
   send,
   selected,
   onSelect,
-  overhead,
+  pitch,
 }: {
   snapshot: Snapshot | null;
   active: boolean;
   send: SceneCommand;
   selected: string | null;
   onSelect: (id: string | null) => void;
-  overhead: boolean;
+  pitch: number;
 }) {
   const ref = useRef<HTMLDivElement>(null),
     scene = useRef<TableScene | null>(null),
@@ -40,7 +40,7 @@ export function TableView({
     scene.current?.update(snapshot);
   }, [snapshot]);
   useEffect(() => scene.current?.setSelection(selected), [selected]);
-  useEffect(() => scene.current?.setView(overhead), [overhead]);
+  useEffect(() => scene.current?.setView(pitch), [pitch]);
   return (
     <div className="table-canvas" ref={ref}>
       {error && (

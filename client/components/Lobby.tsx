@@ -122,7 +122,8 @@ export function Lobby({
           </button>
         )}
         <p className="lobby-note">
-          本版可联机发牌、理牌与轮流摸打；吃碰杠胡及计分尚未开放。
+          三／四人温州玩法 · 手动理牌 ·
+          吃碰杠胡与逐项计分。最高4倍；部分特殊胡型暂不额外加番。
         </p>
       </section>
       <div className="lobby-side-note">

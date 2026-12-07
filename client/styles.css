@@ -885,3 +885,234 @@ h1 {
     transition: none !important;
   }
 }
+/* Game actions remain large enough for an iPad without covering the hand row. */
+.wild-card {
+  position: absolute;
+  left: 24px;
+  top: 62px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 14px;
+  border: 1px solid #bca37155;
+  background: #142c27e8;
+  border-radius: 12px;
+  pointer-events: none;
+}
+.wild-card img {
+  width: 35px;
+  height: 49px;
+  object-fit: contain;
+}
+.wild-card strong {
+  font-size: 13px;
+  color: #e7cc98;
+}
+.wild-card small {
+  display: block;
+  font-size: 10px;
+  color: #b6c4ac;
+  margin-top: 4px;
+}
+.action-feed {
+  position: absolute;
+  right: 24px;
+  top: 62px;
+  text-align: right;
+  font-size: 12px;
+  color: #d9c59d;
+  pointer-events: none;
+  line-height: 1.8;
+}
+.action-feed div {
+  animation: action-arrive 0.3s ease-out;
+}
+.action-feed b {
+  color: #f0e0b9;
+}
+@keyframes action-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.claim-controls {
+  position: absolute;
+  left: 50%;
+  top: 57%;
+  transform: translate(-50%, -50%);
+  max-width: 90%;
+  padding: 10px 15px;
+  border-radius: 14px;
+  background: #102720ee;
+  border: 1px solid #bd9f6155;
+  text-align: center;
+  z-index: 4;
+}
+.claim-controls p {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: #e7cc98;
+}
+.claim-controls > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.claim-controls button {
+  min-width: 58px;
+  min-height: 46px;
+  padding: 7px 12px;
+  gap: 4px;
+}
+.claim-controls img {
+  width: 23px;
+  height: 32px;
+  object-fit: contain;
+}
+.view-panel {
+  position: absolute;
+  bottom: 78px;
+  right: 24px;
+  width: 250px;
+  padding: 18px;
+  background: #17332fee;
+  border: 1px solid #b69e6c66;
+  border-radius: 14px;
+  z-index: 20;
+  box-shadow: 0 10px 30px #0004;
+}
+.view-panel label {
+  display: flex;
+  justify-content: space-between;
+  color: #e7cc98;
+  font-size: 14px;
+}
+.view-panel input {
+  width: 100%;
+  height: 38px;
+  accent-color: #dfbd7c;
+}
+.view-panel > div {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #b6c4ac;
+}
+.score-sheet {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  transform: translate(-50%, -50%);
+  width: min(620px, 85vw);
+  padding: 22px;
+  background: #18352ff5;
+  border: 1px solid #b69e6c77;
+  border-radius: 16px;
+  z-index: 6;
+  max-height: 57%;
+  overflow: auto;
+  box-shadow: 0 18px 70px #0006;
+}
+.score-sheet h2 {
+  font-family: "Songti SC", serif;
+  color: #e7cc98;
+  text-align: center;
+  margin: 0 0 8px;
+}
+.score-sheet > p {
+  text-align: center;
+  font-size: 12px;
+  color: #c8cbb6;
+}
+.score-sheet table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+  margin: 12px 0;
+}
+.score-sheet td,
+.score-sheet th {
+  padding: 10px 8px;
+  border-bottom: 1px solid #b69e6c33;
+  text-align: right;
+}
+.score-sheet th:first-child {
+  text-align: left;
+}
+.score-sheet th {
+  font-weight: 500;
+}
+.score-sheet .positive {
+  color: #e8cb83;
+}
+.score-sheet .negative {
+  color: #c29c91;
+}
+.score-sheet small,
+.score-sheet details {
+  font-size: 11px;
+  color: #b6c4ac;
+  line-height: 1.6;
+}
+.score-sheet details {
+  margin: 10px 0;
+}
+.score-sheet summary {
+  cursor: pointer;
+}
+.table-prompt.settled {
+  top: 77%;
+  z-index: 7;
+}
+.table-prompt.settled .prompt-title {
+  font-size: 19px;
+}
+.table-prompt.settled p {
+  margin: 7px 0 10px;
+}
+@media (max-width: 1200px) {
+  .wild-card {
+    left: 14px;
+    top: 48px;
+    padding: 8px;
+  }
+  .wild-card small {
+    font-size: 9px;
+  }
+  .action-feed {
+    right: 14px;
+    top: 48px;
+    font-size: 10px;
+  }
+  .claim-controls {
+    top: 55%;
+  }
+  .score-sheet {
+    padding: 16px;
+  }
+  .score-sheet td,
+  .score-sheet th {
+    padding: 8px 6px;
+  }
+  .view-panel {
+    bottom: 65px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .action-feed div {
+    animation: none;
+  }
+}
+.wild-card img {
+  background: #f0eddb;
+  padding: 3px;
+  border-radius: 3px;
+  border-bottom: 3px solid #477968;
+  box-sizing: content-box;
+}

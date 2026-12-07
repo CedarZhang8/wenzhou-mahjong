@@ -1,3 +1,4 @@
+import { GameControls } from "./components/GameControls";
 import { useEffect, useState } from "react";
 import { useRoom } from "./useRoom";
 import { TableView } from "./TableView";
@@ -9,7 +10,11 @@ export default function App() {
   const room = useRoom();
   const s = room.snapshot;
   const [selected, setSelected] = useState<string | null>(null),
-    [overhead, setOverhead] = useState(false),
+    [viewOpen, setViewOpen] = useState(false),
+    [pitch, setPitch] = useState(() => {
+      const n = Number(localStorage.getItem("oujian.pitch") ?? 33);
+      return Number.isFinite(n) ? Math.max(25, Math.min(80, n)) : 33;
+    }),
     [audit, setAudit] = useState(false),
     [invite, setInvite] = useState(false),
     [copied, setCopied] = useState(false),
@@ -21,7 +26,7 @@ export default function App() {
   const isHand = s?.hand.some((t) => t.id === selected);
   const canAct = room.status === "online";
   const rotate = () => {
-    if (!tile) return;
+    if (!tile || isHand) return;
     room.send({
       type: isHand ? "moveHand" : "movePublic",
       tileId: tile.id,
@@ -46,8 +51,8 @@ export default function App() {
       if (e.key.toLowerCase() === "r") rotate();
       if (tray && selected) {
         const d: Record<string, number[]> = {
-          ArrowLeft: [-0.3, 0],
-          ArrowRight: [0.3, 0],
+          ArrowLeft: [-0.94, 0],
+          ArrowRight: [0.94, 0],
           ArrowUp: [0, -0.2],
           ArrowDown: [0, 0.2],
         };
@@ -84,20 +89,39 @@ export default function App() {
       title = "正在准备牌墙";
       detail = "本局牌序只生成一次";
     } else if (s.phase === "committed") {
-      title = me?.seat === 0 ? "轮到你掷骰开牌" : "等庄家掷骰开牌";
+      title =
+        me?.seat === (s.game?.dealer ?? 0)
+          ? "轮到你掷骰开牌"
+          : "等庄家掷骰开牌";
       detail = "牌墙已固定，骰子决定从哪里拿起";
     } else if (s.phase === "exhausted") {
-      title = "这一手，慢慢收好";
-      detail = "余牌 8 张 · 本次理牌体验结束";
+      title = s.game?.matchEnded
+        ? "三圈结束，谢谢同桌"
+        : s.game
+          ? "本局已结算"
+          : "这一手，慢慢收好";
+      detail = s.game ? "核对账单，准备下一局" : "余牌 8 张 · 本次理牌体验结束";
     } else if (s.paused) {
-      title = `等${current?.name ?? "朋友"}回来`;
+      title = `等${
+        s.game?.response
+          ? s.players
+              .filter((p) => !p.online)
+              .map((p) => p.name)
+              .join("、")
+          : (current?.name ?? "朋友")
+      }回来`;
       detail = "牌桌已暂停，手牌和牌墙都保留着";
+    } else if (s.game?.phase === "response") {
+      title = "等待吃碰杠胡响应";
+      detail = s.game.response?.answered
+        ? "已回应，等待其他玩家"
+        : "请选择操作，倒计时结束自动过";
     } else {
       title =
         s.turnId === s.myId
           ? "轮到你出牌"
           : `${current?.name ?? "朋友"}正在出牌`;
-      detail = "手动理牌 · 将手牌拖到桌心放下";
+      detail = "左右拖动理牌 · 向桌心拖动出牌";
     }
   }
   return (
@@ -168,14 +192,15 @@ export default function App() {
           }}
           selected={selected}
           onSelect={setSelected}
-          overhead={overhead}
+          pitch={pitch}
         />
         {s && (
           <>
             <div className="table-meta">
               <span>
                 {s.capacity === 3 ? "三人桌" : "四人桌"}
-                <em>·</em>理牌体验
+                <em>·</em>
+                {s.game ? `温州玩法 · 第 ${s.game.circle} 圈` : "理牌体验"}
               </span>
               <span>
                 {s.roundNumber ? `第 ${s.roundNumber} 局` : "等待开桌"}
@@ -203,7 +228,7 @@ export default function App() {
                           : player.name
                         : "等待入座"}
                     </span>
-                    {player?.seat === 0 &&
+                    {player?.seat === (s.game?.dealer ?? 0) &&
                       s.phase !== "lobby" &&
                       s.phase !== "seating" && <small>庄</small>}
                     {player && s.phase === "lobby" && player.ready && (
@@ -216,13 +241,16 @@ export default function App() {
                           {player.rolls.map((r) => r.join("+")).join(" / ")}
                         </small>
                       )}
+                    {player && s.game && (
+                      <small>{s.game.totals[player.seat]} 分</small>
+                    )}
                     {player && !player.online && <small>离线</small>}
                   </div>
                 );
               })}
             </div>
             <section
-              className={`table-prompt ${s.phase === "playing" ? "playing" : ""}`}
+              className={`table-prompt ${s.phase === "playing" ? "playing" : ""} ${s.game?.settlement ? "settled" : ""}`}
               aria-live="polite"
             >
               <div className="prompt-title">
@@ -256,7 +284,7 @@ export default function App() {
                     <Icon name="shield" size={16} />
                     已锁定牌墙 · {s.ackCount}/{s.capacity} 已确认
                   </div>
-                  {me?.seat === 0 && (
+                  {me?.seat === (s.game?.dealer ?? 0) && (
                     <button
                       className="primary"
                       disabled={
@@ -280,14 +308,23 @@ export default function App() {
                   </button>
                   <button
                     className="primary"
-                    disabled={!canAct || room.busy}
+                    disabled={!canAct || room.busy || !!s.game?.matchEnded}
                     onClick={() => room.send({ type: "ready" })}
                   >
-                    {me?.ready ? "取消准备" : "准备下一局"}
+                    {s.game?.matchEnded
+                      ? "本场结束"
+                      : me?.ready
+                        ? "取消准备"
+                        : "准备下一局"}
                   </button>
                 </div>
               )}
             </section>
+            <GameControls
+              s={s}
+              enabled={canAct && !room.busy}
+              send={room.send}
+            />
             {s.dice && (
               <div className="dice-result">
                 开牌 {s.dice[0]} + {s.dice[1]}
@@ -325,7 +362,7 @@ export default function App() {
           {s?.phase === "playing" ? (
             <>
               <Icon name="hand" />
-              <span>拖动手牌，自由整理</span>
+              <span>左右拖动理牌 · 向桌心出牌</span>
               <b data-testid="hand-count">{s.hand.length} 张</b>
             </>
           ) : (
@@ -357,7 +394,7 @@ export default function App() {
               </button>
               <button
                 className="outline"
-                disabled={!selected || !canAct}
+                disabled={!selected || !canAct || !!isHand}
                 onClick={rotate}
               >
                 <Icon name="rotate" />
@@ -367,18 +404,50 @@ export default function App() {
           )}
           <button
             className="outline"
-            aria-pressed={overhead}
-            onClick={() => setOverhead(!overhead)}
+            aria-expanded={viewOpen}
+            onClick={() => setViewOpen(!viewOpen)}
           >
             <Icon name="view" />
             视角
           </button>
         </div>
       </footer>
+      {viewOpen && (
+        <section className="view-panel" aria-label="视角设置">
+          <label htmlFor="pitch">
+            俯仰角 <b>{pitch}°</b>
+          </label>
+          <input
+            id="pitch"
+            type="range"
+            min="25"
+            max="80"
+            value={pitch}
+            onChange={(e) => {
+              const value = Number(e.target.value);
+              setPitch(value);
+              localStorage.setItem("oujian.pitch", String(value));
+            }}
+          />
+          <div>
+            <span>低视角</span>
+            <span>俯视</span>
+          </div>
+          <button
+            className="text-button"
+            onClick={() => {
+              setPitch(33);
+              localStorage.setItem("oujian.pitch", "33");
+            }}
+          >
+            恢复默认
+          </button>
+        </section>
+      )}
       {tray && s && (
         <section className="hand-tray" aria-label="手牌操作">
           <div className="tray-title">
-            <span>选择一张牌，再用方向键或按钮移动</span>
+            <span>选择一张牌，再用左右键调整顺序</span>
             <button
               className="icon-button"
               aria-label="关闭手牌操作"
@@ -405,19 +474,31 @@ export default function App() {
               <span data-testid="selection-position">
                 位置 {tile.x.toFixed(1)}, {tile.z.toFixed(1)}
               </span>
-              <button aria-label="向左移动" onClick={() => move(-0.4, 0)}>
+              <button aria-label="向左移动" onClick={() => move(-0.94, 0)}>
                 ←
               </button>
-              <button aria-label="向右移动" onClick={() => move(0.4, 0)}>
+              <button aria-label="向右移动" onClick={() => move(0.94, 0)}>
                 →
               </button>
-              <button aria-label="向前移动" onClick={() => move(0, -0.3)}>
-                ↑
+              <button
+                disabled={
+                  !canAct ||
+                  s.turnId !== s.myId ||
+                  s.paused ||
+                  (!!s.game && s.game.phase !== "turn")
+                }
+                onClick={() =>
+                  room.send({
+                    type: "discard",
+                    tileId: tile.id,
+                    x: 0,
+                    z: 0,
+                    angle: 0,
+                  })
+                }
+              >
+                打出
               </button>
-              <button aria-label="向后移动" onClick={() => move(0, 0.3)}>
-                ↓
-              </button>
-              <button onClick={rotate}>旋转</button>
             </div>
           )}
         </section>

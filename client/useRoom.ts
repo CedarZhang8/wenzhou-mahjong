@@ -74,7 +74,10 @@ export function useRoom() {
       const state = latest.current;
       if (
         command.type === "discard" &&
-        (!state || state.turnId !== state.myId || state.paused)
+        (!state ||
+          state.turnId !== state.myId ||
+          state.paused ||
+          (state.game && state.game.phase !== "turn"))
       )
         return;
       const c = {
@@ -82,6 +85,9 @@ export function useRoom() {
         requestId: randomId(),
         roundId: state?.roundId ?? null,
         ...(command.type === "discard" ? { turnIndex: state?.turnIndex } : {}),
+        ...(command.type === "choose"
+          ? { revision: state?.game?.revision }
+          : {}),
       } as Command;
       pending.current.set(c.requestId, c);
       socket.current.send(JSON.stringify(c));
@@ -276,7 +282,14 @@ export function useRoom() {
       ? { type: "resume", requestId: randomId(), token }
       : code
         ? { type: "join", requestId: randomId(), token, name, code }
-        : { type: "create", requestId: randomId(), token, name, capacity };
+        : {
+            type: "create",
+            requestId: randomId(),
+            token,
+            name,
+            capacity,
+            mode: "wenzhou",
+          };
     saved.current = known ? { ...known, intent } : { name, token, intent };
     save();
     auth.current = intent;
