@@ -530,11 +530,18 @@ for (const scenario of ["claims", "win"] as const)
         await expect(
           pages[2].getByRole("button", { name: /^碰 / }),
         ).toBeVisible();
-        await pages[1].screenshot({ path: "artifacts/chow-choice.png" });
-        await pages[1]
-          .getByRole("button", { name: "吃 一万、三万", exact: true })
-          .click();
-        await pages[2].getByRole("button", { name: /^碰 / }).click();
+        // Keep the real 10-second deadline. Software rendering must not spend
+        // that window on screenshots or sequential layout-stability waits.
+        // Both visible controls receive native keyboard activation in parallel;
+        // physical mouse/touch interactions are covered by the multiplayer cases.
+        await Promise.all([
+          pages[1]
+            .getByRole("button", { name: "吃 一万、三万", exact: true })
+            .press("Enter", { timeout: 5000 }),
+          pages[2]
+            .getByRole("button", { name: /^碰 / })
+            .press("Enter", { timeout: 5000 }),
+        ]);
         await expect.poll(() => states[2].game?.melds[0]?.type).toBe("pung");
         expect(states[2].turnId).toBe(states[2].myId);
         expect(states[2].hand).toHaveLength(14);
