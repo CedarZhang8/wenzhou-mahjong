@@ -64,3 +64,5 @@ Files: README.md, Dockerfile, compose.yaml, .github/workflows/ci.yml, docs/verif
 - Final reviewer: foundation_code_review, one independent review. All 12 consequential findings addressed; regression coverage added for atomic persistence, hidden-wall access, original receipt binding, command context, reconnect and collision boundaries. No deferred win/scoring work was added.
 - Delivery: Node production startup, Docker/Compose persistence and healthcheck, GitHub CI, README and scope limitations supplied. Docker and physical iPad remain explicitly unverified; no server credentials were supplied for public deployment.
 - Plan ruling: omit a second permission/merge menu because branch publication and a reviewable draft PR are already authorized; retain the implementation worktree for continued development.
+
+- Linux follow-up: diagnosed continuous idle GPU redraw in software rendering. Added failing draw-call regression, switched to demand-driven drawing with time-based interpolation and texture-load invalidation; all production browser interaction checks pass. Retained identical interaction coverage in CI.

@@ -13,6 +13,7 @@ export function tileAsset(kind: string) {
   return `/tiles/${stem}.svg`;
 }
 export class TileFactory {
+  constructor(private changed: () => void = () => {}) {}
   readonly geometry = new RoundedBoxGeometry(0.82, 1.13, 0.48, 2, 0.065);
   readonly backGeometry = new RoundedBoxGeometry(0.8, 1.11, 0.14, 2, 0.05);
   readonly faceGeometry = new THREE.PlaneGeometry(0.69, 0.97);
@@ -41,7 +42,7 @@ export class TileFactory {
     if (kind) {
       let mat = this.faces.get(kind);
       if (!mat) {
-        const map = this.loader.load(tileAsset(kind));
+        const map = this.loader.load(tileAsset(kind), this.changed);
         map.colorSpace = THREE.SRGBColorSpace;
         map.anisotropy = 8;
         mat = new THREE.MeshStandardMaterial({

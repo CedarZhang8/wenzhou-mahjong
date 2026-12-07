@@ -395,3 +395,45 @@ test("refresh after a lost join acknowledgement reuses the same pending token an
     await guestContext.close();
   }
 });
+
+test("an idle table stops GPU redraws and wakes after a view change", async ({
+  browser,
+}) => {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      (window as any).__draws = 0;
+      for (const proto of [
+        WebGLRenderingContext.prototype,
+        WebGL2RenderingContext.prototype,
+      ])
+        for (const name of [
+          "drawArrays",
+          "drawElements",
+          "drawArraysInstanced",
+          "drawElementsInstanced",
+        ]) {
+          const original = (proto as any)[name];
+          if (!original) continue;
+          (proto as any)[name] = function (...args: any[]) {
+            (window as any).__draws++;
+            return original.apply(this, args);
+          };
+        }
+    });
+    await page.goto("/");
+    await page.getByLabel("你的称呼").waitFor();
+    await page.waitForTimeout(1800);
+    const before = await page.evaluate(() => (window as any).__draws);
+    expect(before).toBeGreaterThan(0);
+    await page.waitForTimeout(350);
+    expect(await page.evaluate(() => (window as any).__draws)).toBe(before);
+    await page.getByRole("button", { name: "视角", exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as any).__draws))
+      .toBeGreaterThan(before);
+  } finally {
+    await context.close();
+  }
+});

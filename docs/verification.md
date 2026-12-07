@@ -7,7 +7,7 @@
 - macOS，Node.js 24.23，TypeScript，Google Chrome + Playwright。
 - `npm test`：25 个服务端、协议、物理及公平性测试。
 - `npm run build`：客户端／服务端 TypeScript 检查及生产构建。
-- `npm run test:browser`：5 个真实浏览器场景，覆盖三人和四人、桌面和模拟 iPad 横屏。每个多人场景使用独立浏览器上下文，真正通过 WebSocket 联机；不是静态 mock。
+- `npm run test:browser`：6 个真实浏览器场景，覆盖三人和四人、桌面和模拟 iPad 横屏。每个多人场景使用独立浏览器上下文，真正通过 WebSocket 联机；不是静态 mock。
 - 内置浏览器工具在本环境不可用，采用本机 Chrome + Playwright/CDP 执行鼠标和多点触控。尚未做 iPad 真机 Safari 验收。
 - Docker 不在本机可用；Dockerfile、Compose 与命名卷配置已提供，但不声称通过容器实跑。
 
@@ -56,3 +56,7 @@
 - 本版开放房间人数为 3 或 4，不包含机器人、旁观者或房主强制终止本局。
 
 生产构建可由同一 Node 服务提供静态网页与 WebSocket；公网部署等待提供服务器。
+
+## 软件渲染回归
+
+初次 Linux CI 暴露了静止牌桌持续绘制造成的多页面资源争用，浏览器步骤超时。强制本机 Chrome 使用 SwiftShader 后复现：连续打开三个页面到可操作的累计时间约为 3／13／31 秒。改为有变化时绘制、动画使用实际时间插值后，相同检查约为 3／4／6 秒。增加 WebGL draw-call 回归：静置后绘制计数不增加，切换视角重新绘制；先验证旧实现失败，再验证新实现通过。生产构建上的五个交互／渲染场景通过；开发文件访问拒绝另有独立用例。

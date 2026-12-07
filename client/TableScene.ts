@@ -28,7 +28,7 @@ export class TableScene {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(42, 1, 0.1, 150);
-  private factory = new TileFactory();
+  private factory = new TileFactory(() => this.invalidate());
   private meshes = new Map<string, THREE.Group>();
   private items = new Map<string, Item>();
   private drags = new Map<number, Drag>();
@@ -41,6 +41,13 @@ export class TableScene {
   private ray = new THREE.Raycaster();
   private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.05);
   private frame = 0;
+  private animateUntil = 0;
+  private needsRender = true;
+  private lastRender = 0;
+  private invalidate = () => {
+    this.animateUntil = performance.now() + 1000;
+    this.needsRender = true;
+  };
   private observer: ResizeObserver;
   private dice = new THREE.Group();
   private lastDice = "";
@@ -196,7 +203,7 @@ export class TableScene {
     this.observer.observe(host);
     this.resize();
     this.update(null);
-    this.animate();
+    this.frame = requestAnimationFrame(this.animate);
   }
   private context = (e: Event) => e.preventDefault();
   private seat() {
@@ -218,6 +225,7 @@ export class TableScene {
     return this.rotate(x, z, (this.seat() * Math.PI) / 2);
   }
   private resize() {
+    this.invalidate();
     const w = this.host.clientWidth,
       h = this.host.clientHeight;
     if (!w || !h) return;
@@ -227,12 +235,15 @@ export class TableScene {
     this.camera.updateProjectionMatrix();
   }
   setView(overhead: boolean) {
+    this.invalidate();
     this.overhead = overhead;
   }
   setSelection(id: string | null) {
+    this.invalidate();
     this.selected = id;
   }
   update(snapshot: Snapshot | null) {
+    this.invalidate();
     this.snapshot = snapshot;
     const next: Item[] = [];
     // Four physical walls, independent of number of participating players.
@@ -416,6 +427,7 @@ export class TableScene {
     this.selected = id;
     this.select(id);
     const offset = new THREE.Vector3(item.x, 0, item.z).sub(point);
+    this.invalidate();
     this.drags.set(e.pointerId, {
       id,
       pointer: e.pointerId,
@@ -432,6 +444,7 @@ export class TableScene {
     const drag = this.drags.get(e.pointerId);
     const point = this.project(e);
     if (!drag || !point) return;
+    this.invalidate();
     const p = point.add(drag.offset);
     drag.pose.x = Math.max(-8.2, Math.min(8.2, p.x));
     drag.pose.z = Math.max(-4.5, Math.min(8.1, p.z));
@@ -485,6 +498,7 @@ export class TableScene {
   private up = (e: PointerEvent) => {
     const drag = this.drags.get(e.pointerId);
     if (!drag) return;
+    this.invalidate();
     this.sendDrag(drag, true);
     this.drags.delete(e.pointerId);
     if (this.renderer.domElement.hasPointerCapture(e.pointerId))
@@ -492,10 +506,12 @@ export class TableScene {
     this.renderer.domElement.style.cursor = "grab";
   };
   private cancel = (e: PointerEvent) => {
+    this.invalidate();
     this.drags.delete(e.pointerId);
     this.renderer.domElement.style.cursor = "grab";
   };
   private cancelAll = () => {
+    this.invalidate();
     for (const pointer of this.drags.keys())
       if (this.renderer.domElement.hasPointerCapture(pointer))
         this.renderer.domElement.releasePointerCapture(pointer);
@@ -503,21 +519,38 @@ export class TableScene {
   };
   private visibility = () => {
     if (document.hidden) this.cancelAll();
+    else this.invalidate();
   };
   private animate = () => {
     this.frame = requestAnimationFrame(this.animate);
+    const now = performance.now();
+    if (
+      document.hidden ||
+      (!this.needsRender && now > this.animateUntil && !this.drags.size)
+    )
+      return;
+    const finalFrame = now >= this.animateUntil;
+    const seconds = this.lastRender ? (now - this.lastRender) / 1000 : 1 / 60;
+    this.lastRender = now;
+    this.needsRender = !finalFrame;
     const target = new THREE.Vector3(
       0,
       this.overhead ? 26 : 11,
       this.overhead ? 10 : 18,
     );
-    this.camera.position.lerp(target, 0.06);
+    this.camera.position.lerp(
+      target,
+      finalFrame ? 1 : 1 - Math.exp(-seconds * 4),
+    );
     this.camera.lookAt(0, 0, 0.8);
     const dragging = new Set([...this.drags.values()].map((d) => d.id));
     for (const [id, mesh] of this.meshes) {
       const item = this.items.get(id)!;
       if (!dragging.has(id))
-        mesh.position.lerp(new THREE.Vector3(item.x, item.y, item.z), 0.25);
+        mesh.position.lerp(
+          new THREE.Vector3(item.x, item.y, item.z),
+          finalFrame ? 1 : 1 - Math.exp(-seconds * 18),
+        );
       mesh.rotation.set(0, -item.angle, 0);
       if (item.flat) mesh.rotateX(item.hidden ? Math.PI / 2 : -Math.PI / 2);
     }
