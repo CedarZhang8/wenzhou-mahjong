@@ -1,0 +1,29 @@
+[Unit]
+Description=Wenzhou Mahjong multiplayer table
+After=network.target
+[Service]
+Type=simple
+User=wenzhou-mahjong
+Group=wenzhou-mahjong
+WorkingDirectory=/srv/wenzhou-mahjong/current
+ExecStart=/opt/wenzhou-mahjong/node/bin/node dist/server/index.js
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8787
+Environment=DATABASE_PATH=/var/lib/wenzhou-mahjong/mahjong.db
+StateDirectory=wenzhou-mahjong
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/wenzhou-mahjong
+MemoryMax=768M
+CPUQuota=100%
+TasksMax=128
+[Install]
+WantedBy=multi-user.target

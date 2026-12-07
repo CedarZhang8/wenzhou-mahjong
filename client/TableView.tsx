@@ -1,0 +1,53 @@
+import { useEffect, useRef, useState } from "react";
+import { TableScene, type SceneCommand } from "./TableScene";
+import type { Snapshot } from "../shared/protocol";
+export function TableView({
+  snapshot,
+  active,
+  send,
+  selected,
+  onSelect,
+  overhead,
+}: {
+  snapshot: Snapshot | null;
+  active: boolean;
+  send: SceneCommand;
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  overhead: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null),
+    scene = useRef<TableScene | null>(null),
+    sendRef = useRef(send),
+    selectRef = useRef(onSelect);
+  const [error, setError] = useState("");
+  sendRef.current = send;
+  selectRef.current = onSelect;
+  useEffect(() => {
+    try {
+      scene.current = new TableScene(
+        ref.current!,
+        (c) => sendRef.current(c),
+        (id) => selectRef.current(id),
+      );
+    } catch {
+      setError("当前浏览器无法启用 3D。请使用支持 WebGL 的 Safari 或 Chrome。");
+    }
+    return () => scene.current?.dispose();
+  }, []);
+  useEffect(() => scene.current?.setActive(active), [active]);
+  useEffect(() => {
+    scene.current?.update(snapshot);
+  }, [snapshot]);
+  useEffect(() => scene.current?.setSelection(selected), [selected]);
+  useEffect(() => scene.current?.setView(overhead), [overhead]);
+  return (
+    <div className="table-canvas" ref={ref}>
+      {error && (
+        <div className="graphics-error" role="alert">
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}

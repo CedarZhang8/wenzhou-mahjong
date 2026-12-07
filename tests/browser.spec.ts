@@ -1,0 +1,441 @@
+import { test, expect } from "@playwright/test";
+import * as THREE from "three";
+import type { Snapshot } from "../shared/protocol";
+// Preserve CSS geometry and pointer coordinates; CI has no hardware GPU.
+const deviceScaleFactor = process.env.CI ? 0.5 : 1;
+function project(
+  box: { x: number; y: number; width: number; height: number },
+  x: number,
+  z: number,
+  y = 0.63,
+) {
+  const camera = new THREE.PerspectiveCamera(
+    box.width / box.height < 1.45 ? 48 : 42,
+    box.width / box.height,
+    0.1,
+    150,
+  );
+  camera.position.set(0, 11, 18);
+  camera.lookAt(0, 0, 0.8);
+  camera.updateMatrixWorld();
+  const p = new THREE.Vector3(x, y, z).project(camera);
+  return {
+    x: box.x + ((p.x + 1) * box.width) / 2,
+    y: box.y + ((1 - p.y) * box.height) / 2,
+  };
+}
+for (const capacity of [3, 4] as const)
+  test(`${capacity} browsers: fixed deal, real mouse drag/discard, multi-touch cancel, refresh recovery and layouts`, async ({
+    browser,
+  }) => {
+    const contexts = await Promise.all(
+      Array.from({ length: capacity }, (_, i) => i).map((i) =>
+        browser.newContext({
+          viewport:
+            i === 2
+              ? { width: 1180, height: 820 }
+              : { width: 1440, height: 960 },
+          hasTouch: i === 2,
+          isMobile: i === 2,
+          deviceScaleFactor,
+        }),
+      ),
+    );
+    const pages = await Promise.all(contexts.map((c) => c.newPage()));
+    const states: Snapshot[] = [];
+    const errors: string[] = [];
+    const pending = Array.from({ length: capacity }, () => new Set<string>());
+    for (const [i, p] of pages.entries()) {
+      await p.addInitScript(() => {
+        const NativeSocket = window.WebSocket;
+        (window as any).__sockets = [];
+        window.WebSocket = class extends NativeSocket {
+          constructor(url: string | URL, protocols?: string | string[]) {
+            super(url, protocols);
+            (window as any).__sockets.push(this);
+          }
+        };
+      });
+      p.on("pageerror", (e) => errors.push(e.message));
+      p.on("websocket", (ws) => {
+        ws.on("framesent", (frame) => {
+          try {
+            const m = JSON.parse(String(frame.payload));
+            if (["moveHand", "movePublic", "discard"].includes(m.type))
+              pending[i].add(m.requestId);
+          } catch {}
+        });
+        ws.on("framereceived", (frame) => {
+          try {
+            const m = JSON.parse(String(frame.payload));
+            if (m.type === "snapshot") states[i] = m.snapshot;
+            if (m.type === "ack" || m.type === "error")
+              pending[i].delete(m.requestId);
+          } catch {}
+        });
+      });
+    }
+    try {
+      await pages[0].goto("/");
+      await pages[0].screenshot({ path: "artifacts/lobby.png" });
+      await pages[0].getByLabel("你的称呼").fill("林间");
+      await pages[0]
+        .getByRole("button", { name: capacity === 3 ? "三人" : "四人" })
+        .click();
+      await pages[0]
+        .getByRole("button", { name: "创建房间", exact: true })
+        .click();
+      await expect(pages[0].getByTestId("room-code")).toBeVisible();
+      const code = await pages[0].getByTestId("room-code").innerText();
+      for (let i = 1; i < capacity; i++) {
+        await pages[i].goto(`/?room=${code}`);
+        await pages[i]
+          .getByLabel("你的称呼")
+          .fill(["", "听雨", "知秋", "松风"][i]);
+        await pages[i]
+          .getByRole("button", { name: "加入房间", exact: true })
+          .click();
+      }
+      for (const p of pages) {
+        await expect(
+          p.getByRole("button", { name: "准备", exact: true }),
+        ).toBeVisible();
+        await p.getByRole("button", { name: "准备", exact: true }).click();
+      }
+      for (const p of pages) {
+        await expect(
+          p.getByRole("button", { name: "掷骰换座", exact: true }),
+        ).toBeVisible();
+        await p.getByRole("button", { name: "掷骰换座", exact: true }).click();
+      }
+      for (const p of pages)
+        await expect(p.getByTestId("commitment-status")).toBeVisible();
+      const dealerIndex = states.findIndex(
+        (s) => s.players.find((p) => p.id === s.myId)?.seat === 0,
+      );
+      const dealer = pages[dealerIndex];
+      await expect(
+        dealer.getByRole("button", { name: "掷骰开牌", exact: true }),
+      ).toBeEnabled();
+      await dealer
+        .getByRole("button", { name: "掷骰开牌", exact: true })
+        .click();
+      for (const p of pages)
+        await expect(p.getByTestId("hand-count")).toContainText(/1[67]/);
+      const commitment = states[0].commitment;
+      expect(states.every((s) => s.commitment === commitment)).toBeTruthy();
+      // Native pointer drag on an actual 3D tile; network snapshots are the observable server result.
+      await dealer.waitForTimeout(1000);
+      let box = (await dealer.locator("canvas").boundingBox())!;
+      const original = { ...states[dealerIndex].hand[4] };
+      let from = project(box, original.x, original.z),
+        to = project(box, original.x + 0.25, 7.2);
+      await dealer.mouse.move(from.x, from.y);
+      await dealer.mouse.down();
+      await dealer.mouse.move(to.x, to.y, { steps: 12 });
+      await dealer.mouse.up();
+      await expect
+        .poll(
+          () => states[dealerIndex].hand.find((t) => t.id === original.id)?.z,
+        )
+        .toBeLessThan(7.7);
+      let lastLayout = "";
+      await expect
+        .poll(
+          () => {
+            const layout = JSON.stringify(states[dealerIndex].hand);
+            const stable = layout === lastLayout;
+            lastLayout = layout;
+            return stable && pending[dealerIndex].size === 0;
+          },
+          { intervals: [100, 100, 200] },
+        )
+        .toBe(true);
+      const arranged = states[dealerIndex].hand.map((t) => ({ ...t }));
+      await dealer.reload();
+      await expect(dealer.getByTestId("hand-count")).toContainText("17");
+      expect(states[dealerIndex].hand).toEqual(arranged);
+      expect(states[dealerIndex].commitment).toBe(commitment);
+      // Two independent fingers move two separate hand tiles; a cancelled finger never discards.
+      const ipad = pages[2],
+        cdp = await contexts[2].newCDPSession(ipad);
+      box = (await ipad.locator("canvas").boundingBox())!;
+      const originals = [{ ...states[2].hand[2] }, { ...states[2].hand[10] }];
+      const touches = originals.map((t, i) => ({
+        id: i + 1,
+        ...project(box, t.x, t.z),
+        radiusX: 2,
+        radiusY: 2,
+        force: 0.8,
+      }));
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: touches,
+      });
+      const moved = originals.map((t, i) => ({
+        id: i + 1,
+        ...project(box, t.x, 7.1),
+        radiusX: 2,
+        radiusY: 2,
+        force: 0.8,
+      }));
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: moved,
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      for (const t of originals)
+        await expect
+          .poll(() => states[2].hand.find((h) => h.id === t.id)?.z)
+          .toBeLessThan(7.7);
+      const beforeCancel = states[2].hand.length,
+        cancelTile = states[2].hand[8];
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ id: 3, ...project(box, cancelTile.x, cancelTile.z) }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ id: 3, ...project(box, 1, 1) }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchCancel",
+        touchPoints: [],
+      });
+      await ipad.waitForTimeout(150);
+      expect(states[2].hand.length).toBe(beforeCancel);
+      // Closing a socket mid-drag cancels the gesture even if release happens after reconnection.
+      box = (await dealer.locator("canvas").boundingBox())!;
+      const interrupted = states[dealerIndex].hand[6];
+      from = project(box, interrupted.x, interrupted.z);
+      to = project(box, 1, 1);
+      await dealer.mouse.move(from.x, from.y);
+      await dealer.mouse.down();
+      await dealer.mouse.move(to.x, to.y, { steps: 8 });
+      await dealer.evaluate(() => (window as any).__sockets.at(-1).close());
+      await expect(
+        dealer.getByText("连接中断，正在找回你的座位…", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        dealer.getByText("连接中断，正在找回你的座位…", { exact: true }),
+      ).not.toBeVisible();
+      await dealer.mouse.up();
+      await dealer.waitForTimeout(150);
+      expect(states[dealerIndex].publicTiles).toHaveLength(0);
+      expect(
+        states[dealerIndex].hand.some((t) => t.id === interrupted.id),
+      ).toBe(true);
+      // Discard by dragging the dealer's physical tile into the public area. Everybody sees the same object and pose.
+      box = (await dealer.locator("canvas").boundingBox())!;
+      const discarded = states[dealerIndex].hand[7];
+      from = project(box, discarded.x, discarded.z);
+      to = project(box, 1, 1);
+      await dealer.mouse.move(from.x, from.y);
+      await dealer.mouse.down();
+      await dealer.mouse.move(to.x, to.y, { steps: 18 });
+      await dealer.mouse.up();
+      for (let i = 0; i < capacity; i++)
+        await expect
+          .poll(() => states[i].publicTiles.some((t) => t.id === discarded.id))
+          .toBeTruthy();
+      expect(states[0].publicTiles).toEqual(states[1].publicTiles);
+      expect(states[1].publicTiles).toEqual(states[2].publicTiles);
+      expect(states[0].remaining).toBe(128 - capacity * 16 - 2);
+      expect(states[0].commitment).toBe(commitment);
+      await pages[0].setViewportSize({ width: 1536, height: 1024 });
+      await pages[0].waitForTimeout(500);
+      await pages[0].screenshot({ path: "artifacts/table-desktop.png" });
+      await ipad.screenshot({ path: "artifacts/table-ipad.png" });
+      for (const p of [pages[0], ipad])
+        expect(
+          await p.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        ).toBeTruthy();
+      // Invite dialog remains usable and exposes a real room URL.
+      await pages[0]
+        .getByRole("button", { name: "邀请好友", exact: true })
+        .click();
+      await expect(pages[0].getByLabel("邀请链接")).toHaveValue(
+        new RegExp(`room=${code}`),
+      );
+      await pages[0].getByRole("button", { name: "关闭邀请" }).click();
+      const originalPlayer = states[0].myId;
+      await pages[0]
+        .getByRole("button", { name: "离开桌面" })
+        .click({ timeout: 2000 });
+      await expect(
+        pages[0].getByRole("button", { name: `返回房间 ${code}` }),
+      ).toBeVisible();
+      await pages[0].getByRole("button", { name: `返回房间 ${code}` }).click();
+      await expect(pages[0].getByTestId("hand-count")).toBeVisible();
+      expect(states[0].myId).toBe(originalPlayer);
+      expect(errors).toEqual([]);
+    } finally {
+      await Promise.all(contexts.map((c) => c.close()));
+    }
+  });
+
+test("development HTTP denies database, sidecars, raw imports and absolute file access", async ({
+  request,
+}) => {
+  for (const path of [
+    "/data/mahjong.db",
+    "/data/mahjong.db-wal",
+    "/data/mahjong.db?raw",
+    `/@fs${process.cwd()}/data/mahjong.db`,
+  ]) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBe(403);
+  }
+});
+
+test("a replaced tab cannot reclaim its seat on an online event; expired credential is evicted", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ deviceScaleFactor });
+  try {
+    const first = await context.newPage();
+    await first.goto("/");
+    await first.getByLabel("你的称呼").fill("旧页面");
+    await first.getByRole("button", { name: "创建房间", exact: true }).click();
+    await expect(first.getByTestId("room-code")).toBeVisible();
+    const code = await first.getByTestId("room-code").innerText();
+    const second = await context.newPage();
+    await second.goto(`/?room=${code}`);
+    await expect(second.getByTestId("room-code")).toBeVisible();
+    await expect(
+      first.getByText("这个座位已在另一个页面打开", { exact: true }),
+    ).toBeVisible();
+    await first.evaluate(() => window.dispatchEvent(new Event("online")));
+    await first.waitForTimeout(1200);
+    await expect(
+      first.getByText("这个座位已在另一个页面打开", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      second.getByRole("button", { name: "准备", exact: true }),
+    ).toBeEnabled();
+    const guest = await browser.newContext({ deviceScaleFactor });
+    try {
+      const p = await guest.newPage();
+      await p.goto(`/?room=${code}`);
+      await p.evaluate((code) => {
+        localStorage.setItem(
+          "oujian.seats.v1",
+          JSON.stringify({
+            [code]: { name: "过期凭证", code, token: "f".repeat(64) },
+          }),
+        );
+      }, code);
+      await p.reload();
+      await expect(
+        p.getByText("房间已解散，或恢复凭证已失效", { exact: true }),
+      ).toBeVisible();
+      expect(
+        await p.evaluate(
+          (code) =>
+            JSON.parse(localStorage.getItem("oujian.seats.v1") || "{}")[code],
+          code,
+        ),
+      ).toBeUndefined();
+      await p.getByLabel("你的称呼").fill("新客人");
+      await p.getByRole("button", { name: "加入房间", exact: true }).click();
+      await expect(p.getByTestId("room-code")).toHaveText(code);
+    } finally {
+      await guest.close();
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test("refresh after a lost join acknowledgement reuses the same pending token and seat", async ({
+  browser,
+}) => {
+  const hostContext = await browser.newContext({ deviceScaleFactor }),
+    guestContext = await browser.newContext({ deviceScaleFactor });
+  try {
+    const host = await hostContext.newPage();
+    await host.goto("/");
+    await host.getByLabel("你的称呼").fill("主人");
+    await host.getByRole("button", { name: "三人", exact: true }).click();
+    await host.getByRole("button", { name: "创建房间", exact: true }).click();
+    await expect(host.getByTestId("room-code")).toBeVisible();
+    const code = await host.getByTestId("room-code").innerText();
+    const guest = await guestContext.newPage();
+    let connections = 0,
+      accepted = false;
+    const tokens: string[] = [];
+    await guest.routeWebSocket("**/ws", (ws) => {
+      const upstream = ws.connectToServer();
+      const drop = connections++ === 0;
+      ws.onMessage((message) => {
+        const m = JSON.parse(String(message));
+        if (m.type === "join") tokens.push(m.token);
+        upstream.send(message);
+      });
+      upstream.onMessage((message) => {
+        const m = JSON.parse(String(message));
+        if (drop) {
+          if (m.type === "session") accepted = true;
+        } else ws.send(message);
+      });
+    });
+    await guest.goto(`/?room=${code}`);
+    await guest.getByLabel("你的称呼").fill("客人");
+    await guest.getByRole("button", { name: "加入房间", exact: true }).click();
+    await expect.poll(() => accepted).toBe(true);
+    await guest.reload();
+    await expect(guest.getByTestId("room-code")).toHaveText(code);
+    expect(tokens).toHaveLength(2);
+    expect(tokens[0]).toBe(tokens[1]);
+  } finally {
+    await hostContext.close();
+    await guestContext.close();
+  }
+});
+
+test("an idle table stops GPU redraws and wakes after a view change", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ deviceScaleFactor });
+  try {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      (window as any).__draws = 0;
+      for (const proto of [
+        WebGLRenderingContext.prototype,
+        WebGL2RenderingContext.prototype,
+      ])
+        for (const name of [
+          "drawArrays",
+          "drawElements",
+          "drawArraysInstanced",
+          "drawElementsInstanced",
+        ]) {
+          const original = (proto as any)[name];
+          if (!original) continue;
+          (proto as any)[name] = function (...args: any[]) {
+            (window as any).__draws++;
+            return original.apply(this, args);
+          };
+        }
+    });
+    await page.goto("/");
+    await page.getByLabel("你的称呼").waitFor();
+    await page.waitForTimeout(1800);
+    const before = await page.evaluate(() => (window as any).__draws);
+    expect(before).toBeGreaterThan(0);
+    await page.waitForTimeout(350);
+    expect(await page.evaluate(() => (window as any).__draws)).toBe(before);
+    await page.getByRole("button", { name: "视角", exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as any).__draws))
+      .toBeGreaterThan(before);
+  } finally {
+    await context.close();
+  }
+});
