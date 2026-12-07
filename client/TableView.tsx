@@ -27,7 +27,7 @@ export function TableView({
     try {
       scene.current = new TableScene(
         ref.current!,
-        (c) => sendRef.current(c),
+        (c, onResult) => sendRef.current(c, onResult),
         (id) => selectRef.current(id),
       );
     } catch {

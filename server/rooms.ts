@@ -99,11 +99,20 @@ export class RoomService {
       if (!r.handRow) {
         r.players.forEach((p) => {
           p.hand.sort((a, b) => a.x - b.x);
-          rowLayout(p.hand);
+          rowLayout(
+            p.hand,
+            r.round?.game?.melds[p.seat].map((m) => m.tiles.length),
+          );
         });
         r.handRow = true;
       }
-      r.players.forEach((p) => (p.connection = null));
+      r.players.forEach((p) => {
+        p.connection = null;
+        rowLayout(
+          p.hand,
+          r.round?.game?.melds[p.seat].map((m) => m.tiles.length),
+        );
+      });
       if (r.allOfflineSince === null)
         r.allOfflineSince = Math.max(...r.players.map((p) => p.leaseUntil));
       this.rooms.set(r.id, r);
@@ -417,7 +426,12 @@ export class RoomService {
             cmd.z <= HAND_BOUNDS.maxZ,
           "手牌需留在自己的牌区",
         );
-        reorderHand(p.hand, tile.id, cmd.x);
+        reorderHand(
+          p.hand,
+          tile.id,
+          cmd.x,
+          r.round?.game?.melds[p.seat].map((m) => m.tiles.length),
+        );
         break;
       }
       case "discard": {
@@ -438,7 +452,10 @@ export class RoomService {
             tileId: cmd.tileId,
           });
         const tile = p.hand.splice(index, 1)[0];
-        rowLayout(p.hand);
+        rowLayout(
+          p.hand,
+          r.round?.game?.melds[p.seat].map((m) => m.tiles.length),
+        );
         r.publicTiles.push({
           ...tile,
           x: cmd.x,
@@ -512,7 +529,10 @@ export class RoomService {
           .filter((t) => !existing.has(t.id))
           .map((t) => ({ ...t, x: 0, z: 8, angle: 0 })),
       ];
-      rowLayout(p.hand);
+      rowLayout(
+        p.hand,
+        r.round?.game?.melds[p.seat].map((m) => m.tiles.length),
+      );
     });
     r.publicTiles = r.publicTiles.filter((t) =>
       g.discards.some((d) => d.tile.id === t.id),
@@ -691,7 +711,10 @@ export class RoomService {
       }
     }
     p.hand.push({ ...tile, x, z: 8, angle: 0 });
-    rowLayout(p.hand);
+    rowLayout(
+      p.hand,
+      r.round?.game?.melds[p.seat].map((m) => m.tiles.length),
+    );
     round.events.push({
       seq: round.events.length,
       position,

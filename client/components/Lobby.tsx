@@ -21,16 +21,7 @@ export function Lobby({
   return (
     <div className="lobby-shade">
       <section className="lobby-panel" aria-label="进入牌桌">
-        <div className="lobby-title">
-          <span className="line" />
-          <span>熟悉的人，围坐一桌</span>
-        </div>
-        <h1>牌桌上的闲时光。</h1>
-        <p className="intro">
-          开一桌温州麻将，邀朋友来坐。
-          <br />
-          拿起牌，慢慢理，按自己的习惯来。
-        </p>
+        <h1>瓯间 · 温州麻将</h1>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -121,19 +112,7 @@ export function Lobby({
             返回房间 {recentCode}
           </button>
         )}
-        <p className="lobby-note">
-          三／四人温州玩法 · 手动理牌 ·
-          吃碰杠胡与逐项计分。最高4倍；部分特殊胡型暂不额外加番。
-        </p>
       </section>
-      <div className="lobby-side-note">
-        <span>瓯</span>
-        <p>
-          一张桌，一手牌。
-          <br />
-          留一点时间给朋友。
-        </p>
-      </div>
     </div>
   );
 }

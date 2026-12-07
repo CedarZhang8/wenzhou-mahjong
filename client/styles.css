@@ -1116,3 +1116,142 @@ h1 {
   border-bottom: 3px solid #477968;
   box-sizing: content-box;
 }
+
+/* Dedicated HUD/action bands reserve their own space; no labels cover the table. */
+.table-stage.has-room {
+  --hud-height: 96px;
+}
+.has-room .table-canvas {
+  top: var(--hud-height);
+}
+.table-stage.has-actions .table-canvas {
+  bottom: 94px;
+}
+.table-hud {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--hud-height);
+  padding: 8px 24px;
+  background: #14231d;
+}
+.hud-status {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  height: 42px;
+  min-width: 0;
+}
+.table-hud .table-meta {
+  position: static;
+  flex-direction: column;
+  gap: 3px;
+  flex: 0 0 auto;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.table-hud .seats {
+  display: grid;
+  gap: 12px;
+  margin-top: 6px;
+}
+.table-hud .seat {
+  position: static;
+  transform: none;
+  min-width: 0;
+  height: 32px;
+  padding: 5px 10px;
+  font-size: 12px;
+  gap: 7px;
+}
+.table-hud .seat > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.table-hud .seat small,
+.table-hud .seat-light {
+  flex-shrink: 0;
+}
+.table-hud .wild-card {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: none;
+  flex-shrink: 0;
+  gap: 7px;
+}
+.table-hud .wild-card img {
+  width: 24px;
+  height: 34px;
+}
+.table-hud .wild-card strong {
+  font-size: 12px;
+}
+.table-hud .wild-card small {
+  margin: 0;
+  font-size: 10px;
+}
+.table-hud .wild-card .lucky-detail {
+  display: none;
+}
+.table-hud .action-feed {
+  position: static;
+  margin-left: auto;
+  min-width: 0;
+  font-size: 12px;
+}
+.table-hud .action-feed div {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.table-stage .claim-controls {
+  inset: auto 0 0;
+  transform: none;
+  max-width: none;
+  height: 94px;
+  border-radius: 0;
+  padding: 8px 20px;
+}
+.table-stage .claim-controls > div {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  justify-content: safe center;
+}
+.claim-controls button {
+  flex-shrink: 0;
+}
+.bottom-help {
+  min-width: 0;
+}
+.bottom-help span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bottom-help b,
+.bottom-actions {
+  flex-shrink: 0;
+}
+.lobby-panel h1 {
+  font-size: 30px;
+  margin: 0 0 30px;
+}
+@media (max-width: 1200px) {
+  .table-hud {
+    padding-inline: 16px;
+  }
+  .hud-status {
+    gap: 16px;
+  }
+}
+
+.turn-status {
+  position: absolute;
+  inset: auto 0 0;
+  height: 94px;
+  display: grid;
+  place-items: center;
+  color: #dcc591;
+  background: #14231d;
+  font-size: 14px;
+}

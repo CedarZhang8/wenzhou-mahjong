@@ -1,4 +1,4 @@
-import { GameControls } from "./components/GameControls";
+import { GameControls, GameStatus } from "./components/GameControls";
 import { useEffect, useState } from "react";
 import { useRoom } from "./useRoom";
 import { TableView } from "./TableView";
@@ -178,17 +178,18 @@ export default function App() {
                 <Icon name="close" />
               </button>
             </>
-          ) : (
-            <span className="quiet-label">自在理牌，围坐相聚</span>
-          )}
+          ) : null}
         </div>
       </header>
-      <div className="table-stage">
+      <div
+        className={`table-stage ${s ? "has-room" : ""} ${s?.phase === "playing" ? "has-actions" : ""}`}
+      >
         <TableView
           snapshot={s}
           active={canAct}
-          send={(c) => {
-            if (canAct) room.send(c);
+          send={(c, onResult) => {
+            if (canAct) room.send(c, onResult);
+            else onResult?.(false);
           }}
           selected={selected}
           onSelect={setSelected}
@@ -196,141 +197,152 @@ export default function App() {
         />
         {s && (
           <>
-            <div className="table-meta">
-              <span>
-                {s.capacity === 3 ? "三人桌" : "四人桌"}
-                <em>·</em>
-                {s.game ? `温州玩法 · 第 ${s.game.circle} 圈` : "理牌体验"}
-              </span>
-              <span>
-                {s.roundNumber ? `第 ${s.roundNumber} 局` : "等待开桌"}
-                {s.phase === "playing" || s.phase === "exhausted"
-                  ? ` · 余牌 ${s.remaining}`
-                  : ""}
-              </span>
-            </div>
-            <div className="seats">
-              {Array.from({ length: s.capacity }, (_, i) => {
-                const player = s.players.find((p) => p.seat === i);
-                const relative = (i - (me?.seat ?? 0) + 4) % 4;
-                return (
-                  <div
-                    key={i}
-                    className={`seat seat-${relative} ${player?.id === s.turnId ? "active" : ""}`}
-                  >
-                    <span
-                      className={`seat-light ${player?.online ? "on" : ""}`}
-                    />
-                    <span>
-                      {player
-                        ? player.id === s.myId
-                          ? `${player.name} · 我`
-                          : player.name
-                        : "等待入座"}
-                    </span>
-                    {player?.seat === (s.game?.dealer ?? 0) &&
-                      s.phase !== "lobby" &&
-                      s.phase !== "seating" && <small>庄</small>}
-                    {player && s.phase === "lobby" && player.ready && (
-                      <small>已准备</small>
-                    )}
-                    {player &&
-                      s.phase === "seating" &&
-                      player.rolls.length > 0 && (
-                        <small>
-                          {player.rolls.map((r) => r.join("+")).join(" / ")}
-                        </small>
-                      )}
-                    {player && s.game && (
-                      <small>{s.game.totals[player.seat]} 分</small>
-                    )}
-                    {player && !player.online && <small>离线</small>}
-                  </div>
-                );
-              })}
-            </div>
-            <section
-              className={`table-prompt ${s.phase === "playing" ? "playing" : ""} ${s.game?.settlement ? "settled" : ""}`}
-              aria-live="polite"
-            >
-              <div className="prompt-title">
-                <span />
-                {title}
-                <span />
+            <div className="table-hud">
+              <div className="hud-status">
+                <div className="table-meta">
+                  <span>
+                    {s.capacity === 3 ? "三人桌" : "四人桌"}
+                    <em>·</em>
+                    {s.game ? `温州玩法 · 第 ${s.game.circle} 圈` : "理牌体验"}
+                  </span>
+                  <span>
+                    {s.roundNumber ? `第 ${s.roundNumber} 局` : "等待开桌"}
+                    {s.phase === "playing" || s.phase === "exhausted"
+                      ? ` · 余牌 ${s.remaining}`
+                      : ""}
+                  </span>
+                </div>
+                <GameStatus s={s} />
               </div>
-              <p>{detail}</p>
-              {s.phase === "lobby" && (
-                <button
-                  className="primary"
-                  disabled={!canAct || room.busy}
-                  onClick={() => room.send({ type: "ready" })}
-                >
-                  {me?.ready ? "取消准备" : "准备"}
-                </button>
-              )}
-              {s.phase === "seating" && (
-                <button
-                  className="primary"
-                  disabled={!canAct || room.busy || !!me?.rolls.length}
-                  onClick={() => room.send({ type: "seatRoll" })}
-                >
-                  <Icon name="dice" />
-                  {me?.rolls.length ? "已掷骰，等朋友" : "掷骰换座"}
-                </button>
-              )}
-              {s.phase === "committed" && (
-                <>
-                  <div className="commitment" data-testid="commitment-status">
-                    <Icon name="shield" size={16} />
-                    已锁定牌墙 · {s.ackCount}/{s.capacity} 已确认
-                  </div>
-                  {me?.seat === (s.game?.dealer ?? 0) && (
-                    <button
-                      className="primary"
-                      disabled={
-                        !canAct ||
-                        room.busy ||
-                        s.ackCount < s.capacity ||
-                        s.players.some((p) => !p.online)
-                      }
-                      onClick={() => room.send({ type: "openWall" })}
+              <div
+                className="seats"
+                style={{
+                  gridTemplateColumns: `repeat(${s.capacity},minmax(0,1fr))`,
+                }}
+              >
+                {Array.from({ length: s.capacity }, (_, i) => {
+                  const player = s.players.find((p) => p.seat === i);
+                  const relative = (i - (me?.seat ?? 0) + 4) % 4;
+                  return (
+                    <div
+                      key={i}
+                      className={`seat seat-${relative} ${player?.id === s.turnId ? "active" : ""}`}
                     >
-                      <Icon name="dice" />
-                      掷骰开牌
-                    </button>
-                  )}
-                </>
-              )}
-              {s.phase === "exhausted" && (
-                <div className="end-actions">
-                  <button className="outline" onClick={() => setAudit(true)}>
-                    校验本局
-                  </button>
+                      <span
+                        className={`seat-light ${player?.online ? "on" : ""}`}
+                      />
+                      <span>
+                        {player
+                          ? player.id === s.myId
+                            ? `${player.name} · 我`
+                            : player.name
+                          : "等待入座"}
+                      </span>
+                      {player?.seat === (s.game?.dealer ?? 0) &&
+                        s.phase !== "lobby" &&
+                        s.phase !== "seating" && <small>庄</small>}
+                      {player && s.phase === "lobby" && player.ready && (
+                        <small>已准备</small>
+                      )}
+                      {player &&
+                        s.phase === "seating" &&
+                        player.rolls.length > 0 && (
+                          <small>
+                            {player.rolls.map((r) => r.join("+")).join(" / ")}
+                          </small>
+                        )}
+                      {player && s.game && (
+                        <small>{s.game.totals[player.seat]} 分</small>
+                      )}
+                      {player && !player.online && <small>离线</small>}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            {s.phase !== "playing" && (
+              <section
+                className={`table-prompt ${s.game?.settlement ? "settled" : ""}`}
+                aria-live="polite"
+              >
+                <div className="prompt-title">
+                  <span />
+                  {title}
+                  <span />
+                </div>
+                <p>{detail}</p>
+                {s.phase === "lobby" && (
                   <button
                     className="primary"
-                    disabled={!canAct || room.busy || !!s.game?.matchEnded}
+                    disabled={!canAct || room.busy}
                     onClick={() => room.send({ type: "ready" })}
                   >
-                    {s.game?.matchEnded
-                      ? "本场结束"
-                      : me?.ready
-                        ? "取消准备"
-                        : "准备下一局"}
+                    {me?.ready ? "取消准备" : "准备"}
                   </button>
-                </div>
-              )}
-            </section>
+                )}
+                {s.phase === "seating" && (
+                  <button
+                    className="primary"
+                    disabled={!canAct || room.busy || !!me?.rolls.length}
+                    onClick={() => room.send({ type: "seatRoll" })}
+                  >
+                    <Icon name="dice" />
+                    {me?.rolls.length ? "已掷骰，等朋友" : "掷骰换座"}
+                  </button>
+                )}
+                {s.phase === "committed" && (
+                  <>
+                    <div className="commitment" data-testid="commitment-status">
+                      <Icon name="shield" size={16} />
+                      已锁定牌墙 · {s.ackCount}/{s.capacity} 已确认
+                    </div>
+                    {me?.seat === (s.game?.dealer ?? 0) && (
+                      <button
+                        className="primary"
+                        disabled={
+                          !canAct ||
+                          room.busy ||
+                          s.ackCount < s.capacity ||
+                          s.players.some((p) => !p.online)
+                        }
+                        onClick={() => room.send({ type: "openWall" })}
+                      >
+                        <Icon name="dice" />
+                        掷骰开牌
+                      </button>
+                    )}
+                  </>
+                )}
+                {s.phase === "exhausted" && (
+                  <div className="end-actions">
+                    <button className="outline" onClick={() => setAudit(true)}>
+                      校验本局
+                    </button>
+                    <button
+                      className="primary"
+                      disabled={!canAct || room.busy || !!s.game?.matchEnded}
+                      onClick={() => room.send({ type: "ready" })}
+                    >
+                      {s.game?.matchEnded
+                        ? "本场结束"
+                        : me?.ready
+                          ? "取消准备"
+                          : "准备下一局"}
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+            {s.phase === "playing" && !s.game?.options.length && (
+              <div className="turn-status" aria-live="polite">
+                {title}
+              </div>
+            )}
             <GameControls
               s={s}
               enabled={canAct && !room.busy}
               send={room.send}
             />
-            {s.dice && (
-              <div className="dice-result">
-                开牌 {s.dice[0]} + {s.dice[1]}
-                <span>·</span>从第 {Math.floor(s.cut! / 32) + 1} 面牌墙拿起
-              </div>
-            )}
             {(room.status === "reconnecting" ||
               room.status === "connecting" ||
               room.status === "replaced") && (
@@ -362,14 +374,11 @@ export default function App() {
           {s?.phase === "playing" ? (
             <>
               <Icon name="hand" />
-              <span>左右拖动理牌 · 向桌心出牌</span>
+              <span>左右理牌 · 松手出牌</span>
               <b data-testid="hand-count">{s.hand.length} 张</b>
             </>
           ) : (
-            <>
-              <span className="tiny-tile" />
-              拿起牌，慢慢来。
-            </>
+            <>{s && <span>{title}</span>}</>
           )}
         </div>
         <div className="bottom-actions">
@@ -402,14 +411,16 @@ export default function App() {
               </button>
             </>
           )}
-          <button
-            className="outline"
-            aria-expanded={viewOpen}
-            onClick={() => setViewOpen(!viewOpen)}
-          >
-            <Icon name="view" />
-            视角
-          </button>
+          {s && (
+            <button
+              className="outline"
+              aria-expanded={viewOpen}
+              onClick={() => setViewOpen(!viewOpen)}
+            >
+              <Icon name="view" />
+              视角
+            </button>
+          )}
         </div>
       </footer>
       {viewOpen && (
@@ -469,7 +480,7 @@ export default function App() {
               </button>
             ))}
           </div>
-          {tile && (
+          {tile && isHand && (
             <div className="tile-adjust">
               <span data-testid="selection-position">
                 位置 {tile.x.toFixed(1)}, {tile.z.toFixed(1)}

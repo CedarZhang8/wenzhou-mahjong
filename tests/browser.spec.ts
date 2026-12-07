@@ -270,6 +270,13 @@ for (const capacity of [3, 4] as const)
             () => document.documentElement.scrollWidth <= innerWidth,
           ),
         ).toBeTruthy();
+      for (const p of [pages[0], ipad]) {
+        const canvas = (await p.locator("canvas").boundingBox())!;
+        for (const hud of await p.locator(".seat, .wild-card").all()) {
+          const box = (await hud.boundingBox())!;
+          expect(box.y + box.height).toBeLessThanOrEqual(canvas.y);
+        }
+      }
       // Invite dialog remains usable and exposes a real room URL.
       await pages[0]
         .getByRole("button", { name: "邀请好友", exact: true })
@@ -447,7 +454,9 @@ test("an idle table stops GPU redraws and wakes after a view change", async ({
         }
     });
     await page.goto("/");
-    await page.getByLabel("你的称呼").waitFor();
+    await page.getByLabel("你的称呼").fill("静止渲染测试");
+    await page.getByRole("button", { name: "创建房间", exact: true }).click();
+    await expect(page.getByTestId("room-code")).toBeVisible();
     await page.waitForTimeout(1800);
     const before = await page.evaluate(() => (window as any).__draws);
     expect(before).toBeGreaterThan(0);
@@ -515,6 +524,7 @@ for (const scenario of ["claims", "win"] as const)
           .click();
         await pages[0].screenshot({ path: "artifacts/settlement.png" });
       } else {
+        const beforeCanvas = await pages[2].locator("canvas").boundingBox();
         await pages[0]
           .getByRole("button", { name: "展开手牌操作", exact: true })
           .click();
@@ -530,6 +540,9 @@ for (const scenario of ["claims", "win"] as const)
         await expect(
           pages[2].getByRole("button", { name: /^碰 / }),
         ).toBeVisible();
+        expect(await pages[2].locator("canvas").boundingBox()).toEqual(
+          beforeCanvas,
+        );
         // Keep the real 10-second deadline. Software rendering must not spend
         // that window on screenshots or sequential layout-stability waits.
         // Both visible controls receive native keyboard activation in parallel;
@@ -545,10 +558,139 @@ for (const scenario of ["claims", "win"] as const)
         await expect.poll(() => states[2].game?.melds[0]?.type).toBe("pung");
         expect(states[2].turnId).toBe(states[2].myId);
         expect(states[2].hand).toHaveLength(14);
+        await pages[2].setViewportSize({ width: 1180, height: 820 });
+        await pages[2].waitForTimeout(1100);
+        await pages[2].screenshot({ path: "artifacts/meld-ipad.png" });
         await expect(pages[1].getByLabel("牌桌动态")).toContainText("碰");
+        await pages[2]
+          .getByRole("button", { name: "视角", exact: true })
+          .click();
+        for (const angle of [25, 80]) {
+          await pages[2]
+            .getByLabel("俯仰角", { exact: false })
+            .fill(String(angle));
+          await pages[2].waitForTimeout(1100);
+          await pages[2].screenshot({
+            path: `artifacts/meld-ipad-${angle}.png`,
+          });
+        }
       }
     } finally {
       await Promise.all(contexts.map((c) => c.close()));
       await f.close();
     }
   });
+
+test("development scene: a dropped tile stays put through delayed acknowledgement and rolls back on rejection", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    const modulePath = "/client/TableScene.ts";
+    const { TableScene } = await import(modulePath);
+    const host = document.createElement("div");
+    host.style.cssText = "position:fixed;inset:96px 0 154px;z-index:100";
+    document.body.append(host);
+    const w = window as any;
+    w.testState = {
+      roomId: "test",
+      roundId: "r",
+      phase: "playing",
+      myId: "me",
+      turnId: "me",
+      players: [{ id: "me", seat: 0, handCount: 1 }],
+      hand: [{ id: "tile", kind: "m1", x: 0, z: 8, angle: 0 }],
+      publicTiles: [],
+      wallPositions: [],
+      dice: null,
+    };
+    w.testScene = new TableScene(
+      host,
+      (c: any, done: any) => {
+        if (c.type === "discard") {
+          w.testCommand = c;
+          w.testDone = done;
+        }
+      },
+      () => {},
+    );
+    w.testScene.update(w.testState);
+    w.testScene.setActive(true);
+  });
+  const box = (await page.locator("canvas").last().boundingBox())!;
+  await page.waitForTimeout(1100);
+  const from = project(box, 0, 8),
+    to = project(box, 1.4, -0.6, 0.05);
+  const drag = async () => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 12 });
+    await page.mouse.up();
+  };
+  const position = () =>
+    page.evaluate(() => {
+      const p = (window as any).testScene.meshes.get("tile").position;
+      return { x: p.x, y: p.y, z: p.z };
+    });
+  await drag();
+  await expect
+    .poll(() => page.evaluate(() => !!(window as any).testCommand))
+    .toBe(true);
+  const c = await page.evaluate(() => (window as any).testCommand);
+  for (const delay of [50, 300, 1100]) {
+    await page.waitForTimeout(delay);
+    expect(await position()).toEqual({ x: c.x, y: 0.28, z: c.z });
+  }
+  // Rejection restores the original hand without mutating the authoritative snapshot.
+  await page.evaluate(() => (window as any).testDone(false));
+  await expect
+    .poll(async () => Math.abs((await position()).z - 8))
+    .toBeLessThan(0.01);
+  await drag();
+  await page.waitForTimeout(100);
+  const confirmed = await position();
+  await page.evaluate(() => {
+    const w = window as any,
+      c = w.testCommand;
+    w.testDone(true);
+    w.testScene.update({
+      ...w.testState,
+      hand: [],
+      players: [{ id: "me", seat: 0, handCount: 0 }],
+      publicTiles: [
+        {
+          id: "tile",
+          kind: "m1",
+          ownerId: "me",
+          x: c.x,
+          z: c.z,
+          angle: c.angle,
+        },
+      ],
+    });
+  });
+  await page.waitForTimeout(100);
+  expect(await position()).toEqual(confirmed);
+  expect(
+    await page.evaluate(() => (window as any).testScene.flights.size),
+  ).toBe(0);
+  // Both near and far hand rows must remain in the actual camera frustum at every supported pitch.
+  for (const pitch of [25, 33, 55, 80]) {
+    await page.evaluate((p) => (window as any).testScene.setView(p), pitch);
+    await page.waitForTimeout(1100);
+    expect(
+      await page.evaluate(() => {
+        const scene = (window as any).testScene;
+        const v = scene.camera.position.clone();
+        for (const x of [-8.2, 8.2])
+          for (const z of [-8.2, 8.2])
+            for (const y of [0, 1.2]) {
+              v.set(x, y, z).project(scene.camera);
+              if (Math.abs(v.x) > 1 || Math.abs(v.y) > 1) return false;
+            }
+        return true;
+      }),
+    ).toBe(true);
+  }
+  await page.evaluate(() => (window as any).testScene.dispose());
+});

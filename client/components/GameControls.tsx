@@ -20,42 +20,8 @@ export function GameControls({
     concealedKong: "暗杠",
     addedKong: "补杠",
   };
-  const motions: Record<string, string> = {
-    deal: "发牌完成",
-    draw: "摸了一张牌",
-    discard: "打出",
-    chow: "吃",
-    pung: "碰",
-    kong: "杠",
-    win: "胡牌",
-  };
-  const latest = g.motions.slice(-2);
   return (
     <>
-      {g.wild && (
-        <aside className="wild-card" aria-label="财神">
-          <img src={tileAsset(g.wild)} alt={tileName(g.wild)} />
-          <div>
-            <strong>财神 · {tileName(g.wild)}</strong>
-            <small>白板代原牌 · 底 {g.base}</small>
-            <small>
-              翻财 {g.luckyDice?.join(" + ")} · 尾数第{" "}
-              {(g.luckyDice?.[0] ?? 0) + (g.luckyDice?.[1] ?? 0)} 叠
-            </small>
-          </div>
-        </aside>
-      )}
-      {latest.length > 0 && (
-        <div className="action-feed" aria-live="polite" aria-label="牌桌动态">
-          {latest.map((m) => (
-            <div key={m.id}>
-              <b>{s.players.find((p) => p.seat === m.seat)?.name}</b>{" "}
-              {motions[m.kind]}{" "}
-              {m.tile && m.kind !== "draw" ? tileName(m.tile.kind) : ""}
-            </div>
-          ))}
-        </div>
-      )}
       {s.phase === "playing" && g.options.length > 0 && (
         <section className="claim-controls" aria-label="吃碰杠胡操作">
           {g.response && (
@@ -142,6 +108,49 @@ export function GameControls({
           </details>
           <small>最高 4 倍不叠加；单吊、全球神、双财神归位暂不额外加番。</small>
         </section>
+      )}
+    </>
+  );
+}
+
+export function GameStatus({ s }: { s: Snapshot }) {
+  const g = s.game;
+  if (!g) return null;
+  const motions: Record<string, string> = {
+    deal: "发牌完成",
+    draw: "摸了一张牌",
+    discard: "打出",
+    chow: "吃",
+    pung: "碰",
+    kong: "杠",
+    win: "胡牌",
+  };
+  const latest = g.motions.slice(-1);
+  return (
+    <>
+      {g.wild && (
+        <aside className="wild-card" aria-label="财神">
+          <img src={tileAsset(g.wild)} alt={tileName(g.wild)} />
+          <div>
+            <strong>财神 · {tileName(g.wild)}</strong>
+            <small>白板代原牌 · 底 {g.base}</small>
+            <small className="lucky-detail">
+              翻财 {g.luckyDice?.join(" + ")} · 尾数第{" "}
+              {(g.luckyDice?.[0] ?? 0) + (g.luckyDice?.[1] ?? 0)} 叠
+            </small>
+          </div>
+        </aside>
+      )}
+      {latest.length > 0 && (
+        <div className="action-feed" aria-live="polite" aria-label="牌桌动态">
+          {latest.map((m) => (
+            <div key={m.id}>
+              <b>{s.players.find((p) => p.seat === m.seat)?.name}</b>{" "}
+              {motions[m.kind]}{" "}
+              {m.tile && m.kind !== "draw" ? tileName(m.tile.kind) : ""}
+            </div>
+          ))}
+        </div>
       )}
     </>
   );
