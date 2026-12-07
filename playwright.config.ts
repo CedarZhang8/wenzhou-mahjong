@@ -2,15 +2,18 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "./tests",
   testMatch: "browser.spec.ts",
-  timeout: 120000,
+  timeout: process.env.CI ? 240000 : 120000,
   expect: { timeout: 15000 },
   workers: 1,
   use: {
     baseURL: "http://127.0.0.1:5173",
     viewport: { width: 1440, height: 960 },
     launchOptions: {
-      ...(process.env.CI ? {} : { channel: "chrome" }),
-      args: ["--enable-unsafe-swiftshader"],
+      channel: process.env.CI ? "chromium" : "chrome",
+      args: [
+        "--enable-unsafe-swiftshader",
+        ...(process.env.CI ? ["--use-angle=swiftshader"] : []),
+      ],
     },
   },
   webServer: {

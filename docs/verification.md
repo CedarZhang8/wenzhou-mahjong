@@ -60,3 +60,5 @@
 ## 软件渲染回归
 
 初次 Linux CI 暴露了静止牌桌持续绘制造成的多页面资源争用，浏览器步骤超时。强制本机 Chrome 使用 SwiftShader 后复现：连续打开三个页面到可操作的累计时间约为 3／13／31 秒。改为有变化时绘制、动画使用实际时间插值后，相同检查约为 3／4／6 秒。增加 WebGL draw-call 回归：静置后绘制计数不增加，切换视角重新绘制；先验证旧实现失败，再验证新实现通过。生产构建上的五个交互／渲染场景通过；开发文件访问拒绝另有独立用例。
+
+Linux CI 使用完整 Chromium 的 new headless 模式与明确的 SwiftShader 软件渲染；CSS 视区和全部操作断言不变，栅格比例设为 0.5，单场景上限 240 秒，适配无 GPU 的共享运行器。本机截图保持原生 1×，用于视觉核对。浏览器模式依据 [Playwright 官方说明](https://playwright.dev/docs/browsers#chromium-new-headless-mode)。本机另以完整三人交互流程验证了强制 SwiftShader 渲染。

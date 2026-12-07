@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 import * as THREE from "three";
 import type { Snapshot } from "../shared/protocol";
+// Preserve CSS geometry and pointer coordinates; CI has no hardware GPU.
+const deviceScaleFactor = process.env.CI ? 0.5 : 1;
 function project(
   box: { x: number; y: number; width: number; height: number },
   x: number,
@@ -35,7 +37,7 @@ for (const capacity of [3, 4] as const)
               : { width: 1440, height: 960 },
           hasTouch: i === 2,
           isMobile: i === 2,
-          deviceScaleFactor: 1,
+          deviceScaleFactor,
         }),
       ),
     );
@@ -294,7 +296,7 @@ test("development HTTP denies database, sidecars, raw imports and absolute file 
 test("a replaced tab cannot reclaim its seat on an online event; expired credential is evicted", async ({
   browser,
 }) => {
-  const context = await browser.newContext();
+  const context = await browser.newContext({ deviceScaleFactor });
   try {
     const first = await context.newPage();
     await first.goto("/");
@@ -316,7 +318,7 @@ test("a replaced tab cannot reclaim its seat on an online event; expired credent
     await expect(
       second.getByRole("button", { name: "准备", exact: true }),
     ).toBeEnabled();
-    const guest = await browser.newContext();
+    const guest = await browser.newContext({ deviceScaleFactor });
     try {
       const p = await guest.newPage();
       await p.goto(`/?room=${code}`);
@@ -353,8 +355,8 @@ test("a replaced tab cannot reclaim its seat on an online event; expired credent
 test("refresh after a lost join acknowledgement reuses the same pending token and seat", async ({
   browser,
 }) => {
-  const hostContext = await browser.newContext(),
-    guestContext = await browser.newContext();
+  const hostContext = await browser.newContext({ deviceScaleFactor }),
+    guestContext = await browser.newContext({ deviceScaleFactor });
   try {
     const host = await hostContext.newPage();
     await host.goto("/");
@@ -399,7 +401,7 @@ test("refresh after a lost join acknowledgement reuses the same pending token an
 test("an idle table stops GPU redraws and wakes after a view change", async ({
   browser,
 }) => {
-  const context = await browser.newContext();
+  const context = await browser.newContext({ deviceScaleFactor });
   try {
     const page = await context.newPage();
     await page.addInitScript(() => {
