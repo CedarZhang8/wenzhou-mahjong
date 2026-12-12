@@ -527,13 +527,33 @@ test("an idle table stops GPU redraws and wakes after a view change", async ({
         }
     });
     await page.goto("/");
+    // Entering a room starts a second module graph and downloads the
+    // tile atlas. Waiting a fixed interval from the room code can sample
+    // the upload itself on cold connections.
+    const assets = new Set<import("@playwright/test").Request>();
+    const failures: string[] = [];
+    page.on("request", (req) => {
+      if (/\.(webp|bin)(\?|$)/.test(req.url())) assets.add(req);
+    });
+    page.on("requestfinished", (req) => assets.delete(req));
+    page.on("requestfailed", (req) => {
+      if (assets.delete(req)) failures.push(new URL(req.url()).pathname);
+    });
+    page.on("response", (res) => {
+      if (assets.has(res.request()) && !res.ok())
+        failures.push(new URL(res.url()).pathname);
+    });
     await page.getByLabel("你的称呼").fill("静止渲染测试");
     await page.getByRole("button", { name: "创建房间", exact: true }).click();
     await expect(page.getByTestId("room-code")).toBeVisible();
-    await page.waitForTimeout(1800);
+    await page.locator('canvas[aria-busy="false"]').waitFor();
+    await expect.poll(() => assets.size, { timeout: 30000 }).toBe(0);
+    expect(failures).toEqual([]);
+    // Allow the decoded images and the final shader warmup to draw.
+    await page.waitForTimeout(900);
     const before = await page.evaluate(() => (window as any).__draws);
     expect(before).toBeGreaterThan(0);
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(1050);
     expect(await page.evaluate(() => (window as any).__draws)).toBe(before);
     await page.getByRole("button", { name: "视角", exact: true }).click();
     await page.getByLabel("俯仰角", { exact: false }).fill("60");

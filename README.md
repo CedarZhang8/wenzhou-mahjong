@@ -6,7 +6,9 @@
 
 **当前代码为温州规则试玩版。** 支持3／4人吃碰明暗补杠、抢补杠胡、自摸／点炮、财神和逐项计分、连庄与三圈结算。最高4倍不叠加；单吊、全球神、双财神归位暂不额外加番，待继续核对。旧理牌体验房保留原玩法，新建房间使用温州规则。
 
-[人物、光照与窗景](docs/research/2026-12-12-light.md) · [录制与复核](tools/README.md)
+![实际运行的四人桌](docs/verification/photo-table.png)
+
+[大厅](docs/verification/photo-lobby.png) · [iPad 尺寸碰牌后](docs/verification/photo-meld.png) · [性能与界面核对](docs/verification.md) · [人物、光照与窗景](docs/research/2026-12-12-light.md) · [录制与复核](tools/README.md)
 
 ## 本地运行
 
