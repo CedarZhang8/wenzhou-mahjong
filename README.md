@@ -2,7 +2,9 @@
 
 与朋友围坐同一张 3D 牌桌，自己理牌，自由摆放弃牌。浏览器客户端通过 WebSocket 连接权威服务端。
 
-[打开公网试玩](https://mahjong.nederlands.com.cn) · [部署与运维说明](docs/deployment.md)
+[直接看牌桌](https://mahjong.nederlands.com.cn/?preview=table) · [打开公网试玩](https://mahjong.nederlands.com.cn) · [部署与运维说明](docs/deployment.md)
+
+预览可以切换全桌、近桌和俯视，点「重播」再看一遍。它只回放独立测试局的一轮出牌和摸牌，不会加入房间、占座或影响现有牌局。
 
 **当前代码为温州规则试玩版。** 支持3／4人吃碰明暗补杠、抢补杠胡、自摸／点炮、财神和逐项计分、连庄与三圈结算。最高4倍不叠加；单吊、全球神、双财神归位暂不额外加番，待继续核对。旧理牌体验房保留原玩法，新建房间使用温州规则。
 

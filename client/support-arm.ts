@@ -1,36 +1,16 @@
-import { CatmullRomCurve3, MathUtils, Vector3, Vector4 } from "three";
+import {
+  CatmullRomCurve3,
+  MathUtils,
+  Quaternion,
+  Vector3,
+  Vector4,
+} from "three";
 
 // Cross sections of a bent sleeve. Fix the wrist at the base of the palm
 // before interpolating the elbow. Rotating vertices directly at the joint
 // would squeeze the sleeve to zero volume as it bends back on itself.
-const up = [
-  [2.75, 5.98, 0.08],
-  [3.83, 5.36, 0.12],
-  [4.42, 4.69, 0.438],
-  [4.84, 3.58, 1.26],
-  [5.04, 2.84, 2.08],
-  [4.99, 1.76, 3.0],
-  [4.92, 1.13, 4.12],
-  [4.25, 1.34, 4.19],
-  [3.64, 1.95, 4.17],
-  [3.07, 2.94, 3.83],
-  [2.51, 4.12, 3.55],
-  [1.971, 4.54, 3.33],
-].map((p) => new Vector3(...p));
-const down = [
-  [2.75, 5.98, 0.08],
-  [3.71, 5.21, 0.06],
-  [4.24, 4.56, 0.07],
-  [4.42, 3.41, 0.106],
-  [4.64, 2.11, 0.02],
-  [4.75, 0.73, 0.134],
-  [4.62, -0.52, 0.43],
-  [4.36, -1.28, 1.13],
-  [3.89, -1.68, 1.87],
-  [3.04, -1.82, 2.52],
-  [2.33, -1.81, 3.173],
-  [1.91, -1.62, 3.35],
-].map((p) => new Vector3(...p));
+const upper = 5.864;
+const lower = 5.046;
 const widths = [
   0.56, 1.1, 1.33, 1.34, 1.27, 1.21, 1.194, 1.191, 1.168, 1.077, 0.941, 0.874,
 ];
@@ -38,7 +18,7 @@ const rings = 23;
 export class SupportArm {
   readonly sections = Array.from({ length: 3 * rings }, () => new Vector4());
   private curve = new CatmullRomCurve3(
-    up.map((p) => p.clone()),
+    Array.from({ length: widths.length }, () => new Vector3()),
     false,
     "centripetal",
   );
@@ -47,41 +27,69 @@ export class SupportArm {
   private average = new Vector3();
   private x = new Vector3();
   private transverse = new Vector3();
-  pose(path: number, fall: number, wrist: Vector3) {
+  readonly shoulder = new Vector3();
+  readonly elbow = new Vector3();
+  private relax = new Quaternion();
+  // The wrist can travel away from the cup. Solve the two link lengths
+  // first, then round the fabric around the bony elbow.
+  pose(
+    path: number,
+    carry: number,
+    wrist: Vector3,
+    release: Vector4,
+    turn: Quaternion,
+  ) {
     const c = this.curve.points;
-    const swing = Math.sin(Math.PI * path);
-    const travel = MathUtils.lerp(path, fall, 0.27);
-    for (let i = 0; i < c.length; i++) {
-      const carry = MathUtils.smoothstep(i, 3, 10);
-      const next = c[i];
-      next.lerpVectors(up[i], down[i], travel * (1 - 0.49 * carry));
-      next.x += carry * 0.69 * swing;
-      next.y += 0.46 * carry * swing;
-      next.z += carry * (0.57 + 0.43 * swing);
-    }
-    // The wrist must follow the same rigid transform as the ceramic.
-    // Under load the elbow moves later, and stays closer to the body.
-    c[11].copy(wrist);
-    c[7].set(
-      6.98 + 0.24 * swing,
-      2.716 - 0.708 * travel,
-      3.77 - 2.673 * travel,
-    );
-    c[6].lerp(c[7], 0.76);
-    c[5].lerp(c[7], 0.43);
-    c[8].lerpVectors(c[7], c[11], 0.216);
-    const mid = this.average.lerpVectors(c[7], c[11], 0.517);
-    c[9].copy(mid);
-    this.dir.subVectors(c[11], c[7]).normalize();
-    c[10].copy(c[11]).addScaledVector(this.dir, -0.754);
-    c[9].lerp(this.average.copy(c[11]).addScaledVector(this.dir, -1.45), 0.68);
-    for (let j = 0; j < 5; j++)
-      for (let i = 3; i < 11; i++) {
-        c[i].lerp(
-          this.average.addVectors(c[i - 1], c[i + 1]).multiplyScalar(0.5),
-          0.512,
-        );
+    const { shoulder, elbow, dir, average } = this;
+    const lift = 1 - MathUtils.lerp(path, carry, 0.27);
+    shoulder.set(3.791, 5.061 + 0.324 * lift, 0.173 + 0.428 * lift);
+    dir.subVectors(wrist, shoulder);
+    const distance = dir.length();
+    dir.divideScalar(distance);
+    const reach =
+      (distance * distance + lower * lower - upper * upper) / (2 * distance);
+    const radius = Math.sqrt(Math.max(0, lower * lower - reach * reach));
+    // Among points on the elbow circle, prefer the one that keeps the
+    // metacarpals and the forearm aligned. Gravity pulls the elbow down.
+    average.set(1, -0.21, 0).applyQuaternion(turn);
+    average.y -= 0.364 * lift + 0.084;
+    average.x += 0.084 + 0.116 * release.y;
+    average.addScaledVector(dir, -average.dot(dir)).normalize();
+    elbow
+      .copy(wrist)
+      .addScaledVector(dir, -reach)
+      .addScaledVector(average, radius);
+    // Off the cup the heel of the hand can follow the forearm.
+    // Ease the radial deviation out without undoing the wrist roll.
+    if (release.y > 0) {
+      const palm = this.x.set(-1, 0.21, 0).normalize().applyQuaternion(turn);
+      const bone = this.transverse.subVectors(wrist, elbow).normalize();
+      const bend = palm.angleTo(bone);
+      const free = MathUtils.smoothstep(release.y, 0.06, 0.76);
+      if (bend > 0.44) {
+        const delta =
+          Math.min(bend - 0.44, (bend - 0.44) * (bend - 0.44) * 1.54) *
+          0.66 *
+          free;
+        this.average.crossVectors(palm, bone).normalize();
+        turn.premultiply(this.relax.setFromAxisAngle(this.average, delta));
       }
+    }
+    c[0].set(2.75, 5.98, 0.08);
+    c[1].copy(shoulder);
+    c[6].copy(elbow);
+    c[11].copy(wrist);
+    for (let i = 1; i < 5; i++) {
+      c[i + 1].lerpVectors(shoulder, elbow, i / 5);
+      c[i + 6].lerpVectors(elbow, wrist, i / 5);
+    }
+    // Ease into the bend, retaining full thickness at the outside fold.
+    for (let j = 0; j < 3; j++)
+      for (let i = 4; i <= 8; i++)
+        c[i].lerp(
+          average.addVectors(c[i - 1], c[i + 1]).multiplyScalar(0.5),
+          0.42,
+        );
     for (let i = 0; i < rings; i++)
       this.curve.getPoint(i / (rings - 1), this.spine[i]);
     // Relax rings with a small radius of curvature. Parallel transport
@@ -94,7 +102,7 @@ export class SupportArm {
           0.36,
         );
       }
-    const { dir, x, transverse } = this;
+    const { x, transverse } = this;
     x.set(1, 0, 0);
     for (let i = 0; i < rings; i++) {
       const center = this.spine[i];

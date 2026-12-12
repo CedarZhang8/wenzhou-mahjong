@@ -263,10 +263,10 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
           : 0;
         const h =
           height -
-          front * (rib ? 0.672 : 0.873) -
-          split * (rib ? 0.199 : 0.17) +
-          ripple;
-        const x = c * r * (rib ? 1.086 : 1),
+          front * (rib ? 0.569 : 0.873) -
+          split * (rib ? 0.061 : 0.17) +
+          ripple * 0.71;
+        const x = c * r * (rib ? 1.034 : 1),
           z = 0.63 + s * r + (rib ? 0.097 * c : 0);
         const u = rib ? 692 + 34 * c : side === 0 ? 330 + 16 * c : 83 + 12 * c;
         const v = rib
@@ -376,6 +376,17 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
           : 0;
       p.x *= 1 - 0.54 * throat;
       let depthAt = 0.65 + T.MathUtils.lerp(rear, rear * 0.44 - 0.03, throat);
+      if (side > 0) {
+        // The source scan included a hard lock of hair under the
+        // near ear. Tuck its base inside the neck, leaving the layered
+        // geometry to describe the part of the bob below the ear.
+        const low = 1 - T.MathUtils.smoothstep(y, 8.385, 9.353);
+        const back = 1 - T.MathUtils.smoothstep(depthAt, 1.335, 1.835);
+        const d = Math.hypot(p.x, depthAt - 0.32);
+        const shrink = low * back * Math.max(0, 1 - 0.539 / Math.max(0.03, d));
+        p.x *= 1 - shrink;
+        depthAt -= (depthAt - 0.32) * shrink;
+      }
       if (side <= 0) {
         // Continue the rear of the neck through the bottom of the
         // scan. A constant cross-section here would leave a saw cut
@@ -389,7 +400,7 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
         p.x += p.x * factor;
         depthAt += (depthAt - 0.32) * factor;
       }
-      xyz.push(p.x, y - 0.21 * throat + 0.65 * wisp, depthAt);
+      xyz.push(p.x, y - 0.21 * throat + 0.228 * wisp, depthAt);
       rgba.push(side, 1, 0, depth);
       st.push(uv[i * 2] / 65535, uv[i * 2 + 1] / 65535);
     }
@@ -420,7 +431,7 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
       root.lerp(a, seed(k + 1) * 0.76).lerp(b, seed(k + 2) * 0.56);
       const bob =
         side > 0 &&
-        root.y > 7.42 &&
+        root.y > 8.553 &&
         root.y < 10.71 &&
         root.z < 0.64 &&
         (root.x > 1.12 || root.z < -0.96);
@@ -431,7 +442,7 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
       const len = short
         ? 0.147 + f * 0.241
         : bob
-          ? 0.27 + f * 0.49
+          ? 0.136 + f * 0.319
           : 0.116 + 0.27 * f;
       radial.subVectors(root, centre);
       if (bob || short) radial.y *= 0.19;
@@ -497,7 +508,7 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
     ];
     const widths =
       side === 1
-        ? [1.24, 1.23, 1.179, 1.097, 1.063, 0.937, 0.742]
+        ? [1.24, 1.23, 1.179, 1.096, 1.098, 1.082, 0.859]
         : [1.37, 1.36, 1.29, 1.236, 1.256, 1.233, 1.01];
     const column = new T.CatmullRomCurve3(throat).getPoints(24);
     tube(
@@ -712,27 +723,39 @@ const lids = `
 // finger. A rider near the lip adjusts after, while the middle finger
 // bears the weight. The shadow uses the same phase as the skin.
 uniform float tick;
+uniform vec4 relaxHand,restCup;
 float motion(float t,float a,float b,float c,float d){
   return smoothstep(a,b,t)*(1.-smoothstep(c,d,t));
+}
+// Release load before the distal joints fully extend. Thumb opposition
+// and the two central digits support the cup through the landing.
+vec4 relaxDigits(){
+  float t=mod(tick,37.41);
+  return vec4(
+     motion(t,1.416,1.858,35.167,35.549),
+     motion(t,1.673,1.978,34.973,35.366),
+     motion(t,1.625,2.017,34.916,35.316),
+     motion(t,1.476,1.901,34.726,35.307)
+   );
 }
 void adjustCup(out vec3 fore,out vec3 middle,out vec3 ring,out vec3 little){
   float t=mod(tick,37.41);
   float tip=motion(t,.713,1.213,1.371,1.917);
   float hook=motion(t,.124,.69,.973,1.426);
   float pull=motion(t,1.464,1.794,2.047,2.629);
-  float slip=motion(t,2.246,2.754,2.957,3.57);
-  float press=motion(t,2.892,3.346,3.601,4.183);
+  float slip=motion(t,1.562,1.822,2.157,2.38);
+  float press=motion(t,1.453,1.709,1.851,2.26);
   float raise=motion(t,15.44,15.86,16.1,16.93);
   float breathe=.35*sin(2.96*tick+1.08)+.18*sin(4.2*tick-.77);
-  fore=vec3(.134*hook+.24*pull-.08*press+.027*breathe+.1*raise,
-            .091*hook+.187*pull+.052*raise,
-            .103*hook+.272*pull-.051*press+.015*breathe);
+  fore=vec3(.099*hook+.116*pull-.053*press+.027*breathe+.1*raise,
+            .066*hook+.101*pull+.052*raise,
+            .063*hook+.109*pull-.061*press+.015*breathe);
   middle=vec3(-.055*hook+.081*tip+.037*pull-.103*slip,.038*slip,
               -.035*hook+.068*pull+.047*slip);
   ring=vec3(-.057*tip+.092*slip-.094*press+.012*breathe,.023*tip+.061*press,
             -.092*tip-.037*slip+.011*breathe);
-  little=vec3(.153*tip+.29*slip-.045*press+.025*breathe,.136*tip+.214*slip+.047*raise,
-              -.291*tip-.348*slip-.157*press-.031*breathe);
+  little=vec3(.115*tip+.103*slip-.045*press+.025*breathe,.096*tip+.081*slip+.047*raise,
+              -.082*tip-.074*slip-.056*press-.031*breathe);
 }
 uniform vec4 expression[3],attention[3];
 vec2 eyeLocal(vec2 chart,float s){
@@ -753,7 +776,10 @@ const vertex =
   `
 attribute vec4 joint;
 attribute vec4 sheet;
-uniform vec4 cup,grip,surface;
+uniform vec4 cup,grip,surface,ceramic,handTurn;
+vec3 twist(vec4 q,vec3 p){
+  return p+2.*cross(q.xyz,cross(q.xyz,p)+q.w*p);
+}
 
 uniform vec3 present,locks[7];
 uniform vec4 ribs[3],spine[3],section[48],support,relaxed[69];
@@ -943,6 +969,23 @@ void main(){
          N.y+=.94*weight*sin(5.69*crease);
          cavity*=1.+.37*weight*ridge;
          stress.x+=.59*tension;
+         // The placket falls as the elbow comes down. A fold gathers
+         // first at the waistband, then under the arm nearer the lens.
+         float chest=smoothstep(.173,1.86,position.z);
+         float side=1.-smoothstep(-3.86,.71,position.x);
+         float pinned=chest*smoothstep(-2.83,-.51,position.y)*(1.-smoothstep(4.18,6.41,position.y));
+         float drop=gesture(mod(tick,37.41),1.066,2.115,2.521,3.674);
+         float creaseA=position.y-.415*position.x-1.02-.691*load+.38*shift-.472*drop;
+         float creaseB=position.y+.214*position.x-.22-1.26*load+.281*breathing+.137*lag;
+         float crestA=exp(-3.282*creaseA*creaseA);
+         float crestB=exp(-6.19*creaseB*creaseB);
+         float valley=exp(-7.061*(creaseB+.536)*(creaseB+.536));
+         float gathered=pinned*side*(.53+.56*drop+.719*relaxHand.z);
+         p.z+=gathered*(.193*crestA+.182*crestB-.112*valley);
+         p.y-=pinned*(.269*relaxHand.z-.073*crestA+.123*shift);
+         p.x+=gathered*.22*crestA;
+         N.y+=gathered*(1.16*crestA*creaseA+2.12*crestB*creaseB-1.43*valley*(creaseB+.536));
+         cavity*=1.+gathered*(.242*crestB-.417*valley+.114*crestA);
       }
       if(part<.5){
          vec4 panel=samplePanel(s,position.xy);
@@ -975,6 +1018,37 @@ void main(){
            p.z+=tip*(.067*drift+.106*support.z*arm+.072);
         }
       }
+      if(s>.5){
+         // The ribbed neck is sewn to the yoke. The weight of the
+         // sweater gathers the front panel where it meets the lap.
+         float band=part==5.?1.:smoothstep(4.19,6.74,position.y);
+         float ease=.39+.08*band;
+         p=mix(position,p,ease);
+         N=normalize(mix(normal,N,ease));
+         cavity=mix(1.,cavity,.56);
+         float shoulder=clamp(.29*position.x,-1.,1.);
+         float shrug=gesture(clock,1.713,2.481,2.829,3.91);
+         float higher=shoulder*(.288*settle-.383*shrug+.074*breathing);
+         p.y+=band*(higher+.107*breathing+.086*shift+.156*attention[2].z);
+         p.x+=band*(.119*shift-.085*load);
+         p.z+=band*(.07*breathing-.117*shrug*shoulder);
+         if(part<.5){
+            vec4 f=samplePanel(s,position.xy);
+            float lap=(1.-smoothstep(1.43,4.52,abs(position.y-.244)))*smoothstep(-1.1,1.41,position.z);
+            float diagonal=position.y+.38*position.x+.5*sin(1.42*position.x+f.z);
+            float gather=diagonal-.484-.61*f.y-.381*f.w-.23*shrug;
+            float wave=3.89*gather+.56*sin(.81*diagonal+.47*position.z);
+            float arc=cos(wave)-.37*sin(wave*1.88);
+            float ridge=sin(wave)+.69*cos(wave*1.88);
+            float amplitude=(.443+.24*shift+.217*shrug+.26*f.w)*lap;
+            p+=N*arc*.21*amplitude;
+            N.y+=.76*ridge*amplitude;
+            N.x+=.29*ridge*amplitude;
+            cavity*=1.+.19*arc*amplitude;
+            p.z+=.132*lap-.091*lung*breathing;
+            p.y+=.155*lap*shrug;
+         }
+      }
       p.x-=neckBand*.18*load;
       p.y+=neckBand*.056*load*p.x;
       p.z+=lifting*.28*max(0.,-lean.y*p.x*.24);
@@ -991,7 +1065,14 @@ void main(){
         dip=mix(dip,grip.z,grip.w);
         aim=mix(aim,grip.y,grip.w);
       }
-      if(s>.5&&(part>=7.||part==1.)){
+      if(s>.5&&part==8.&&joint.z>1.){
+        float free=smoothstep(1.47,1.7,joint.z);
+        float edge=smoothstep(1.41,2.419,-position.z);
+        vec3 offset=mix(locks[1],locks[2],.739);
+        p+=offset*(.274*edge+.527*free);
+        p.y+=offset.z*.311+.076*edge*look.z+.03*free*sin(4.8*tick+8.7*uv.x);
+        p.x-=.082*look.y*edge;
+      }else if(s>.5&&(part>=7.||part==1.)){
         // Transport the motion of the underlying locks, with separate
         // strand tips toward the rim. The parting stays on the scalp.
         float bob=smoothstep(1.19,1.77,abs(p.x));
@@ -1003,12 +1084,12 @@ void main(){
         int i=int(k);
         vec3 sway=mix(locks[i],locks[i+1],fract(k));
         float tip=part>=8.?1.-uv.y:ends;
-        float weight=part>=8.?tip*tip*(1.31+.65*joint.z):1.18*tip;
+        float weight=part>=8.?tip*tip*(.712+.294*joint.z):.43*tip;
         if(part==9.){
            // Long sections at the temples slip over the ear. As a
            // head turn ends, these continue forward, then relax.
            float fine=joint.z;
-           float lag=(1.68-.87*uv.x)*tip*tip;
+           float lag=(.97-.65*uv.x)*tip*tip;
            float flutter=sin(4.77*tick-3.6*tip+fine*1.69);
            vec3 outer=mix(locks[5],locks[6],fine);
            p.z+=lag*(outer.z*.81-.083*look.y+.049*flutter+.071*look.w);
@@ -1016,13 +1097,13 @@ void main(){
            p.x+=lag*(outer.x*.54+.035+.041*flutter);
         }
         float flow=sin(12.*u+tick*3.17);
-        float drift=weight*(.064+.071*flow+.22*length(sway));
+        float drift=weight*(.023+.022*flow+.172*length(sway));
         // Gravity holds the ends down while the jaw tilts up. The
         // unlocked part can slip out over the collar as the bob swings.
         float lengthwise=part>=8.?tip*tip:ends;
         float spread=.82+.27*sin(u*27.13);
         p+=sway*weight*spread;
-        p.z+=lengthwise*(1.54*(dip-.318)+.653*aim+.084*flow);
+        p.z+=lengthwise*(.91*(dip-.318)+.419*aim+.041*flow);
         p.y+=lengthwise*.104*look.z;
         // Short hairs tucked behind the ear move with it, longer
         // strands at the nape slide over the raised collar.
@@ -1032,11 +1113,11 @@ void main(){
            float loose=smoothstep(.26,.63,joint.z);
            float trail=dot(sway,vec3(.368,.374,.84));
            float comb=sin(u*72.4-1.44*tip+3.51*joint.z);
-           p.x+=rim*(.091*air+.13*sway.x+.097*comb);
-           p.z+=rim*(.14*comb*loose+.69*trail+.122*look.w*loose);
-           p.y+=rim*(.09*comb-.105*loose);
-           p.z+=rim*(.53*locks[5].z+.084*air);
-           p.y+=rim*(.233*abs(sway.z)+.041*air);
+           p.x+=rim*(.046*air+.082*sway.x+.043*comb);
+           p.z+=rim*(.082*comb*loose+.48*trail+.039*look.w*loose);
+           p.y+=rim*(.037*comb-.047*loose);
+           p.z+=rim*(.281*locks[5].z+.036*air);
+           p.y+=rim*(.129*abs(sway.z)+.024*air);
         }
         p.y-=lengthwise*.096*abs(aim);
         if(part>=8.){
@@ -1047,7 +1128,7 @@ void main(){
         }
         p.y+=weight*(.048*look.y+.046*flow+.19*length(sway));
         p.x+=drift*sin(4.31*tick-7.93*u);
-        p.z+=drift*cos(2.85*tick+5.23*u)+.147*weight*look.w;
+        p.z+=drift*cos(2.85*tick+5.23*u)+.067*weight*look.w;
         N+=sway*weight*.63;
       }
       if(part==7.){
@@ -1199,9 +1280,14 @@ void main(){
           p=position;
           N=normal;
           if(part==11.){
-            float wave=sin(8.*p.x+7.*p.z+16.*tick)*surface.w*.133;
-            p.y+=surface.z+dot(p.xz,surface.xy)+wave;
-            N=normalize(vec3(-surface.x,1.,-surface.y)+normal*.154);
+            // Two short, crossing residual waves on the longer tilt.
+            // Light sees the derivative, not only the average level.
+            float a=6.37*p.x+4.06*p.z+37.54*tick;
+            float b=3.08*p.x-6.58*p.z-31.1*tick;
+            float small=min(.0136,surface.w*.105);
+            p.y+=surface.z+dot(p.xz,surface.xy)+small*(sin(a)+.47*sin(b));
+            vec2 slope=surface.xy+small*(cos(a)*vec2(6.37,4.06)+.47*cos(b)*vec2(3.08,-6.58));
+            N=normalize(vec3(-slope.x,1.,-slope.y)+normal*.118);
           }else if(part==3.){
              vec3 indexMove,middleMove,ringMove,littleMove;
              adjustCup(indexMove,middleMove,ringMove,littleMove);
@@ -1213,32 +1299,75 @@ void main(){
              vec3 shift=mix(mix(mix(indexMove,middleMove,middle),ringMove,ring),littleMove,little);
              float curve=smoothstep(.144,.647,sheet.y+.132*little)*(1.-thumb);
              float distal=smoothstep(.43,.751,sheet.y+.132*little);
-             float arc=curve*shift.x;
+             vec4 opening=relaxDigits();
+             float rollOff=mix(mix(mix(opening.x,opening.y,middle),opening.z,ring),opening.w,little);
+             float releaseThumb=motion(mod(tick,37.41),1.632,1.962,35.012,35.356);
+             float open=mix(rollOff,releaseThumb,thumb);
+             float loose=open*(1.-.576*relaxHand.z);
+             float arc=curve*shift.x*(1.-open);
              // Pivot the heel of the palm below the knuckles.
              float hinge=1.-smoothstep(-.41,.193,sheet.y);
              p.y-=.377*hinge;
              N=rotate(N,z,-.21*hinge);
              p=rotate(p,y,arc);
              N=rotate(N,y,arc);
-             float lift=curve*shift.y*(.12+.88*distal);
+             float lift=curve*shift.y*(.12+.88*distal)*(1.-open);
              p.xz*=1.+lift;
-             p.y+=curve*(shift.z+(.104*little-.044)*lift);
+             p.y+=curve*(shift.z+(.104*little-.044)*lift)*(1.-open);
+             // Roll the fingertips off the cylinder one knuckle at a
+             // time. The thumb opens against them on the far side.
+             float opposition=smoothstep(.141,.282,sheet.x)*smoothstep(-.183,.151,sheet.y);
+             // Anatomical hinges from the tips back to the palm. Moving
+             // each pivot with its parent keeps the phalanx lengths.
+             float finger=1.-thumb;
+             float along=sheet.y+.138*little;
+             float tipAngle=(.144-.055*little)*smoothstep(.655,.794,along)*smoothstep(.0,.768,open);
+             float midAngle=(.403-.06*little)*smoothstep(.429,.646,along)*smoothstep(.047,.911,open);
+             float baseAngle=(.363-.071*little)*smoothstep(.104,.386,along)*smoothstep(.157,1.,open);
+             float curl=smoothstep(.23,.913,relaxHand.y+.162*ring)*(1.-.78*relaxHand.z);
+             float bend=finger*(1.-relaxHand.z*(.37+.243*ring)-curl*(.697+.241*ring));
+             vec3 hingeD=vec3(-1.065+.29*little,0.,.314+.213*little);
+             vec3 hingeP=vec3(-.832+.263*little,0.,.836+.097*little);
+             vec3 hingeM=vec3(-.107+.019*little,0.,1.172-.085*little);
+             p=hingeD+rotate(p-hingeD,y,tipAngle*bend);
+             p=hingeP+rotate(p-hingeP,y,midAngle*bend);
+             p=hingeM+rotate(p-hingeM,y,baseAngle*bend);
+             vec3 thenar=vec3(1.22,0.,.19);
+             float abduction=(-.237*loose+.478*curl)*opposition;
+             p=thenar+rotate(p-thenar,y,abduction);
+             N=rotate(N,y,abduction+bend*(tipAngle+midAngle+baseAngle));
+             p.y+=loose*(.027*curve*(1.-middle)-.039*little*curve-.176*opposition);
              float signedRadius=length(p.xz);
              vec2 radial=p.xz/signedRadius;
              float wall=.923+.113*p.y/3.19;
              float press=1.-smoothstep(.014,.385,signedRadius-wall);
-             p.xz+=radial*max(.0,wall-.003-signedRadius);
-             cavity*=1.-.58*press;
+             float squash=(1.-open)*pad*(1.-smoothstep(.0,.154,signedRadius-wall));
+             p.xz+=radial*max(-.046*squash,wall-.003-signedRadius)*(1.-relaxHand.y);
+             cavity*=1.-.58*press*(1.-open);
           }
-          p=cup.xyz+rotate(rotate(rotate(p,y,grip.x),x,cup.w),y,grip.y);
-          N=rotate(rotate(rotate(N,y,grip.x),x,cup.w),y,grip.y);
+          if(part==3.){
+            p=relaxed[66].xyz+twist(handTurn,p-vec3(2.28,-.084,.92));
+            N=twist(handTurn,N);
+            // As a curled fingertip slides clear, resolve the last
+            // few millimetres against the porcelain in its own frame.
+            if(relaxHand.y>.00001 && relaxHand.y<.958){
+               vec3 q=twist(vec4(-ceramic.xyz,ceramic.w),p-cup.xyz);
+               float d=length(q.xz);
+               float gap=d-(.923+.113*q.y/3.19);
+               vec2 correction=q.xz/max(d,.001)*max(.0,-gap);
+               p+=twist(ceramic,vec3(correction.x,0.,correction.y));
+            }
+          }else{
+            p=cup.xyz+twist(ceramic,p);
+            N=twist(ceramic,N);
+          }
           if(part==3.&&sheet.y<-.29){
              // Round the transition where the wrist turns into the
              // sleeve. The forearm and metacarpals have separate axes.
              float join=1.-smoothstep(-.638,-.29,sheet.y);
              vec3 axis=normalize(cross(relaxed[67].xyz,relaxed[68].xyz));
              vec3 radial=position-vec3((.247-sheet.y)*3.19,-.049,.84);
-             radial=rotate(rotate(rotate(radial,y,grip.x),x,cup.w),y,grip.y);
+             radial=twist(handTurn,radial);
              vec3 center=relaxed[66].xyz-axis*(.32+.489*join);
              p=mix(p,center+radial*(1.-.26*join),join);
           }
@@ -1415,7 +1544,7 @@ void main(){
       p.x+=arm*(.24*shrug+.31*lateral)*smoothstep(.22,.57,flex);
     }
     vec3 hip=vec3(0,-4.7,0);
-    float weight=smoothstep(-5.7,-1.3,p.y);
+    float weight=propped?1.:smoothstep(-5.7,-1.3,p.y);
     if(sleeve&&!propped)weight*=part>2.5?.17:1.-joint.w*.83;
     p=hip+rotate(rotate(p-hip,x,forward*weight),y,rotateTorso*weight);
     float rock=yaw.z;
@@ -1426,8 +1555,10 @@ void main(){
   }
   if(s>.5){
      p.y-=.84;
+     if(part==1.||part>=7.)p.y-=.191;
      if(part!=1.&&part<7.)p.x*=.888;
   }
+  if(part==12.){p=position+restCup.xyz;N=normal;}
   if(propped&&part==2.){
     // The wood supports this elbow. Flatten the nap above the rail
     // and hold the cloth clear of the backs of the closest row.
@@ -1479,6 +1610,7 @@ void main(){
     card.z=along*blend;
   }else if(part==2.)card.z=propped&&lean.z<.035?joint.w*.84:0.;
   if(propped&&part==3.)stress=vec2(1.,float(lean.z<.035));
+  if(part==10.||part==11.)stress.y=float(lean.z<.035&&restCup.w<.988);
 
   region=vec4(part,s,position.y,part==1.?joint.w:arm);
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
@@ -1489,6 +1621,7 @@ const fragment =
   fingerFeatures +
   `
 uniform sampler2D textile,faces,portrait,elbows,palmColor,expressions,laugh;
+uniform vec3 cupWorld;
 varying vec3 bind;
 varying vec2 stress;
 varying vec2 cloth;
@@ -1603,6 +1736,16 @@ void main(){
     float under=1.-smoothstep(7.36,8.18,region.z);
     rgb=mix(rgb,above,highCoverage*max(high,crown*.87*(1.-weight))*max(scalp,crown));
     rgb=mix(rgb,neck,under*.58);
+    if(s>.5){
+       float atEar=smoothstep(-.62,.691,bind.z);
+       float follicle=sin(127.*bind.y-36.*bind.z+2.1*cos(8.*bind.z));
+       float hairline=8.835+.446*atEar+.043*follicle;
+       float sideburn=1.-smoothstep(hairline-.279,hairline+.123,bind.y);
+       float overlap=smoothstep(.317,.987,bind.x)*(1.-smoothstep(1.24,1.719,bind.z));
+       float warmth=smoothstep(.018,.936,bind.z);
+       vec3 blendTone=vec3(.172,.092,.064)*(.709+.453*warmth+.035*follicle);
+       rgb=mix(rgb,blendTone,overlap*sideburn*(1.-smoothstep(.012,.149,rgb.r)));
+    }
     if(s<-.5){
       // The temple is broad and softly lit. Across the hairline the
       // projected colours change much more quickly than the normals.
@@ -1630,6 +1773,10 @@ void main(){
     float strand=.87+.25*sin(cloth.x*333.+region.w*31.+cloth.y*2.);
     rgb=vec3(1.03,.97,1.)*dye*strand;
     if(part==9.)rgb*=1.+.57*sheen+.21*lock;
+    if(part==8.&&region.w>1.){
+      float nap=sin(cloth.x*312.+41.*cloth.y+region.w*366.);
+      rgb*=.794+.115*nap+.141*sin(3.61*cloth.y+71.*cloth.x);
+    }
   }else if(part>6.5){
     rgb=vec3(.005,.004,.0045)+vec3(.013,.011,.009)*region.w;
     if(s<-.5)rgb+=.046*pow(region.w,3.);
@@ -1655,9 +1802,16 @@ void main(){
       float slope=exp(-16.*muscle*muscle);
       float groove=exp(-31.*(muscle+.21)*(muscle+.21));
       float fold=sin(bind.y*28.41+1.61*throat+.79*sin(4.*throat));
-      rgb*=.65+.47*shade;
+      vec3 neck=mix(vec3(.144,.077,.052),vec3(.227,.126,.092),.51+.42*N.y);
+      rgb=mix(neck,rgb,.478);
+      float lip=exp(-28.2*line*line);
+      float sideLight=smoothstep(.27,1.37,throat)*(1.-smoothstep(1.64,2.11,throat));
+      float nape=1.-smoothstep(7.48,8.733,bind.y+.23*bind.z);
+      float underHair=1.-.39*(1.-nape)*sideLight;
+      float base=smoothstep(6.79,7.11,bind.y+.42*max(.0,cos(throat)));
+      rgb*=(.551+.472*shade)*(1.-.383*lip)*underHair*(.65+.35*base);
       rgb*=1.+.24*slope-.23*groove+.054*fold;
-      rgb*=1.-.42*smoothstep(.97,2.3,throat)*smoothstep(7.11,7.88,bind.y);
+      rgb*=1.-.56*smoothstep(.97,2.3,throat)*smoothstep(7.11,7.88,bind.y);
     }
   }else if(part>4.5){
     rgb*=s>.5?vec3(.55,.53,.48):vec3(.77,.76,.73);
@@ -1677,7 +1831,8 @@ void main(){
        float column=66.*w+.26*sin(11.*w)+.58*bind.y;
        float warp=cos(column)+.25*cos(column*2.);
        float rough=1.-smoothstep(1.91,5.44,fwidth(column));
-       rgb*=cavity*(.958+.201*rough*warp);
+       vec3 yarn=vec3(.328,.268,.209);
+       rgb=mix(yarn,rgb,.361)*cavity*(.978+.179*rough*warp);
        N=normalize(N+.14*rough*sin(column)*vec3(-sin(w),.26,cos(w)));
        float r=length(vec2(bind.x,bind.z-.63));
        rgb*=.59+.41*smoothstep(1.2,1.53,r);
@@ -1687,7 +1842,26 @@ void main(){
   }else if(part<.5){
     float neck=1.-smoothstep(0.,3.,abs(region.z-6.5));
     rgb*=1.-.28*neck;
-    if(s>.5)rgb*=.74;
+    if(s>.5){
+      // Remove lighting baked into the photographed yarn. The stitch
+      // spacing belongs to the cut panel, the creases to the moving mesh.
+      vec3 swatch=texture2D(elbows,card.xy,-.77).rgb;
+      vec3 mean=texture2D(elbows,card.xy,2.57).rgb;
+      vec3 yarn=vec3(.344,.281,.217)*clamp(swatch/max(mean,vec3(.02)),vec3(.67),vec3(1.36));
+      float across=atan(bind.x*.748,bind.z-.04);
+      float shoulder=smoothstep(4.45,6.8,bind.y);
+      float columns=across*66.7+.42*bind.y+.62*sin(2.83*across+.42*bind.y)+.31*sin(bind.x*3.);
+      float visible=1.-smoothstep(1.84,4.83,fwidth(columns));
+      float rib=cos(columns)+.39*cos(columns*2.-.28);
+      float stitch=sin(44.*bind.y+2.6*abs(sin(.5*columns))+.283*columns);
+      vec3 tangent=normalize(vec3(-sin(across),.08,cos(across)));
+      N=normalize(N+visible*.183*tangent*sin(columns));
+      yarn*=.97+.124*visible*rib+.043*stitch*visible;
+      float sleeve=smoothstep(1.21,3.89,abs(bind.x))*(1.-smoothstep(1.68,2.74,bind.z));
+      float fold=1.-smoothstep(.11,.947,abs(bind.y-6.19-.12*bind.x));
+      yarn*=1.-.24*sleeve*(1.-shoulder)-.16*fold;
+      rgb=mix(yarn,rgb*.734,.228+.24*shoulder);
+    }
     if(s<-.5){
        float side=smoothstep(.17,1.54,abs(bind.x));
        float peak=6.34-.79*smoothstep(.19,2.39,bind.z);
@@ -1733,14 +1907,26 @@ void main(){
       float inside=max(.0,-card.z);
       float vein=exp(-pow(abs(p.x+.055-.18*p.y-.043*cos(9.*p.y))*41.,2.));
       skin=mix(vec3(.297,.167,.127),pores*vec3(.613,.726,.806),mask*.874);
-      skin=mix(skin,vec3(.67,.401,.319),polish*.868);
+      // The nail bed is pink at the sidewall and has a short pale
+      // free edge. Bone and skin transmit more red near the pad.
+      float endY=mix(.83,.89,1.-smoothstep(-.032,.006,p.x));
+      endY=mix(endY,.793,1.-smoothstep(-.184,-.14,p.x));
+      endY=mix(endY,.597,1.-smoothstep(-.353,-.288,p.x));
+      endY=mix(endY,.416,smoothstep(.183,.267,p.x));
+      float edge=smoothstep(.023,.058,p.y-endY);
+      vec3 nail=mix(vec3(.616,.334,.254),vec3(.827,.702,.547),edge);
+      skin=mix(skin,nail,polish*.914);
+      float dip=exp(-302.*(p.y-endY+.098)*(p.y-endY+.098));
+      float mottling=sin(p.x*181.+p.y*122.)*.032+cos(53.*p.y+17.*p.x)*.054;
+      skin*=(1.+mottling)*mix(vec3(1.),vec3(1.139,.948,.929),dip);
+      skin*=1.-.18*dip*smoothstep(.29,.889,ridge);
       skin*=1.-.37*exp(-pow(5.3*abs(bed-1.03),2.));
       skin*=1.-.27*vein*(1.-smoothstep(.14,.32,p.y));
       skin*=mix(vec3(1.),vec3(.99,.92,.86),min(1.,joint+knuckle*.61));
-      skin*=1.-.331*joint*smoothstep(.24,.89,ridge)-.167*inside;
+      skin*=1.-.463*joint*smoothstep(.13,.845,ridge)-.151*inside;
       float fold=cos(151.*p.y+sin(p.x*38.)+.574);
       skin*=1.+.26*knuckle*fold;
-      skin*=1.+.19*(joint+knuckle);
+      skin*=1.+.089*(joint+knuckle);
       // Keep the valleys between the individual digits dark even
       // when the back of the hand faces the window.
       float cleft=abs(fract((p.x+.155)*6.426)-.5);
@@ -1757,7 +1943,8 @@ void main(){
       float pad=1.-smoothstep(.045,.19,p.z);
       rgb*=1.+.107*pad*sin(132.*p.y+2.43*cos(41.*p.x)+p.z*18.);
       rgb=mix(rgb,vec3(dot(rgb,vec3(.28,.641,.079))),.167);
-      rgb+=vec3(.126,.11,.095)*flash*(.82+.77*polish);
+      rgb+=vec3(.126,.11,.095)*flash*(.637+1.028*polish);
+      rgb+=vec3(.028,.012,.004)*dip*max(.0,-N.x);
       rgb+=vec3(.024,.008,.005)*side;
     }
   }
@@ -1792,6 +1979,22 @@ void main(){
       N=normalize(N+.047*rib*vec3(.412,.69,.53));
       rgb*=1.+.038*rib;
     }
+  }
+  if(s>.5&&(part==1.||part==6.)){
+    // Continue the skin below the ear across the two meshes. In this
+    // strip, using a shared tissue normal prevents a highlight at the cut.
+    float ear=smoothstep(.32,1.03,bind.x);
+    float throat=smoothstep(6.45,7.32,bind.y)*(1.-smoothstep(8.53,9.102,bind.y));
+    float near=1.-smoothstep(1.16,1.86,bind.z);
+    float bridge=throat*near;
+    vec3 muscle=normalize(vec3(.33-bind.z,.139*(bind.y-7.49),bind.x));
+    float underEar=exp(-3.37*pow(abs(bind.y-8.614-.16*bind.z),2.));
+    float groove=bind.z-.784+.448*(bind.y-8.);
+    float strand=sin(bind.y*44.+bind.z*12.+.24*sin(bind.x*9.12));
+    vec3 skin=vec3(.127,.068,.045)*(.83+.213*ear+.053*strand);
+    skin*=1.-.31*underEar-.138*exp(-17.*groove*groove);
+    rgb=mix(rgb,skin,bridge);
+    N=normalize(mix(N,muscle,bridge*.943));
   }
   if(s<.5&&((part>.5&&part<1.5)||(part>5.5&&part<6.5))){
      float rear=1.-smoothstep(.16,1.38,bind.z);
@@ -1828,7 +2031,23 @@ void main(){
       rgb=mix(rgb,mix(rgb*.93,pepper,.39*fade+.61*hairline),join);
     }
   }
-  if(part>=10.){
+  if(part==12.){
+     float r=length(bind.xz);
+     float angle=atan(bind.z,bind.x);
+     float wood=sin(55.*bind.z+4.*bind.x+2.5*sin(bind.x*4.5+bind.z));
+     float fibre=sin(112.*bind.z-.82*wood);
+     float groove=1.-smoothstep(.91,1.08,r);
+     float turned=sin(118.*r+.89*cos(angle*2.));
+     float height=max(0.,cupWorld.y-world.y-1.545);
+     vec2 shadowUV=world.xz-cupWorld.xz+vec2(.394,-.326)*height;
+     float soft=1.-smoothstep(.19,1.36+.32*height,length(shadowUV));
+     float contact=restCup.w*(1.-smoothstep(.646,1.223,r));
+     float polish=pow(max(0.,dot(N,normalize(v+vec3(.66,.72,.46)))),23.);
+     rgb=vec3(.158,.057,.032)*(.883+.062*wood+.083*fibre+.046*turned);
+     rgb*=(1.-.29*groove-.37*contact)*(1.-.51*soft*exp(-.711*height));
+     rgb*=.69+.31*smoothstep(.0,.36,1.32-bind.z);
+     rgb+=.089*polish*(1.-contact);
+  }else if(part>=10.){
      // Flecks in the porcelain, two underglaze lines and the reflected
      // mullions. Calculate in linear space before applying the lens.
      float phi=atan(bind.z,bind.x);
@@ -1836,9 +2055,28 @@ void main(){
      float sill=exp(-247.*abs(abs(h-1.308)-.106)*abs(abs(h-1.308)-.106));
      float foot=exp(-51.*(h+1.307)*(h+1.307));
      float speck=fract(52.983*fract(dot(floor(157.*bind),vec3(.0615,.00568,.1446))));
-     vec3 clay=vec3(.63,.68,.697);
+     vec3 clay=vec3(.64,.682,.671);
      vec3 cobalt=vec3(.013,.045,.135)*(.86+.14*sin(11.*phi+.6*h));
      vec3 pigment=mix(clay,cobalt,clamp(sill+.9*foot,0.,1.));
+     // A worn blue sprig fired into the glaze. Wrap the brush strokes
+     // with the cylinder and use the same pigment as the rim.
+     vec2 motif=vec2(atan(-bind.z,-bind.x)-.297,h+.089);
+     float stem=motif.y*.32+.104*sin(2.62*motif.y)-.107;
+     float fade=smoothstep(-1.01,-.76,motif.y)*(1.-smoothstep(.48,.81,motif.y));
+     float brush=fade*exp(-1837.*(motif.x-stem)*(motif.x-stem));
+     for(int leaf=0;leaf<7;leaf++){
+        float t=float(leaf);
+        float v=-.637+.179*t+.038*sin(t*1.57);
+        float across=v*.32+.104*sin(v*2.62)-.107;
+        vec2 b=motif-vec2(across,v);
+        float side=leaf%2==0?-1.:1.;
+        vec2 tangent=normalize(vec2(side*(.554+.383*cos(2.7*t)),.536*cos(.7*t)+.353));
+        float u=clamp(dot(b,tangent)/(.378+.098*cos(t)),.0,1.);
+        float dist=b.x*tangent.y-b.y*tangent.x-.072*sin(3.14*u);
+        float stroke=.036+.023*sin(t*2.641);
+        brush+=exp(-dist*dist/(stroke*stroke))*sin(3.14159*u);
+     }
+     pigment=mix(pigment,cobalt,clamp(brush*(.832+.176*speck),0.,.911));
      float interior=smoothstep(.7,.792,region.w);
      // Calibrate penumbra against the wrapped fingertip profiles.
      float angle=atan(-bind.x,bind.z);
@@ -1855,12 +2093,12 @@ void main(){
      vec4 across=abs(vec4(bind.y+.044)-center);
      vec4 offset=max(vec4(.0),across-vec4(.117,.129,.103,.089));
      vec4 d=sqrt(extent*extent+offset*offset+lift*lift);
-     vec4 contact=exp(-18.5*d*d)*(.366+.634*exp(-13.*d*d));
+     vec4 contact=exp(-18.5*d*d)*(.366+.634*exp(-13.*d*d))*(1.-.813*relaxDigits());
      float shadow=fingers*clamp(dot(contact,vec4(1.)),.0,1.);
-     float gripShade=.774*shadow+.184*(1.-shadow)*fingers*smoothstep(.018,.61,bind.z);
+     float gripShade=(.774*shadow+.184*(1.-shadow)*fingers*smoothstep(.018,.61,bind.z))*(1.-.368*relaxHand.x)*(1.-relaxHand.y);
      rgb=mix(pigment,clay*(.51+.4*smoothstep(.918,1.562,h)),interior);
      rgb*=1.-gripShade*(1.-interior);
-     rgb*=.951+.091*speck;
+     rgb*=(.951+.091*speck)*(1.-.69*restCup.w*(1.-smoothstep(-1.58,-.94,h)));
      vec3 reflectDir=reflect(-v,N);
      float fresnel=pow(1.-abs(dot(v,N)),3.);
      float frame=smoothstep(.06,.71,-reflectDir.z+.41*reflectDir.x);
@@ -1873,10 +2111,30 @@ void main(){
      float stain=exp(-198.*(h-.973)*(h-.973));
      rgb*=1.-interior*(.035+.162*stain)*vec3(.33,.711,.985);
      if(part==11.){
-       float meniscus=smoothstep(.734,.934,length(bind.xz));
-       rgb=mix(vec3(.087,.021,.003),vec3(.301,.111,.013),meniscus);
-       rgb*=.49+.31*bind.x+.16*bind.z;
-       rgb+=sky*(.014+.168*fresnel)+.013*fresnel;
+       // The warm path through the tea is shortest against the near
+       // porcelain wall. A moving, cooler reflection rides over it.
+       vec3 through=refract(-v,N,.75019);
+       vec2 d=normalize(through.xz+vec2(.0001));
+       vec2 point=world.xz-cupWorld.xz;
+       float projected=dot(point,d);
+       float span=sqrt(max(0.,.834-dot(point,point)+projected*projected))-projected;
+       float len=clamp(span/max(.2,length(through.xz)),.0,2.61);
+       vec3 attenuation=exp(-vec3(1.28,2.94,5.21)*len);
+       float meniscus=smoothstep(.740,.922,length(bind.xz));
+       rgb=vec3(.063,.014,.002)+vec3(.691,.386,.102)*attenuation;
+       rgb*=.838+.132*bind.x+.167*bind.z;
+       vec3 glass=world+reflectDir*((-22.5-world.z)/min(-.08,reflectDir.z));
+       float panes=smoothstep(.18,.67,abs(mod(glass.x+.26,5.93)-2.965));
+       float window=smoothstep(3.6,4.31,glass.y)*(1.-smoothstep(14.9,16.56,glass.y))
+             *smoothstep(-22.7,-19.7,glass.x);
+       float gleam=window*panes*(.428+.48*smoothstep(6.2,12.54,glass.y));
+       float glancing=pow(1.-clamp(dot(v,N),.0,1.),5.);
+       rgb+=vec3(1.32,1.43,1.52)*gleam*(.061+.964*glancing);
+       rgb+=sky*(.012+.139*glancing);
+       float wet=exp(-58.*pow(abs(length(bind.xz)-.90),2.));
+       rgb+=wet*vec3(.217,.103,.021)*(.31+.52*sin(phi*3.));
+       rgb*=1.-.574*meniscus;
+       rgb+=vec3(.164,.141,.096)*wet*gleam;
      }
   }
   float day=max(0.,dot(N,normalize(vec3(13.,16.,-11.)-world)));
@@ -1906,7 +2164,7 @@ void main(){
   rgb+=vec3(.018,.020,.024)*side*light*(.17+.83*day)*(part>7.5?.179:1.);
   float weave=fract(51.982*fract(dot(floor(cloth*vec2(6100.,3800.)),vec2(.0671,.0058))));
   rgb*=.947+.106*weave;
-  gl_FragColor=vec4(pow(max(rgb,vec3(.00015)),vec3(.4545)),(part==2.&&card.z>.62)||(part==3.&&stress.y>.5)||part>=10.?movingFocus(world):defocus(world));
+  gl_FragColor=vec4(pow(max(rgb,vec3(.00015)),vec3(.4545)),(part==2.&&card.z>.62)||((part==3.||part>=10.)&&stress.y>.5)?movingFocus(world):defocus(world));
 }`;
 
 export function makeGuests(scene: T.Scene, loaded: () => void) {
@@ -1914,6 +2172,11 @@ export function makeGuests(scene: T.Scene, loaded: () => void) {
   const rig = new Posture();
   const uniforms = {
     cup: { value: rig.tea.center },
+    ceramic: { value: rig.tea.ceramic },
+    handTurn: { value: rig.tea.hand },
+    relaxHand: { value: rig.tea.release },
+    restCup: { value: rig.tea.restCup },
+    cupWorld: { value: rig.tea.world },
     grip: { value: rig.tea.grip },
     surface: { value: rig.tea.surface },
     laugh: { value: null as T.Texture | null },
@@ -1971,7 +2234,12 @@ export function makeGuests(scene: T.Scene, loaded: () => void) {
         return texture;
       }),
     );
-    Promise.all([binary(mesh), binary(palm), source, ...textures] as const)
+    return Promise.all([
+      binary(mesh),
+      binary(palm),
+      source,
+      ...textures,
+    ] as const)
       .then(([buf, hand, data, fabric, faces, portrait, elbows, gaze, joy]) => {
         if (controller.signal.aborted) return;
         uniforms.portrait.value = portrait;

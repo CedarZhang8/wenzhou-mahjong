@@ -70,6 +70,15 @@ export class Posture {
         0.661 * gesture(phase, 2.623, 3.328, 4.04, 5.13) +
         0.956 * gesture(phase, 11.35, 11.98, 12.61, 13.47) +
         0.63 * gesture(phase, 18.79, 19.22, 19.74, 20.49);
+      // The eyes reach their target first. The shoulder under the
+      // raised cheek then follows, and settles a little after the chin.
+      const follow =
+        (gesture(phase, 2.374, 2.97, 3.49, 4.17) +
+          0.722 * gesture(phase, 6.994, 7.39, 7.59, 8.16) +
+          gesture(phase, 11.172, 11.763, 12.42, 13.02) +
+          0.678 * gesture(phase, 18.933, 19.37, 19.95, 20.408)) *
+        (1 - lifting);
+      const bounce = smile * (1 - lifting) * Math.sin(10.9 * phase + 2.4 * s);
       const hair = gesture(phase, 11.23, 11.62, 12.26, 12.68) - glanceUp;
       this.attention[i]
         .set(eyes, glanceUp, smile, hair)
@@ -100,10 +109,10 @@ export class Posture {
       const reaction =
         smile * (1 - lifting) * Math.sin(tick * 10.51 + 3.71 * s);
       this.ribs[i].set(
-        breath + 0.287 * reaction,
-        settle + 0.146 * reaction,
-        shift,
-        load,
+        breath + 0.287 * reaction + 0.29 * bounce,
+        settle + 0.146 * reaction + (0.44 + 0.17 * s) * follow,
+        shift + 0.38 * follow,
+        load + (0.278 * s - 0.18) * follow,
       );
       const turn =
         0.029 * Math.sin(0.852 * tick + 3.2 * s + 0.48) +
@@ -112,7 +121,8 @@ export class Posture {
         0.066 * settle -
         0.035 * shift +
         lean.y * lifting * 0.156 +
-        0.075 * load;
+        0.075 * load +
+        (i === 2 ? -0.101 : i === 1 ? -0.078 : 0.064) * follow;
       // The player opposite leans forward with one elbow closer to
       // the rail, the other two sit at different heights and angles.
       const gaze =
@@ -136,17 +146,38 @@ export class Posture {
         0.008 * breath +
         lifting * (0.085 + 0.225 * lean.w) +
         0.031 * load +
-        0.022 * Math.abs(load);
+        0.022 * Math.abs(load) -
+        (0.048 + 0.014 * s) * follow +
+        0.012 * bounce;
       const relax = i === 1 ? -0.073 * (1 - lifting) : i === 2 ? 0.037 : 0;
       this.spine[i].set(
         tilt,
         turn - 0.104 * readjust,
-        0.032 * load + 0.021 * lag + relax - 0.036 * readjust,
+        0.032 * load +
+          0.021 * lag +
+          relax -
+          0.036 * readjust +
+          0.038 * follow +
+          0.008 * bounce,
         0.42 * settle +
           0.16 * shift -
           0.23 * load +
           (i === 1 ? -0.63 + 0.4 * readjust : 0),
       );
+      if (s < 0) {
+        // A player with a drink at the lips stays more upright. Release
+        // that constraint as the supporting hand returns to the lap.
+        const hold = 1 - gesture(tick % 37.41, 2.24, 3.06, 33.76, 34.81);
+        const back = this.spine[i];
+        back.x = MathUtils.lerp(
+          back.x,
+          Math.min(back.x, 0.051) +
+            0.019 * Math.tanh(Math.max(0, back.x - 0.051) * 10),
+          hold,
+        );
+        back.y = MathUtils.lerp(back.y, Math.min(back.y, 0.055), hold);
+        back.w *= 1 - 0.64 * hold;
+      }
       if (s > 0) {
         const look = this.attention[i].y;
         const aim =
@@ -171,8 +202,14 @@ export class Posture {
       carry - fall,
       this.tea.center.w,
     );
-    this.resting.pose(fall, carry, this.tea.wrist);
-    this.palm.copy(this.tea.world);
+    this.resting.pose(
+      fall,
+      carry,
+      this.tea.wrist,
+      this.tea.release,
+      this.tea.hand,
+    );
+    this.palm.copy(this.tea.handWorld);
     this.cloth.step(tick, this.spine, this.ribs, this.support, lean);
   }
   shoulder(lean: Vector4) {

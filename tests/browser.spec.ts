@@ -867,3 +867,79 @@ test("lobby observes reduced motion without downloading or playing the film", as
     .poll(() => video.evaluate((v) => (v as HTMLVideoElement).paused))
     .toBe(true);
 });
+
+test("table preview plays without joining or replacing a saved game", async ({
+  page,
+}) => {
+  const sockets: string[] = [],
+    errors: string[] = [];
+  page.on("websocket", (s) => {
+    if (new URL(s.url()).pathname === "/ws") sockets.push(s.url());
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {
+    if (m.text().includes("Shader Error")) errors.push(m.text());
+  });
+  await page.addInitScript(() => {
+    if (location.search.includes("preview=table"))
+      localStorage.setItem(
+        "oujian.session.v1",
+        JSON.stringify({
+          name: "预览前",
+          token: "e".repeat(64),
+          code: "741063",
+        }),
+      );
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/?preview=table");
+  const replay = page.getByRole("button", { name: "重播" });
+  await expect(replay).toBeEnabled({ timeout: 45000 });
+  await expect(
+    page.getByRole("img", { name: "四人温州麻将的三维回放" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "全桌" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.screenshot({ path: "artifacts/preview-wide.png" });
+  await page.getByRole("button", { name: "近桌" }).click();
+  await expect(page.getByRole("button", { name: "近桌" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(replay).toHaveAttribute("data-finished", "true", {
+    timeout: 50000,
+  });
+  await page.screenshot({ path: "artifacts/preview-near.png" });
+  await replay.click();
+  await expect(replay).toHaveAttribute("data-finished", "false");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.reload();
+  await expect(replay).toHaveAttribute("data-finished", "true", {
+    timeout: 45000,
+  });
+  await page.screenshot({ path: "artifacts/preview-ipad.png" });
+  await page.getByRole("button", { name: "俯视" }).click();
+  await expect(page.getByRole("button", { name: "俯视" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.setViewportSize({ width: 375, height: 720 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  expect(sockets).toEqual([]);
+  expect(errors).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => JSON.parse(localStorage.getItem("oujian.session.v1")!).code,
+    ),
+  ).toBe("741063");
+  await page.evaluate(() => localStorage.removeItem("oujian.session.v1"));
+  await page.getByRole("link", { name: "去玩" }).click();
+  await expect(page.getByLabel("你的称呼")).toBeVisible();
+});

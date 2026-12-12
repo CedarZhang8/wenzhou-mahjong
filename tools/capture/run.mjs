@@ -259,11 +259,11 @@ async function render(shot) {
       failures.push(r.url());
   });
   const gpu = await prepare(page, shot, scene);
-  if (scene && env.PROFILE === "fit") {
-    const report = await page.evaluate(async () => {
+  if (scene && ["fit", "contact"].includes(env.PROFILE)) {
+    const report = await page.evaluate(async (contact) => {
       const { measureSupport } = await import("/tools/capture/fit.mjs");
-      return measureSupport(window.scene);
-    });
+      return measureSupport(window.scene, contact);
+    }, env.PROFILE === "contact");
     await writeFile(join(dir, "fit.json"), JSON.stringify(report));
   }
   const frames =

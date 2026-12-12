@@ -1,4 +1,4 @@
-import { MathUtils, Vector3, Vector4 } from "three";
+import { Euler, MathUtils, Quaternion, Vector3, Vector4 } from "three";
 
 // In the player's frame, +z points to the table. The lip of the cup
 // is the pivot while drinking. Once released the wrist takes over.
@@ -8,6 +8,13 @@ const x = new Vector3(1, 0, 0),
 const ease = (t: number, a: number, b: number) =>
   MathUtils.smootherstep(t, a, b);
 export const radius = (height: number) => 0.923 + (0.113 * height) / 3.19;
+
+// Center of the recessed wooden cup rest in the seated frame, with
+// no contribution from the player's spine. The foot ring is 1.545 below
+// the ceramic's origin.
+export const tray = new Vector3(5.59, -0.31, 3.39);
+const base = tray.clone().addScaledVector(y, 1.545);
+const stone = new Quaternion().setFromAxisAngle(y, 1.244);
 
 // The offline cylinder solve preserves the length of each phalanx.
 // Add compression of the soft pads at load-bearing contact points.
@@ -31,6 +38,15 @@ export function aroundCup(p: Vector3, scan: Vector3, anchor: Vector3) {
 export class Tea {
   readonly center = new Vector4();
   readonly grip = new Vector4();
+  readonly ceramic = new Quaternion();
+  readonly hand = new Quaternion();
+  readonly release = new Vector4();
+  readonly restCup = new Vector4(tray.x, tray.y, tray.z, 0);
+  readonly handWorld = new Vector3();
+  private angles = new Euler();
+  private q = new Quaternion();
+  private hip = new Quaternion();
+  private target = new Vector3();
   readonly surface = new Vector4();
   readonly wrist = new Vector3();
   readonly world = new Vector3();
@@ -45,31 +61,28 @@ export class Tea {
 
   pose(t: number, spine: Vector4, breath: number) {
     const clock = t % 37.41;
-    const down = ease(clock, 0.424, 1.894) - ease(clock, 35.56, 37.29);
+    // Take the weight off the rim before moving sideways to the rest.
+    // On the return journey the fingers close before the cup rises.
+    const down = ease(clock, 0.378, 1.743) - ease(clock, 35.47, 37.29);
     const leave = ease(clock, 0.271, 1.22) - ease(clock, 36.21, 37.18);
     const tilt = ease(clock, 0.17, 1.063) - ease(clock, 36.57, 37.38);
-    const rest = ease(clock, 1.18, 2.87) - ease(clock, 34.26, 36.21);
-    const shifted =
-      ease(clock, 2.62, 3.28) -
-      ease(clock, 6.26, 7.19) +
-      0.69 * (ease(clock, 17.8, 19.13) - ease(clock, 24.93, 26.38));
-    const extra = ease(clock, 1.37, 1.779) - ease(clock, 1.814, 2.31);
+    const dock = ease(clock, 0.697, 1.796) - ease(clock, 35.39, 36.795);
+    const open = ease(clock, 1.582, 2.165) - ease(clock, 34.853, 35.357);
+    const away = ease(clock, 1.681, 2.308) - ease(clock, 34.318, 35.099);
+    const lower = ease(clock, 1.957, 2.901) - ease(clock, 33.749, 34.637);
+    const lap = ease(clock, 2.551, 3.581) - ease(clock, 33.113, 34.027);
+    const turn = ease(clock, 1.776, 2.358) - ease(clock, 34.393, 34.915);
     const swing = Math.sin(Math.PI * down);
     const hold = 1 - down;
     const pitch =
-      -0.521 * (1 - tilt) +
-      0.026 * Math.sin(t * 2.622) * leave +
-      0.059 * extra -
-      0.078 * swing;
+      -0.521 * (1 - tilt) + 0.026 * Math.sin(t * 2.622) * leave - 0.078 * swing;
     const aim = 0.042 + 0.083 * leave * Math.cos(3.71 * t) - 0.063 * down;
     const dip = 0.052 + 0.124 * tilt;
     const yaw =
       0.461 +
-      0.167 * down -
+      0.387 * down -
       0.168 * swing +
-      0.078 * Math.sin(1.883 * t) * leave -
-      0.083 * shifted -
-      0.12 * extra;
+      0.078 * Math.sin(1.883 * t) * leave;
     // A shallow tilt lets the rim stay on the lower lip without running
     // the opposite side through the bridge of the nose.
     this.lip.set(0, 0.763, 2.345).applyAxisAngle(x, dip).applyAxisAngle(y, aim);
@@ -81,40 +94,92 @@ export class Tea {
       .applyAxisAngle(y, aim);
     this.lip.sub(this.pivot);
     const { x: a, y: b, z: c } = this.lip;
-    const cx =
-      a * hold +
-      down * (1.447 + 0.464 * shifted + 0.11 * Math.cos(1.97 * t)) +
-      0.157 * leave +
-      0.33 * swing;
-    const cy =
-      b * hold +
-      down * (4.03 + 0.116 * breath - 0.134 * rest + 0.232 * shifted) -
-      0.125 * extra;
-    const cz =
-      c * hold +
-      down * (3.901 + 0.058 * Math.sin(1.72 * t)) +
-      0.284 * leave +
-      0.421 * swing;
-    // Leaning to play a tile must not also carry the drink down into
-    // the rack. Compensate the shoulder roll at the supporting elbow.
-    const rise =
-      (Math.max(0.0, spine.x - 0.106) * 5.79 + Math.max(0.0, -spine.z) * cx) *
-      down;
-    this.center.set(cx, cy + rise, cz, pitch);
-    this.grip.set(yaw, aim, dip, 1 - leave);
-    this.wrist
-      .set(2.28, -0.084, 0.92)
-      .applyAxisAngle(y, yaw)
-      .applyAxisAngle(x, pitch)
-      .applyAxisAngle(y, aim);
-    this.wrist.add(this.pivot.set(cx, cy + rise, cz));
+    this.hip.setFromEuler(this.angles.set(spine.x, spine.y, spine.z, "ZYX"));
     const world = this.world
-      .set(cx, cy + rise + 4.7, cz)
-      .applyAxisAngle(x, spine.x)
-      .applyAxisAngle(y, spine.y)
-      .applyAxisAngle(z, spine.z);
+      .set(
+        a * hold + down * 1.93 + 0.129 * leave + 0.15 * swing,
+        b * hold + down * (3.68 + 0.116 * breath) + 4.7,
+        c * hold + down * 3.958 + 0.282 * leave + 0.421 * swing,
+      )
+      .applyQuaternion(this.hip);
     world.x += spine.w;
     world.y -= 4.7;
+    // Approach the tray in world space, even if the playing shoulder
+    // leans forward at the same instant. Clear the tile row first.
+    world.lerp(base, dock);
+    world.y += 0.19 * Math.sin(Math.PI * dock);
+    world.x += 0.57 * Math.sin(Math.PI * dock);
+    // Pass outside the jacket even when the shoulder turns towards
+    // the hand. Preserve the contact at both ends of the movement.
+    world.z += 0.452 * Math.sin(Math.PI * dock) * Math.sin(Math.PI * down);
+    const height = Math.max(0, world.y - base.y);
+    world.z = Math.min(
+      world.z,
+      tray.z + 0.11 * height + 0.193 * height * height,
+    );
+    this.ceramic
+      .copy(this.hip)
+      .multiply(this.q.setFromAxisAngle(y, aim))
+      .multiply(this.q.setFromAxisAngle(x, pitch))
+      .multiply(this.q.setFromAxisAngle(y, yaw))
+      .slerp(stone, dock);
+    this.hip.invert();
+    const local = this.pivot.copy(world);
+    local.x -= spine.w;
+    local.y += 4.7;
+    local.applyQuaternion(this.hip);
+    local.y -= 4.7;
+    this.ceramic.premultiply(this.hip);
+    this.center.set(local.x, local.y, local.z, pitch);
+    this.grip.set(yaw, aim, dip, 1 - leave);
+    // Lift the heel of the hand clear of the well, then bring the
+    // elbow in. The wrist, not the cup, is now the pivot.
+    this.release.set(open, away, lower, lap);
+    this.restCup.w = 1 - MathUtils.smoothstep(world.y - base.y, 0, 1.13);
+    this.hand.copy(this.ceramic);
+    this.wrist
+      .set(
+        2.28 + 3.16 * away,
+        -0.084 + 0.343 * Math.sin(Math.PI * away),
+        0.92 + 0.211 * away,
+      )
+      .applyQuaternion(this.hand)
+      .add(local);
+    this.target
+      .set(7.072 - spine.w, -3.114 + 4.7, -0.216)
+      .applyQuaternion(this.hip);
+    this.target.y -= 4.7;
+    this.wrist.lerp(this.target, lower);
+    this.wrist.lerp(
+      this.target.set(4.68 + 0.101 * breath, -2.67 + 0.046 * breath, 3.45),
+      lap,
+    );
+    this.hand.slerp(
+      this.q
+        .setFromEuler(this.angles.set(0.461, 1.746, -0.103, "ZXY"))
+        .premultiply(this.hip),
+      turn,
+    );
+    this.hand.slerp(
+      this.q
+        .setFromEuler(this.angles.set(0.814, 1.533, 0.085, "ZXY"))
+        .premultiply(this.hip),
+      lower,
+    );
+    this.hand.slerp(
+      this.q.setFromEuler(this.angles.set(0.93, 0.508, 0.46, "ZYX")),
+      lap,
+    );
+    const roll = Math.sin(away * Math.PI) * 0.127 + 0.268 * away * (1 - lower);
+    this.hand.multiply(this.q.setFromAxisAngle(x, -roll));
+    this.hip.invert();
+    this.handWorld.copy(this.wrist);
+    this.handWorld.y += 4.7;
+    this.handWorld.applyQuaternion(this.hip);
+    this.handWorld.x += spine.w;
+    this.handWorld.y -= 4.7;
+    this.handWorld.applyAxisAngle(y, Math.PI / 2);
+    this.handWorld.x -= 14.93;
     // The free surface follows world gravity. Translational acceleration
     // excites a damped tilt that persists after the hand comes to rest.
     const dt = t - this.previous;
@@ -131,17 +196,28 @@ export class Tea {
       this.speed.set(0, 0, 0);
     } else {
       force.multiplyScalar(1 / dt);
+      // An impulse from horizontal acceleration, with a smaller
+      // component from vertical braking at the foot ring.
       this.flow
-        .addScaledVector(this.speed, -0.043)
-        .addScaledVector(force, 0.043);
+        .addScaledVector(this.speed, -0.858)
+        .addScaledVector(force, 0.858);
+      this.flow.x += 0.048 * (force.y - this.speed.y);
+      this.flow.z -= 0.063 * (force.y - this.speed.y);
+      this.flow.y = 0;
+      // The foot seats, transferring the last sideways impulse to
+      // the liquid. Cross the event only once regardless of frame rate.
+      if (clock >= 1.773 && clock - dt < 1.773) {
+        this.flow.x += 2.274;
+        this.flow.z += 0.703;
+      }
       this.speed.copy(force);
       const n = Math.ceil(144 * dt),
         h = dt / n;
       for (let j = 0; j < n; j++) {
         this.flow
-          .addScaledVector(this.slope, -h * 187)
-          .multiplyScalar(Math.exp(-3.38 * h));
-        this.slope.addScaledVector(this.flow, h);
+          .addScaledVector(this.slope, -h * 292)
+          .multiplyScalar(Math.exp(-3.23 * h));
+        this.slope.addScaledVector(this.flow, h).clampLength(0, 0.205);
       }
     }
     this.last.copy(world);
@@ -150,12 +226,10 @@ export class Tea {
       .applyAxisAngle(z, -spine.z)
       .applyAxisAngle(y, -spine.y)
       .applyAxisAngle(x, -spine.x)
-      .applyAxisAngle(y, -aim)
-      .applyAxisAngle(x, -pitch)
-      .applyAxisAngle(y, -yaw);
+      .applyQuaternion(this.q.copy(this.ceramic).invert());
     const m = Math.max(0.32, g.y);
     const fill = Math.min(
-      1.157 - 0.071 * leave,
+      1.362 - 0.062 * leave,
       1.553 - (0.938 * Math.hypot(g.x, g.z)) / m,
     );
     this.surface.set(-g.x / m, -g.z / m, fill, this.slope.length());
@@ -213,6 +287,15 @@ export function teacup(first: number, tri: number[], vertex: Vertex) {
         const ripple = Math.sin(3 * angle + h * 0.34) * 0.0029;
         const ray = r * (1 + ripple);
         p.set(Math.cos(angle) * ray, h, Math.sin(angle) * ray);
+        if (part === 12 && i >= 5 && i < profile.length - 1) {
+          const blend = MathUtils.smoothstep(i, 5, 7);
+          const k = Math.pow(
+            Math.cos(angle) ** 8 + Math.sin(angle) ** 8,
+            -1 / 8,
+          );
+          p.x *= MathUtils.lerp(1, 1.107 * k, blend);
+          p.z *= MathUtils.lerp(1, (p.z > 0 ? 1.34 : 1.02) * k, blend);
+        }
         vertex(
           p,
           part,
@@ -242,5 +325,25 @@ export function teacup(first: number, tri: number[], vertex: Vertex) {
       [0.001, 0],
     ],
     11,
+  );
+  // Turned hardwood cup rest with a shallow well. The lip underneath
+  // runs back into the drawer rail rather than hanging in midair.
+  lathe(
+    [
+      [0.001, 0],
+      [0.84, 0],
+      [1.033, 0.009],
+      [1.06, 0.028],
+      [1.085, 0.109],
+      [1.117, 0.132],
+      [1.213, 0.132],
+      [1.251, 0.116],
+      [1.271, 0.077],
+      [1.271, -0.145],
+      [1.239, -0.176],
+      [1.168, -0.204],
+      [0.001, -0.204],
+    ],
+    12,
   );
 }

@@ -8,111 +8,138 @@ type AddVertex = (
   v: number,
 ) => void;
 
-// A dense underlayer rounds under the ear. Strand roots and the inner
-// surface share the same scalp coordinates, even when the head turns.
-// Keep every variation deterministic and separate from the tile RNG.
-export function hairAtNape(first: number, tri: number[], vertex: AddVertex) {
+// The hair above the ear is combed into the base of a low knot. Its
+// larger surface follows the scalp. The thinner flyaways keep their own
+// length, taper and response to a turn.
+export function hairAtNape(first: number, tri: number[], add: AddVertex) {
   const seed = (i: number) => {
-    const a = Math.sin(i * 147.71 + 23) * 2323.88;
-    return a - Math.floor(a);
+    const f = Math.cos(i * 17.722 + 74.83) * 8835.974;
+    return f - Math.floor(f);
   };
-  const steps = 11;
-  const columns = 72;
   const p = new Vector3();
-  const position = (
-    u: number,
-    t: number,
-    height: number,
-    lift: number,
-    curl: number,
-  ) => {
-    const crown = -2.72 + u * 3.13;
-    const front = MathUtils.smoothstep(u, 0.73, 1);
+  const tau = Math.PI * 2;
+  const ribbon = (u: number, v: number, side: number, tag: number) => {
+    const a = -2.77 + 3.079 * u;
+    const t = v;
+    const rear = Math.max(0, -Math.sin(a));
     const f = t * t;
-    // Meet the existing scan behind the ear. Round the hem inward
-    // and forward over the nape instead of cutting straight across.
-    const phi =
-      crown -
-      0.13 * t +
-      0.23 * front * f +
-      0.038 * Math.sin(8 * crown) * f +
-      curl * 0.06 * f;
-    const x = Math.cos(phi),
-      z = Math.sin(phi);
-    const drop = 1 - MathUtils.smoothstep(t, 0.04, 0.72);
-    const wave =
-      0.036 * Math.cos(11.5 * crown) + 0.056 * Math.sin(5.37 * crown);
-    const base =
-      1.922 +
-      0.155 * Math.sin(Math.PI * t) -
-      (0.293 - 0.114 * curl) * f -
-      0.16 * f * f;
-    const radius =
-      base +
-      lift * t +
-      0.031 * Math.cos(14 * crown + t * 1.42) -
-      drop * (0.216 + 0.28 * Math.max(0, -z) + 0.25 * front);
-    const start = 9.92 - 0.16 * front;
-    // Stagger sections of the cut, with the back shorter and the
-    // ends behind the ear left long enough to brush the collar.
-    const lip = 0.104 * Math.sin(12 * crown + 0.28 * Math.sin(7 * crown));
+    const r =
+      1.72 +
+      0.232 * Math.sin(Math.PI * t) -
+      (0.74 - 0.137 * rear) * f -
+      0.44 * (1 - MathUtils.smoothstep(t, 0.02, 0.63));
+    const lifted = seed(717 + tag);
+    const free = tag >= 95 && tag < 186;
+    const wind = (0.142 + 0.33 * rear) * t;
+    const curl = 0.021 * Math.sin(13.7 * a + t * 1.3) + 0.073 * lifted * t;
+    const short = 1 - MathUtils.smoothstep(rear, 0.02, 0.73);
     const end =
-      7.908 -
-      0.095 * front +
-      0.259 * Math.abs(z) +
-      0.152 * MathUtils.smoothstep(u, 0.934, 1) +
-      wave +
-      lip +
-      height;
+      8.613 +
+      0.386 * short +
+      0.107 * Math.cos(3.7 * a) -
+      (free ? 0.511 : 0.126) * seed(tag + 91);
+    const arc = a + side * (1 - 0.877 * f) - wind * Math.cos(a);
+    const width = r + curl + (free ? 0.18 : 0.059) * lifted * t;
     p.set(
-      x * radius,
-      MathUtils.lerp(start, end, t),
-      0.186 +
-        z * radius * 0.996 +
-        0.182 * t +
-        f * (0.127 + 0.316 * x) +
-        0.256 * front * f +
-        0.094 * curl,
+      Math.cos(arc) * width,
+      MathUtils.lerp(10.79, end, t),
+      0.26 + Math.sin(arc) * width,
     );
+    p.z -= 0.139 * rear * f;
+    add(p, 8, 0.128 + 0.318 * lifted, 830 * u, 415 * (free ? t : 0.43 * t));
   };
-  for (let i = 0; i <= columns; i++) {
-    const u = i / columns;
-    for (let h = 0; h <= steps; h++) {
-      const t = h / steps;
-      position(u, t, 0, 0, 0);
-      vertex(p, 8, 0.16 + 0.14 * seed(i), 830 * u, 415 * t);
-      if (i && h) {
-        const k = first + i * (steps + 1) + h,
-          j = k - (steps + 1);
-        tri.push(j - 1, j, k - 1, j, k, k - 1);
+  const count = 88,
+    steps = 11;
+  for (let i = 0; i <= count; i++)
+    for (let j = 0; j <= steps; j++) {
+      ribbon(i / count, j / steps, 0, i);
+      if (i && j) {
+        const b = first + i * (steps + 1) + j,
+          a = b - steps - 1;
+        tri.push(a - 1, a, b - 1, b - 1, a, b);
       }
     }
+  first += (steps + 1) * (count + 1);
+  for (let i = 0; i < 132; i++) {
+    const u = (i * 0.618033989) % 1;
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      const width = 0.00136 + 0.00156 * seed(i);
+      ribbon(u, t, -width, i + 95);
+      ribbon(u, t, width, i + 95);
+      const b = first + 2 * k;
+      if (k) tri.push(b - 2, b - 1, b, b, b - 1, b + 1);
+    }
+    first += 2 * (steps + 1);
   }
-  first += (steps + 1) * (columns + 1);
-  for (let i = 0; i < 294; i++) {
-    const u = 0.009 + 0.984 * ((i * 0.61803398875) % 1);
-    const loose = i >= 171;
-    const r = seed(i + 431);
-    const curl = seed(i + 236) - 0.5;
-    const height =
-      (seed(i + 91) - 0.91) * (loose ? 0.742 : 0.522) -
-      0.109 -
-      0.124 * Math.sin(28 * u);
-    const lift = 0.065 + r * (loose ? 0.187 : 0.124);
-    for (let h = 0; h <= steps; h++) {
-      const t = h / steps;
-      const width =
-        (loose ? 0.00204 : 0.00462 + 0.00197 * r) * (1 - 0.957 * t * t * t);
-      for (const du of [-width, width]) {
-        position(u + du, t, height, lift, curl);
-        vertex(p, 8, 0.124 + 0.485 * r, u * 830, t * 415);
-      }
-      if (h) {
-        const j = first + 2 * h;
-        tri.push(j - 2, j - 1, j, j, j - 1, j + 1);
+  // Wind the knot on a curved axis passing through the hair tie.
+  // Vary thickness and pitch between neighbouring coils.
+  const points = 54;
+  for (let g = 0; g < 5; g++) {
+    const rows = g ? 8 : 24,
+      turn = seed(14 + g) * tau;
+    for (let i = 0; i <= points; i++) {
+      const a = (i * tau) / points;
+      const roll = turn + 2 * a + 0.41 * Math.cos(a * 3 + 0.16);
+      for (let j = 0; j < rows; j++) {
+        const b = (j * tau) / rows;
+        const d = g ? 0.151 + 0.041 * Math.sin(roll + a * 3) : 0.49;
+        const core = g ? 0.35 + 0.013 * g : 0;
+        const lift = core * Math.cos(roll) + d * Math.cos(b);
+        const deep = core * Math.sin(roll) + d * Math.sin(b);
+        const r =
+          0.534 +
+          lift +
+          0.043 * Math.cos(3 * a + 1.19) +
+          0.024 * Math.sin(4 * a);
+        p.set(
+          0.077 + r * 0.918 * Math.cos(a),
+          9.093 + r * 0.89 * Math.sin(a) + deep * 0.136,
+          -1.69 -
+            deep * 0.997 -
+            0.131 * Math.cos(a - 0.546) -
+            0.075 * Math.sin(2 * a),
+        );
+        add(
+          p,
+          8,
+          1.17 + 0.076 * g,
+          (830 * i) / points,
+          415 * (0.42 + 0.253 * Math.cos(b)),
+        );
+        if (i) {
+          const x = first + i * rows + j,
+            y = first + i * rows + ((j + 1) % rows);
+          tri.push(x - rows, y - rows, x, x, y - rows, y);
+        }
       }
     }
-    first += (steps + 1) * 2;
+    first += (points + 1) * rows;
+  }
+  for (let i = 0; i < 121; i++) {
+    const a = tau * seed(i + 231);
+    const lift = 0.066 + 0.146 * seed(i + 12);
+    const amount = 0.681 + 0.829 * seed(i + 197);
+    for (let j = 0; j <= steps; j++) {
+      const t = j / steps,
+        k = a + amount * t;
+      const arc = Math.sin(Math.PI * t);
+      const r = 0.87 + (0.077 + lift) * arc + 0.076 * Math.cos(k * 3 + 2);
+      const behind =
+        -1.737 - 0.172 * Math.cos(k + 0.36) + 0.39 * (seed(i + 54) - 0.5);
+      for (const sign of [-1, 1]) {
+        const d = r + sign * (0.005 + seed(i) * 0.006) * (1 - 0.91 * t);
+        p.set(
+          0.079 + 0.946 * d * Math.cos(k),
+          9.091 + 0.912 * d * Math.sin(k),
+          behind - 0.214 * arc,
+        );
+        add(p, 8, 1.56 + seed(i + 73) * 0.36, (830 * k) / tau, 415 * t);
+      }
+      const b = first + 2 * j;
+      if (j) tri.push(b - 2, b - 1, b, b, b - 1, b + 1);
+    }
+    first += 2 * (steps + 1);
   }
 }
 
@@ -183,28 +210,28 @@ export function temple(first: number, tri: number[], add: AddVertex) {
     return w - Math.floor(w);
   };
   const p = new Vector3();
-  for (let i = 0; i < 51; i++) {
+  for (let i = 0; i < 56; i++) {
     const near = i < 24;
-    const loose = near ? i < 8 : i < 33;
-    const lock = near ? i / 24 : (i - 24) / 27;
+    const loose = near ? i < 8 : i < 51;
+    const lock = near ? i / 24 : ((i - 24) * 0.618033989) % 1;
     const side = seed(i + 12);
     const spread = seed(i + 42) - 0.5;
     const end = near
       ? (loose ? 8.23 : 8.74) + 0.64 * seed(i + 496)
-      : (loose ? 7.183 : 7.64) + 0.44 * seed(i + 791);
+      : (loose ? 7.926 : 8.611) + 0.647 * seed(i + 791) + 0.287 * lock;
     const root = near ? 10.826 : 9.812;
     const width =
-      (loose ? 0.0067 : near ? 0.012 : 0.0211) * (0.57 + 0.81 * side);
+      (loose ? 0.0048 : near ? 0.007 : 0.0091) * (0.57 + 0.81 * side);
     for (let j = 0; j <= n; j++) {
       const t = j / n;
       const tip = t * t;
       const arc = Math.sin(t * Math.PI);
       const z = near
         ? 1.42 + 0.171 * lock - 0.156 * arc + 0.113 * tip
-        : -0.094 + 0.869 * lock - 0.348 * arc + 0.47 * tip;
+        : -0.331 + 0.871 * lock - 0.19 * arc - 0.207 * tip;
       const x = near
         ? 1.686 + 0.21 * arc - 0.021 * t + 0.18 * Math.sin(t * 4.71)
-        : 1.86 + 0.197 * arc - 0.576 * tip;
+        : 1.823 + 0.183 * arc - 0.542 * tip;
       const y = root + (end - root) * t + 0.039 * spread * arc;
       const curl = spread * (0.15 * arc + 0.24 * tip);
       for (const k of [-1, 1]) {

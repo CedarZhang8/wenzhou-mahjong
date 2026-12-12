@@ -210,7 +210,7 @@ export class Optics {
     }
   }
   loadGuests(hand: Promise<ArrayBuffer>) {
-    this.guests.load(hand);
+    return this.guests.load(hand);
   }
   setSkin(skin: T.Texture) {
     this.guests.uniforms.palmColor.value = skin;

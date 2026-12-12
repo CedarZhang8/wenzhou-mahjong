@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { Vector3, Vector4 } from "three";
 import { Posture } from "../client/posture.js";
 import { HairMotion } from "../client/hair.js";
+import { tray } from "../client/teacup.js";
 import { Drape } from "../client/drape.js";
 import { collarLeaf } from "../client/garment.js";
 
@@ -109,7 +110,22 @@ test("a drink follows world gravity, clears the rack, and does not move on a rep
     rig.update(t, lean);
     const { world, center, grip, surface, wrist } = rig.tea;
     assert.ok([world, center, grip, surface, wrist].every(finite));
-    assert.ok(world.y - 1.72 > 1.2, "cup base over rack at " + t.toFixed(2));
+    // Clear the tiles when crossing above the rack. At the end of
+    // the motion the base is *below* the rail on the outboard tray.
+    assert.ok(
+      world.x + 1.39 < -9.12 || world.y - 1.82 > 1.2,
+      "cup base over rack at " + t.toFixed(2),
+    );
+    const phase = t % 37.41;
+    if (phase >= 1.8 && phase <= 35.39) {
+      assert.ok(Math.abs(world.x - (tray.z - 14.93)) < 1e-8);
+      assert.ok(Math.abs(world.y - 1.545 - tray.y) < 1e-8);
+      assert.ok(Math.abs(world.z + tray.x) < 1e-8);
+      if (phase > 4 && phase < 33) {
+        assert.ok(rig.tea.handWorld.distanceTo(world) > 3.21);
+        assert.ok(Math.hypot(surface.x, surface.y) < 0.005);
+      }
+    }
     const tilt = Math.hypot(surface.x, surface.y);
     maxTilt = Math.max(tilt, maxTilt);
     assert.ok(surface.z + 0.938 * tilt < 1.56);
@@ -147,20 +163,16 @@ test("the forearm follows the grip through the sip and the later weight shifts",
     direction = new Vector3(),
     elbow = new Vector3(),
     palm = new Vector3();
-  const across = new Vector3(1, 0, 0),
-    up = new Vector3(0, 1, 0);
   const v = rig.resting.sections;
   for (let i = 0; i < 24 * 39; i++) {
     rig.update(i / 24, still);
     direction.copy(v[66]).sub(elbow.copy(v[48])).normalize();
     // The four fingers point along the decreasing local x axis.
     // The heel of the palm is about a fifth of a palm length lower.
-    palm
-      .set(-1, 0.21, 0)
-      .normalize()
-      .applyAxisAngle(up, rig.tea.grip.x)
-      .applyAxisAngle(across, rig.tea.center.w)
-      .applyAxisAngle(up, rig.tea.grip.y);
+    const arm = rig.resting;
+    assert.ok(Math.abs(arm.shoulder.distanceTo(arm.elbow) - 5.864) < 1e-7);
+    assert.ok(Math.abs(arm.elbow.distanceTo(rig.tea.wrist) - 5.046) < 1e-7);
+    palm.set(-1, 0.21, 0).normalize().applyQuaternion(rig.tea.hand);
     assert.ok(
       direction.dot(palm) > Math.cos(Math.PI / 4),
       "crease at frame " + i,

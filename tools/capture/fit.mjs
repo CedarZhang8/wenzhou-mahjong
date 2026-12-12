@@ -1,6 +1,6 @@
 // Offline fitting check. Replay the same vertex shader as the table into
 // a transform-feedback buffer. No readback or extra pass ships to players.
-export function measureSupport(scene) {
+export function measureSupport(scene, contact = false) {
   const { rig, uniforms } = scene.optics.guests;
   const mesh = scene.scene.children.find(
     (obj) => obj.material?.uniforms === uniforms,
@@ -106,8 +106,14 @@ export function measureSupport(scene) {
   const vx = (i) => -verts[3 * i + 2],
     vy = (i) => verts[3 * i + 1],
     vz = (i) => verts[3 * i] + 14.93;
-  for (let i = 0; i <= 840; i++) {
-    const t = i < 240 ? i / 12 : 20 + (i - 240) / 6;
+  for (let i = 0; i <= (contact ? 238 : 840); i++) {
+    const t = contact
+      ? i < 125
+        ? i / 30
+        : 33 + (i - 125) / 26
+      : i < 240
+        ? i / 12
+        : 20 + (i - 240) / 6;
     rig.update(t, lean);
     gl.uniform1f(at("tick"), t);
     gl.uniform3fv(
@@ -124,6 +130,10 @@ export function measureSupport(scene) {
       "support",
       "fabric",
       "cup",
+      "ceramic",
+      "handTurn",
+      "relaxHand",
+      "restCup",
       "grip",
       "surface",
     ]) {
@@ -214,8 +224,62 @@ export function measureSupport(scene) {
     const zDepth = cup.map(([i]) => vz(i));
     const low = Math.min(...cup.map(([i]) => vy(i)));
     const level = tea.map((i) => vy(i));
+    // Signed point clearances in the seated frame. Sample the actual
+    // shader output rather than the wrist or other proxy landmarks.
+    const center = rig.tea.world;
+    const seat = rig.spine[0];
+    const axis = center
+      .clone()
+      .set(0, 1, 0)
+      .applyQuaternion(rig.tea.ceramic)
+      .applyAxisAngle(center.clone().set(1, 0, 0), seat.x)
+      .applyAxisAngle(center.clone().set(0, 1, 0), seat.y)
+      .applyAxisAngle(center.clone().set(0, 0, 1), seat.z);
+    const distances = [4, 4, 4, 4, 4],
+      closest = [];
+    const tray = rig.tea.restCup;
+    function track(index, gap, i, digit) {
+      if (gap >= distances[index]) return;
+      distances[index] = gap;
+      closest[index] = [vx(i), vy(i), vz(i), digit];
+    }
+    for (const [i, d] of hand) {
+      const x = vx(i),
+        y = vy(i),
+        z = vz(i);
+      const dx = x + center.z,
+        dy = y - center.y,
+        dz = z - center.x - 14.93;
+      const h = dx * axis.x + dy * axis.y + dz * axis.z;
+      const r = Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - h * h));
+      const outer = Math.min(
+        0.923 + (0.113 * h) / 3.19,
+        0.704 + 0.69 * (h + 1.545),
+      );
+      track(0, Math.max(r - outer, h - 1.59, -1.545 - h), i, d);
+      track(
+        1,
+        Math.max(
+          Math.max(
+            Math.abs(x - tray.x) - 1.41,
+            Math.abs(z - tray.z - 0.2) - 1.5,
+          ),
+          y - tray.y - 0.13,
+          tray.y - 0.204 - y,
+        ),
+        i,
+        d,
+      );
+      track(2, Math.max(4.71 - z, y - 0.156, -0.72 - y), i, d);
+      track(3, Math.max(5.65 - z, y - 1.26, -y), i, d);
+    }
+    for (const [i] of cup) {
+      track(4, Math.max(4.71 - vz(i), vy(i) - 0.156, -0.72 - vy(i)), i, -1);
+    }
     history.push({
       t: fmt(t),
+      gaps: distances.map(fmt),
+      closest: closest.map((p) => p.map(fmt)),
       tips,
       box,
       cloth: clearance(cloth),

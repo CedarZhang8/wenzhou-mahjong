@@ -20,16 +20,32 @@ test("the lens keeps the near and far racks visible at the extremes of the contr
   ]) {
     for (const yaw of [-9, 0, 9])
       for (const pitch of [25, 33, 55, 80]) {
-        frameTable(cam, w, h, pitch, 100, yaw);
-        for (const x of [-8.08, 8.08])
-          for (const z of [-NEAR_RACK - 0.24, NEAR_RACK + 0.54])
-            for (const y of [0, 1.17]) {
+        for (const zoom of [75, 81, 88, 98, 100]) {
+          frameTable(cam, w, h, pitch, zoom, yaw);
+          if (zoom === 75 && pitch === 25) {
+            for (const [x, y, z] of [
+              [-12.84, 10.32, 1.02],
+              [12.84, 10.32, 1.02],
+              [0, 11.94, -14],
+            ]) {
               p.set(x, y, z).project(cam);
               assert.ok(
-                Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1,
-                `${w}×${h}, pitch ${pitch}, yaw ${yaw}, corner ${x}, ${y}, ${z}: ${p.toArray()}`,
+                Math.abs(p.x) < 1 && Math.abs(p.y) < 1,
+                "face outside wide lens: " +
+                  [w, h, yaw, x, y, z, p.x, p.y].join(),
               );
             }
+          }
+          for (const x of [-8.08, 8.08])
+            for (const z of [-NEAR_RACK - 0.24, NEAR_RACK + 0.54])
+              for (const y of [0, 1.17]) {
+                p.set(x, y, z).project(cam);
+                assert.ok(
+                  Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1,
+                  `${w}×${h}, pitch ${pitch}, yaw ${yaw}, corner ${x}, ${y}, ${z}: ${p.toArray()}`,
+                );
+              }
+        }
       }
   }
 });

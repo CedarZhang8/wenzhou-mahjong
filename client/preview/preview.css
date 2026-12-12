@@ -1,0 +1,132 @@
+.preview {
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: #071b18;
+  isolation: isolate;
+}
+.preview-stage {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+.preview-stage canvas {
+  display: block;
+  position: absolute;
+  inset: 0;
+}
+.preview-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--ink);
+  font: 19px var(--serif);
+  color: var(--gold);
+  z-index: 1;
+}
+.preview-tools {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 12px;
+  padding: 6px max(20px, env(safe-area-inset-right))
+    max(6px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  align-items: center;
+  background: linear-gradient(110deg, #102c24, #071a19);
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+}
+.preview-title,
+.preview-actions,
+.preview-actions a,
+.preview-cameras {
+  display: flex;
+  align-items: center;
+}
+.preview-title {
+  gap: 16px;
+  font-size: 14px;
+  color: #e6d4b6;
+}
+.preview-title strong {
+  font: 700 23px var(--serif);
+  letter-spacing: 0.11em;
+  color: var(--ivory);
+}
+.preview-title span {
+  border-left: 1px solid var(--line);
+  padding-left: 16px;
+}
+.preview-cameras {
+  background: #0213107d;
+  border-radius: 30px;
+  padding: 3px;
+  border: 1px solid #d9b67545;
+}
+.preview-cameras button {
+  padding: 0 clamp(17px, 2.3vw, 34px);
+  min-height: 40px;
+  border-radius: 25px;
+  letter-spacing: 0.04em;
+}
+.preview-cameras button[aria-pressed="true"] {
+  color: var(--ink);
+  background: linear-gradient(135deg, #fce6b5, #e2b46f);
+  font-weight: 600;
+}
+.preview-actions {
+  justify-self: end;
+  gap: 10px;
+  color: var(--gold);
+}
+.preview-actions button[data-finished="true"] {
+  color: var(--ivory);
+}
+.preview-actions a {
+  color: var(--gold);
+  text-decoration: none;
+  gap: 9px;
+  padding: 0 16px;
+  border-radius: 9px;
+  min-height: 42px;
+  border: 1px solid #cfb07178;
+  white-space: nowrap;
+}
+.preview-actions a:hover {
+  background: #e9bd8018;
+}
+@media (max-width: 760px) {
+  .preview-title span,
+  .preview-actions button span {
+    display: none;
+  }
+  .preview-cameras button {
+    padding: 0 15px;
+  }
+  .preview-tools {
+    padding: 3px max(10px, env(safe-area-inset-right))
+      max(3px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    font-size: 14px;
+  }
+  .preview-actions {
+    gap: 2px;
+  }
+}
+@media (max-width: 535px) {
+  .preview-tools {
+    grid-template-columns: auto auto;
+    gap: 4px;
+  }
+  .preview-title,
+  .preview-actions a svg {
+    display: none;
+  }
+  .preview-actions a,
+  .preview-cameras button {
+    padding: 0 10px;
+  }
+  .preview-cameras {
+    justify-self: start;
+  }
+}

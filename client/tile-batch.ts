@@ -203,6 +203,12 @@ void main(){
   vec3 back=vec3(.011,.081,.055)*(.76+.45*glaze+.075*taper);
   back+=vec3(.012,.085,.083)*cloud+vec3(.002,.004,.003)*edge;
   back+=.19*melamine*vec3(1.6,.9,1.14);
+  // Polish wears unevenly on the corners. The seed is derived only
+  // from a visible slot while a tile is concealed.
+  float fade=smoothstep(.21,.98,glaze)*smoothstep(.33,.94,edge);
+  float rubbed=smoothstep(.35,.94,edge)*(.41+.34*dust+.25*wear);
+  back*=.924+.178*offset;
+  back+=vec3(.029,.036,.025)*fade*oil+.028*vec3(.99,.92,.69)*rubbed*polish;
   vec3 col=mix(bone,back,green);
   // Wear on the crown changes the angle over each polished top edge.
   // Resolve this in local coordinates so the reflected mullions stay
@@ -210,7 +216,7 @@ void main(){
   float crown=smoothstep(.69,.99,abs(dot(n,along)));
   vec3 acrossFace=normalize(cross(across,along));
   float scuff=.29+1.31*glaze;
-  float bow=p.x*(.141+.142*taper)+.079*(batch-.58)+.017*sin(p.x*17.+12.*polish);
+  float bow=p.x*(.141+.142*taper)+.141*(batch-.58)+.017*sin(p.x*17.+12.*polish);
   float form=p.z*(.12+.16*offset)+.137*(polish-.52)+.034*cos(p.x*8.+13.*glaze);
   n=normalize(n+crown*(across*bow+acrossFace*form));
   float rough=.226+glaze*.177+.115*green+(wear-.5)*.041+stain*.119+green*(cloud*.117-.063*edge);
@@ -261,7 +267,7 @@ void main(){
      vec3 image=windowReflection(w,n,v,rough);
      float visibility=sqrt(ao)*(.23+.77*shadow);
      float edgeReflection=pow(1.-max(.0,dot(n,v)),4.);
-     float film=.092+.157*polish+.191*edgeReflection;
+     float film=.077+.185*polish+.191*edgeReflection+.059*offset;
      spec*=.12+.192*glaze+.132*oil;
      spec+=image*visibility*film*(1.-rough*.84)*coated;
   }

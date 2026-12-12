@@ -11,6 +11,28 @@ import { frameTable } from "./camera";
 import { makeTable } from "./table-model";
 import type { Snapshot, Pose } from "../shared/protocol";
 import { grain, wallPlacement, concealedRack, rackTilt } from "./placement";
+// The renderer only sees a seat's physical state. A read-only replay
+// does not need room credentials, scores, wall faces or game options.
+export type TablePosition = Pick<
+  Snapshot,
+  | "roomId"
+  | "roundId"
+  | "phase"
+  | "myId"
+  | "paused"
+  | "turnId"
+  | "hand"
+  | "publicTiles"
+  | "wallPositions"
+  | "dice"
+  | "cut"
+> & {
+  players: Pick<Snapshot["players"][number], "id" | "seat" | "handCount">[];
+  game?: Pick<
+    NonNullable<Snapshot["game"]>,
+    "phase" | "dealer" | "indicator" | "motions" | "melds"
+  >;
+};
 type Item = {
   id: string;
   kind?: string;
@@ -66,7 +88,7 @@ export class TableScene {
     this.active = active;
     if (!active) this.cancelAll();
   }
-  private snapshot: Snapshot | null = null;
+  private snapshot: TablePosition | null = null;
   private drops = new Map<string, Pose>();
   private ray = new THREE.Raycaster();
   private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.48);
@@ -101,6 +123,7 @@ export class TableScene {
     private host: HTMLDivElement,
     private send: SceneCommand,
     private select: (id: string | null) => void,
+    onSeated?: () => void,
   ) {
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
@@ -127,7 +150,11 @@ export class TableScene {
         return r.arrayBuffer();
       });
       this.actor.load(hand, loaded);
-      this.optics.loadGuests(hand);
+      const seats = this.optics.loadGuests(hand);
+      if (onSeated)
+        void seats.then(() => {
+          if (!this.disposed) onSeated();
+        });
       this.loadPlayers = undefined;
     };
     this.dice = new Dice(this.optics.light);
@@ -147,6 +174,9 @@ export class TableScene {
     this.observer.observe(host);
     this.resize();
     this.update(null);
+  }
+  animateFor(duration: number) {
+    this.invalidate(duration);
   }
   private context = (e: Event) => e.preventDefault();
   private restored = () => {
@@ -271,7 +301,7 @@ export class TableScene {
     this.invalidate();
     this.selected = id;
   }
-  update(snapshot: Snapshot | null) {
+  update(snapshot: TablePosition | null) {
     const previous = this.snapshot;
     const changedRound = previous?.roundId !== snapshot?.roundId;
     if (changedRound) {
