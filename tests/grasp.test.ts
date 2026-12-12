@@ -234,8 +234,30 @@ function checkWallDraws(side: 1 | 2 | 3, slots: number[], times: number[]) {
     fingers.curl(curl, hand, piece, force, t);
     hand.updateMatrix();
     const local = new Vector3();
+    const opposed = side === 2 && t >= 0.351 && t <= 0.38;
+    let thumb = false,
+      fingersAcross = false;
+    if (opposed) piece.updateMatrix();
+    const inverse = opposed ? piece.matrix.clone().invert() : null;
     for (let i = 0; i < position.count; i++) {
       point.fromBufferAttribute(position, i).applyMatrix4(hand.matrix);
+      if (inverse) {
+        // Touching only the flat back is not a pinch. Check both
+        // bevels in tile space as the live wall turns and jitters.
+        local.copy(point).applyMatrix4(inverse);
+        const gap =
+          Math.hypot(
+            Math.max(0, Math.abs(local.x) - 0.36),
+            Math.max(0, Math.abs(local.y) - 0.51),
+            Math.max(0, Math.abs(local.z) - 0.18),
+          ) - 0.06;
+        if (gap < 0.014) {
+          const rest = fingers.geometry.attributes.rest;
+          const x = rest.getX(i);
+          if (x > 0.195 + 0.06 * rest.getY(i)) thumb ||= local.y < -0.54;
+          else if (x > -0.155) fingersAcross ||= local.y > 0.51;
+        }
+      }
       // Use the whole occupied strip, including the slot jitter and
       // the width of a turned edge. No tile faces are needed here.
       const rack = Math.max(
@@ -254,6 +276,9 @@ function checkWallDraws(side: 1 | 2 | 3, slots: number[], times: number[]) {
           ) - 0.058;
         worst = Math.min(worst, gap);
       }
+    }
+    if (opposed) {
+      assert.ok(thumb && fingersAcross, "lost opposing grip at " + t);
     }
     samples++;
   };
@@ -315,10 +340,99 @@ for (const side of [1, 2, 3] as const)
       checkWallDraws(
         side,
         Array.from({ length: 128 }, (_, i) => i),
-        [0.304, 0.318, 0.325, 0.332, 0.34, 0.351, 0.369, 0.38, 0.395],
+        [
+          0.304, 0.318, 0.325, 0.332, 0.34, 0.351, 0.369, 0.38, 0.395, 0.405,
+          0.417, 0.448,
+        ],
       );
     },
   );
+
+test("the left player reaches around the exposed end of an uneven rack", () => {
+  const data = readFileSync(
+    new URL("../client/art/grasp.bin", import.meta.url),
+  );
+  const fingers = new Fingers(
+    data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+  );
+  const hand = new Object3D();
+  const tile = new Object3D();
+  const tip = new Vector3();
+  // A neighbour can stand slightly ahead of the picked tile, putting
+  // it in the path of either the thumb or the index finger.
+  const neighbors: Matrix4[] = [];
+  for (const offset of [-0.34, -0.17, 0, 0.17, 0.34]) {
+    for (const angle of [-0.078, 0, 0.078]) {
+      tile.position.set(-NEAR_RACK + offset, 0.57, 7.52 - 0.894);
+      tile.rotation.set(0, -Math.PI / 2 + angle, 0);
+      tile.updateMatrix();
+      neighbors.push(tile.matrix.clone().invert());
+    }
+  }
+  let checked = 0;
+  const hold = (
+    pivot: Vector3,
+    side: number,
+    yaw: number,
+    curl: number,
+    tilt: number,
+    roll: number,
+    mirror: number,
+    _active: number,
+    piece: Object3D,
+    force: number,
+    t: number,
+  ) => {
+    positionHand(hand, pivot, side, yaw, tilt, roll, mirror);
+    fingers.curl(curl, hand, piece, force, t);
+    hand.updateMatrix();
+    const { position } = fingers.geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      const p = tip.fromBufferAttribute(position, i).applyMatrix4(hand.matrix);
+      // The raised timber lip extends farther than the felt. Check
+      // this before culling points that are too far from the rack.
+      if (p.x > -9.96 && p.x < -9.12 && p.y < 0.156 && p.y > -0.72)
+        assert.fail("finger inside the wood rail at " + t);
+      if (p.y > 1.14 || p.z > tile.position.z + 0.45) continue;
+      const x = p.x,
+        y = p.y,
+        z = p.z;
+      for (const inverse of neighbors) {
+        tip.set(x, y, z).applyMatrix4(inverse);
+        const gap =
+          Math.hypot(
+            Math.max(0, Math.abs(tip.x) - 0.36),
+            Math.max(0, Math.abs(tip.y) - 0.51),
+            Math.max(0, Math.abs(tip.z) - 0.18),
+          ) - 0.06;
+        if (gap < 0) assert.fail("finger inside the adjoining tile at " + t);
+      }
+    }
+    checked++;
+  };
+  for (const yaw of [-0.078, 0.078]) {
+    const motion = new Movements({ hide() {}, hold } as any);
+    const duration = motion.enqueue(
+      {
+        side: 1,
+        draw: false,
+        target: "loose",
+        from: new Vector3(-NEAR_RACK, 0.57, 7.52),
+        to: new Vector3(-4.4, 0.24, 0.83),
+        startYaw: -Math.PI / 2 + yaw,
+        endYaw: -1.26,
+        startTilt: 0,
+        endTilt: -Math.PI / 2,
+      },
+      0,
+    );
+    for (let i = 1; i <= 24; i++) motion.advance(duration * ((0.16 * i) / 24));
+    for (let i = 0; i <= 41; i++)
+      motion.advance(duration * (0.166 + (0.275 * i) / 41));
+  }
+  assert.equal(checked, 2 * (24 + 42));
+  fingers.geometry.dispose();
+});
 
 test("the thumb lifts clear of the preceding upright tile during left- and right-hand draws", () => {
   const bytes = readFileSync(

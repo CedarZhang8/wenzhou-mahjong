@@ -410,6 +410,7 @@ test("a wrist moves outside the upper arm during pickup and the return to the la
     ],
   ] as const) {
     const pose = new Posture();
+    const priorElbow = v();
     let frames = 0;
     const hold = (
       pivot: Vector3,
@@ -461,6 +462,27 @@ test("a wrist moves outside the upper arm during pickup and the return to the la
         point(pose.sleeve[39]).sub(wrist).angleTo(through) < 1.15,
         "folded cuff on seat " + side + " at " + t,
       );
+      if (draw) {
+        const elbow = point(pose.sleeve[21]);
+        // On a long draw the wrist travels mostly towards the body.
+        // The elbow must not snap sideways to the torso as it passes.
+        if (t >= 0.53 && t <= 0.78) {
+          const lateral = side === 2 ? "x" : "z";
+          assert.ok(Math.abs(elbow[lateral] - priorElbow[lateral]) < 0.36);
+          assert.ok(Math.abs(elbow.y - priorElbow.y) < 0.29);
+        }
+        priorElbow.copy(elbow);
+      }
+      if (draw && t >= 0.33 && t <= 0.62) {
+        // Cuff fabric runs along the carpus for the last few rings.
+        // Measure farther up the forearm to also see a folded wrist.
+        const line = point(pose.sleeve[30]).sub(point(pose.sleeve[39]));
+        const angle = line.angleTo(through);
+        assert.ok(
+          angle < (side === 2 ? 1.21 : 1.39),
+          "wrist bend " + angle + " on seat " + side + " at " + t,
+        );
+      }
       frames++;
     };
     const action = new Movements({ hide() {}, hold } as any);

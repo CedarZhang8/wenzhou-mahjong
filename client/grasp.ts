@@ -415,11 +415,46 @@ export class Fingers {
             ? phase(0.396, 0.504, 0.568, 0.643)
             : 0;
     if (unhook || followIndex) {
-      curl[1] = T.MathUtils.lerp(curl[1], drop ? 0.291 : 0.283, unhook);
-      curl[2] = T.MathUtils.lerp(curl[2], drop ? 0.248 : 0.423, followIndex);
+      curl[1] = T.MathUtils.lerp(curl[1], drop ? 0.364 : 0.283, unhook);
+      curl[2] = T.MathUtils.lerp(curl[2], drop ? 0.406 : 0.421, followIndex);
       shape[2] *= 1 - followIndex;
-      curl[3] = T.MathUtils.lerp(curl[3], drop ? 0.317 : 0.493, followIndex);
+      curl[3] = T.MathUtils.lerp(curl[3], drop ? 0.387 : 0.527, followIndex);
       shape[3] *= 1 - 0.86 * followIndex;
+    }
+    if (turn) {
+      const tuck = phase(0.459, 0.562, 0.59, 0.668);
+      const cradle = phase(0.472, 0.516, 0.545, 0.635);
+      curl[0] += 0.224 * tuck;
+      curl[1] += 0.26 * cradle;
+      shape[2] = T.MathUtils.lerp(shape[2], 0.591, tuck);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.754, cradle);
+    }
+    if (drop === 1) {
+      const tuck = phase(0.22, 0.301, 0.334, 0.414);
+      const arc = phase(0.338, 0.403, 0.441, 0.524);
+      shape[2] = T.MathUtils.lerp(shape[2], 0.226, arc);
+      shape[3] = T.MathUtils.lerp(shape[3], -0.14, tuck);
+      const reach = phase(0.016, 0.101, 0.149, 0.233);
+      curl[0] -= 0.188 * reach;
+      curl[1] -= 0.143 * reach;
+      curl[2] -= 0.233 * reach;
+      curl[3] -= 0.271 * tuck + 0.303 * reach;
+      shape[3] -= 0.183 * reach;
+      const fold = phase(0.37, 0.433, 0.473, 0.57);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.61, fold);
+      curl[1] += 0.106 * tuck - 0.051 * arc;
+    }
+    if (inspect) {
+      // The middle finger rests against the index during the first
+      // roll, then lifts independently. Tuck the little finger as the
+      // upper edge crosses the palm, opening it again before seating.
+      const tuck = phase(0.365, 0.427, 0.459, 0.537);
+      const load = phase(0.412, 0.478, 0.499, 0.544);
+      const release = phase(0.526, 0.589, 0.614, 0.67);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.681, tuck);
+      shape[2] = T.MathUtils.lerp(shape[2], 0.472, load);
+      curl[1] += 0.345 * tuck - 0.167 * release;
+      curl[4] += 0.213 * load - 0.117 * release;
     }
     shape[0] *= relaxed;
     shape[1] *= relaxed;
@@ -515,7 +550,7 @@ export class Fingers {
           // unweights. The index pivots on the opposite edge.
           if (i === 4) {
             const edge = phase(0.492, 0.575, 0.624, 0.708);
-            start.y += 0.132 * pivot - 0.165 * roll + 0.143 * place;
+            start.y += 0.194 * pivot - 0.247 * roll + 0.143 * place;
             start.addScaledVector(across, -0.128 * edge + 0.085 * guide);
           } else if (i === 0) {
             start.y += 0.089 * pivot - 0.145 * roll + 0.021 * place;
@@ -547,13 +582,15 @@ export class Fingers {
         // near face before the gap at the neighbour closes.
         start.addScaledVector(dir, Math.max(0.12, distance));
         if (piece.userData.clearStack) {
+          // Pinch opposite bevels while the next stack is still
+          // level with the thumb. Leave space for the upright rack.
           const top = piece.userData.clearStack;
           if (i === 4) {
-            // Press the exposed back. Roll to the edge after clearing
-            // the next stack, keeping the opposite finger on the flank.
-            start.lerp(this.world.set(-0.036, -0.373, -0.384), top);
+            start.lerp(this.world.set(-0.018, -0.707, -0.089), top);
+          } else if (i === 0) {
+            start.lerp(this.world.set(-0.218, 0.595, -0.206), top);
           } else if (i === 1) {
-            start.y -= 0.129 * top;
+            start.lerp(this.world.set(0.112, 0.532, -0.251), top);
           }
         }
         if (inspect && i === 0 && hand.scale.x > 0) {
@@ -613,9 +650,9 @@ export class Fingers {
     if (rolling) {
       const angles = inspect
         ? [
-            0.137 * load - 0.242 * pivot + 0.237 * press - 0.187 * guide,
+            0.137 * load - 0.31 * pivot + 0.274 * press - 0.187 * guide,
             -0.205 * load + 0.199 * roll - 0.11 * place,
-            -0.19 * load + 0.179 * pivot - 0.152 * press + 0.119 * guide,
+            -0.19 * load + 0.255 * pivot - 0.239 * press + 0.119 * guide,
           ]
         : drop
           ? [

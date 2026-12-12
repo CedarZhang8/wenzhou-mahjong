@@ -147,13 +147,13 @@ export class Posture {
         0.661 * gesture(phase, 2.623, 3.328, 4.04, 5.13) +
         (s === 0
           ? 0.534 * gesture(phase, 11.346, 12.352, 12.507, 13.671)
-          : (s > 0 ? 0.483 : 0.956) *
+          : (s > 0 ? 0.713 : 0.956) *
             gesture(phase, 11.25, 11.84, 12.09, 13.41)) +
         (s > 0 ? 0.895 : 0.63) * gesture(phase, 18.79, 19.22, 19.74, 20.49);
       // The eyes reach their target first. The shoulder under the
       // raised cheek then follows, and settles a little after the chin.
       const follow =
-        (s > 0 ? 0.52 : 1) *
+        (s > 0 ? 0.34 : 1) *
         (gesture(phase, 2.374, 2.97, 3.49, 4.17) +
           0.722 * gesture(phase, 6.994, 7.39, 7.59, 8.16) +
           gesture(phase, 11.172, 11.763, 12.42, 13.02) +
@@ -278,6 +278,19 @@ export class Posture {
         back.y += lean.y * 0.099 * transfer;
         back.z += lean.y * 0.026 * transfer;
         back.w += 0.184 * MathUtils.clamp(across, -6, 6) * transfer;
+        if (s === 0) {
+          // Across to a distant corner, shift the rib cage towards
+          // the working shoulder. Leave the hips and feet planted.
+          const reach =
+            lifting *
+            MathUtils.smoothstep(lean.w, 0.084, 0.718) *
+            MathUtils.smoothstep(depth, 13.6, 20.8);
+          const span = MathUtils.clamp(across / 6.9, -1, 1) * reach;
+          back.x += 0.087 * reach;
+          back.z -= 0.108 * span;
+          back.w += 0.697 * span;
+          this.ribs[i].y -= 0.193 * span;
+        }
         if (s > 0) {
           // Moving a tile a short way off the rack involves the shoulder
           // blade even when the wrist never crosses the table centre.
@@ -355,8 +368,8 @@ export class Posture {
             0.538 * gesture(phase, 13.041, 13.349, 13.455, 14.097));
         this.neck.set(
           response(0.078),
-          response(0.219),
-          response(0.347),
+          response(0.263),
+          response(0.414),
           nodBack,
         );
         // Keep the centre of gravity on the chair while the eyes

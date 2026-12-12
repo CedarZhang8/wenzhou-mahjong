@@ -173,6 +173,39 @@ export class Sleeve {
       const clearance = 1 - T.MathUtils.smoothstep(behind, 7.71, 11.87);
       const over = clearance * T.MathUtils.smoothstep(wrist.y, -0.13, 1.7);
       elbow.addScaledVector(lateral, (seat === 2 ? 0.92 : 1.055) * over);
+      // When the near end of a player's rack is directly below the
+      // wrist the elbow has to move outside the ribs to let it pass.
+      if (seat === 1) {
+        const wide =
+          T.MathUtils.smoothstep(wrist.dot(lateral), 3.24, 6.67) *
+          T.MathUtils.smoothstep(wrist.y, -0.51, 2.013) *
+          T.MathUtils.smoothstep(behind, 7.37, 10.09) *
+          (1 - T.MathUtils.smoothstep(behind, 11.23, 12.62));
+        elbow.addScaledVector(lateral, 1.916 * wide);
+        elbow.addScaledVector(away, 1.206 * wide);
+      }
+      if (seat === 2 || seat === 3) {
+        // A high hand at the outside end of a rack needs room behind
+        // the elbow. Keep the upper arm out until the hand comes down.
+        // Otherwise the elbow snaps to the ribs in the middle of a turn.
+        const across = wrist.dot(lateral);
+        const carry =
+          T.MathUtils.smoothstep(across, 4.962, 6.617) *
+          T.MathUtils.smoothstep(wrist.y, -0.26, 2.56) *
+          T.MathUtils.smoothstep(behind, 3.68, 9.72) *
+          (1 - T.MathUtils.smoothstep(behind, 10.38, 14.76));
+        const raised = seat === 2;
+        const back = T.MathUtils.smoothstep(behind, 4.52, 12.71);
+        const fulcrum = shoulder
+          .clone()
+          .addScaledVector(lateral, raised ? 5.53 - 0.84 * back : 4.19)
+          .addScaledVector(
+            away,
+            raised ? -3.18 + 5.71 * back : -1.43 + 4.21 * back,
+          );
+        fulcrum.y -= (raised ? 2.43 : 2.98) + 0.902 * back;
+        elbow.lerp(fulcrum, carry);
+      }
       const edge = elbow.dot(away);
       const above = 1 - T.MathUtils.smoothstep(edge, 10.92, 13.22);
       const height = T.MathUtils.smoothstep(wrist.y, 0.37, 1.98);
@@ -180,6 +213,22 @@ export class Sleeve {
         -3.92 + 6.17 * above * height,
         -0.98 + 2.86 * over,
       );
+      // Share a tight bend with the elbow. A pole-only solve can fold
+      // the forearm back across the wrist as the tile turns inward.
+      // Rotate the forearm towards the carpus without letting it shrink.
+      const fore = elbow.clone().sub(wrist);
+      const length = fore.length();
+      const strain = 1 - fore.normalize().dot(through);
+      const longReach =
+        seat === 2 ? 1 - T.MathUtils.smoothstep(behind, 0, 4.4) : 0;
+      const give =
+        (seat === 3 ? 0.423 : 0.337 + 0.047 * longReach) *
+        (1 - T.MathUtils.smoothstep(behind, 9.52, 11.14)) *
+        T.MathUtils.smoothstep(strain, 0.128, 1.331) *
+        T.MathUtils.smoothstep(wrist.y, -0.41, 1.87) *
+        T.MathUtils.smoothstep(length, 1.93, 4.57);
+      fore.lerp(through, give).setLength(length);
+      elbow.copy(wrist).add(fore);
       const d = elbow.y - minimum;
       elbow.y = Math.min(
         shoulder.y - 1.28,

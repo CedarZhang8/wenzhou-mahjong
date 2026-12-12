@@ -180,10 +180,10 @@ export class Movements {
     // first so the index can still guide the discard along the cloth.
     piece.userData.sideDraw = (side === 3 || side === 1) && draw && !op.claim;
     piece.userData.longReach = side === 2 && draw && !op.claim;
-    // When reaching across to the right wall the live stack is under
-    // the opposing thumb. Approach over the top and take the open edge.
+    // Across the right wall, reach over the rack and hold the two
+    // exposed edges until there is clearance for a change of grip.
     const acrossStack = piece.userData.longReach && Math.sin(startYaw) > 0.9;
-    piece.userData.clearStack = acrossStack ? 1 - smooth(t, 0.36, 0.461) : 0;
+    piece.userData.clearStack = acrossStack ? 1 - smooth(t, 0.398, 0.484) : 0;
     // After the first vertical lift, the far player turns the piece
     // in towards the chest. Start the wrist before the free fingers
     // open. Settle the piece back to its exact destination pose.
@@ -274,14 +274,14 @@ export class Movements {
       const dt = t - release;
       const pressure =
         smooth(dt, 0.013, 0.067) * (1 - smooth(dt, 0.076, 0.143));
-      const sway = smooth(dt, 0.05, 0.082) * (1 - smooth(dt, 0.089, 0.191));
+      const sway = smooth(dt, 0.038, 0.079) * (1 - smooth(dt, 0.093, 0.191));
       const { at, tilt: rest, yaw: angle } = op.beside;
-      const rock = rest - 0.066 * sway;
+      const rock = rest - 0.111 * sway;
       const n = this.neighbour;
-      n.rotation.set(rock, angle + 0.012 * sway, 0, "YXZ");
+      n.rotation.set(rock, angle + 0.019 * sway, 0, "YXZ");
       n.position.copy(at);
-      n.position.x -= 0.016 * sway;
-      n.position.z -= 0.046 * sway;
+      n.position.x -= 0.022 * sway;
+      n.position.z -= 0.071 * sway;
       n.position.y = 0.058 + 0.512 * Math.cos(rock) - 0.182 * Math.sin(rock);
       const contactX =
         n.position.x +
@@ -330,7 +330,11 @@ export class Movements {
           8.66 + 2.74 * outside,
         ).applyAxisAngle(vec(0, 1, 0), homeAngle);
     const palm = pivot.clone().lerp(arm, 1 - smooth(extension, 0.29, 1));
-    const liftOverEdge = smooth(extension, 0.024, 0.51);
+    const liftOverEdge = smooth(
+      extension,
+      0.024,
+      side === 1 && !draw && t < contact ? 0.454 : 0.51,
+    );
     palm.y = T.MathUtils.lerp(-3.63, 2.21, liftOverEdge);
     palm.y += 0.51 * Math.sin(extension * Math.PI);
     palm.y = T.MathUtils.lerp(palm.y, pivot.y, smooth(extension, 0.5, 1));
@@ -436,6 +440,12 @@ export class Movements {
       0.198 * seatTile;
     roll += mirror * (0.157 * regrasp - 0.17 * steady - 0.089 * reveal);
     tip += 0.064 * steady - 0.048 * regrasp;
+    if (near) {
+      const cradle = smooth(t, 0.361, 0.429) * (1 - smooth(t, 0.451, 0.525));
+      palm.y += 0.104 * reveal - 0.173 * cradle;
+      palm.x += mirror * (0.135 * cradle - 0.073 * steady);
+      roll += mirror * (0.196 * cradle - 0.103 * steady);
+    }
     if (!draw) {
       roll += mirror * (side === 3 ? -0.245 : 0.089) * turnOut;
       if (side === 3) {
@@ -443,6 +453,26 @@ export class Movements {
         roll -= mirror * 0.294 * peel;
         palm.y += 0.336 * peel;
         palm.z += 0.21 * peel;
+      }
+      if (side === 1) {
+        // Lead with the open side of the rack. Bring the thumb over
+        // the end tile before curling it around the back.
+        const edge = smooth(t, 0.141, 0.213) * (1 - smooth(t, 0.247, 0.341));
+        palm.z += 0.493 * edge;
+        palm.y += 0.39 * edge;
+        palm.x -= 0.18 * edge;
+        wrist += 0.259 * edge;
+        const pass = smooth(t, 0.157, 0.254) * (1 - smooth(t, 0.39, 0.521));
+        tip += 0.241 * pass;
+        wrist += 0.197 * pass;
+        const flip = smooth(t, 0.287, 0.382) * (1 - smooth(t, 0.403, 0.537));
+        // Turn the heel out and hook the exposed tile with the
+        // index finger. Let the thumb slide underneath as it tips.
+        const curlOver =
+          smooth(t, 0.259, 0.325) * (1 - smooth(t, 0.341, 0.462));
+        roll += 0.291 * curlOver - 0.542 * flip;
+        palm.y -= 0.139 * curlOver + 0.216 * flip;
+        palm.z += 0.263 * flip;
       }
       tip -= 0.149 * turnOut;
       palm.y += 0.17 * turnOut;
@@ -464,11 +494,25 @@ export class Movements {
         const arc = smooth(t, 0.222, 0.289) * (1 - smooth(t, 0.306, 0.354));
         const corner = smooth(t, 0.194, 0.31) * piece.userData.clearStack;
         const low = 1 - smooth(from.y, 0.24, 0.72);
+        // Move the forearm back first. The thumb and index can turn
+        // the tile relative to the palm while the elbow comes home.
+        const returnArm =
+          smooth(t, 0.447, 0.551) * (1 - smooth(t, 0.58, 0.661));
+        wrist -= 0.435 * returnArm;
+        tip += 0.142 * returnArm;
+        // Once the bevel is clear, tuck the short edge into the palm
+        // to read it. Open back out to bring the new end tile upright.
+        const readFace =
+          smooth(t, 0.454, 0.527) * (1 - smooth(t, 0.591, 0.683));
+        palm.y -= 0.489 * readFace;
+        palm.x += 0.273 * readFace;
+        palm.z += 0.213 * readFace;
+        roll += 0.351 * readFace;
         palm.y += (0.685 + 0.262 * low) * arc + (0.172 + 0.137 * low) * corner;
         palm.z += (0.324 * corner + 0.199 * arc) * low;
-        palm.x -= (0.099 + 0.107 * low) * corner;
+        palm.x -= (0.181 + 0.108 * low) * corner;
         roll -= 0.037 * low * corner;
-        wrist += (0.321 - 0.059 * low) * corner;
+        wrist += (0.834 - 0.047 * low) * corner;
       }
     }
     if (piece.userData.sideDraw) {
@@ -501,7 +545,11 @@ export class Movements {
       const wide = smooth(Math.abs(across), 1.86, 6.92);
       const swingOut =
         smooth(extension, 0.008, 0.337) * (1 - smooth(extension, 0.435, 0.844));
-      const flare = (2.78 + 0.94 * wide) * swingOut * mirror;
+      // From a side rack, bring the fingers over the wood on a
+      // short diagonal. The elbow clears the apron behind the wrist.
+      const onWayUp = side === 1 && !draw && t < contact;
+      const radius = onWayUp ? 0.61 + 0.36 * wide : 2.78 + 0.94 * wide;
+      const flare = radius * swingOut * mirror;
       const clearRail =
         0.31 *
         smooth(extension, 0.063, 0.136) *
@@ -521,6 +569,14 @@ export class Movements {
         gate,
       );
       roll *= 1 - 0.36 * gate;
+      if (onWayUp) {
+        const clear =
+          smooth(extension, 0.01, 0.204) * (1 - smooth(extension, 0.41, 0.774));
+        wrist += 0.728 * clear;
+        tip -= 0.24 * clear;
+        palm.x += 0.69 * clear * smooth(extension, 0.274, 0.416);
+        palm.z += 0.196 * clear;
+      }
       if (draw && !op.claim) {
         // The thumb has to reach down between the live wall and the
         // row of upright tiles. Arc over the rack before closing, then

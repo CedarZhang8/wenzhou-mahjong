@@ -1283,7 +1283,14 @@ void main(){
         float free=smoothstep(1.47,1.7,joint.z);
         float edge=smoothstep(1.41,2.419,-position.z);
         vec3 offset=mix(locks[1],locks[2],.739);
-        p+=offset*(.532*edge+.617*free);
+        // Hair tied behind the neck responds after the head turns.
+        // Anchor it at the elastic, with most motion at the tips.
+        vec3 follow=mix(locks[2],locks[4],.42);
+        float swing=.117*follow.z+.101*(nape.y-nape.x)+.032*nape.w;
+        vec3 tie=vec3(0.,8.78,-1.529);
+        p=tie+rotate(p-tie,x,swing*edge);
+        N=rotate(N,x,swing*edge);
+        p+=offset*(.532*edge+.617*free)+follow*.34*edge;
         p.z+=edge*.176*(nape.x-nape.z);
         p.y+=edge*(.19*(nape.y-look.y)+.053*nape.w);
         p.y+=offset.z*.311+.076*edge*look.z+.03*free*sin(4.8*tick+8.7*uv.x);
@@ -2130,6 +2137,26 @@ void main(){
     ripples+=.164*recoil*wristCloth.z*sin(wave);
     float blend=smoothstep(.035,.64-.45*along,lifting)*(.82+.18*pace);
     blend=mix(blend,smoothstep(.035,.235,lifting),smoothstep(.81,.965,along));
+    // A band around the wrist flattens across the tendons and drapes
+    // below them. The low point follows gravity as the forearm rolls.
+    float lowEdge=max(0.,-normal2.y);
+    float rib=smoothstep(.813,.976,along);
+    float knuckle=sheet.z*sheet.z-sheet.w*sheet.w;
+    float under=sheet.w+.37*sheet.z;
+    float axialSlip=dot(normal2,section[45].xyz-section[39].xyz);
+    float biasCut=(s>.5?.038:.092)*knuckle+.057*sheet.z*sheet.w;
+    float hang=lowEdge*(.089+.066*wristCloth.z);
+    float rimRoll=smoothstep(.918,.966,along)-smoothstep(.966,1.,along);
+    float pleat=sin(39.*along+sheet.z*1.54+sheet.w*2.12-wristCloth.z*1.3);
+    float raised=(s>.5?.014:.038)*rimRoll;
+    destination+=normal2*(rib*(biasCut+hang)+raised*(1.+pleat*.61));
+    if(s<.5){
+      float overhang=(s<-.5?-.082:.052)+.106*under+.127*lowEdge;
+      destination+=elbowAxis*rib*(overhang+.15*axialSlip+.119*wristCloth.z);
+      ripples+=rimRoll*(.092+.134*pleat)-.423*smoothstep(.976,1.,along);
+    }
+    destination.y-=rib*(.073+.048*lowEdge);
+    normal2=normalize(normal2-elbowAxis*rimRoll*(.24*pleat+.16*under));
     if(s>.5){
       // One edge of the ribbed cuff catches at the wrist bone as
       // the other slips towards the hand. Drop a soft fold behind it.
@@ -2151,13 +2178,13 @@ void main(){
       float outside=max(-inside,.0);
       float slack=(.46+.77*squeeze-.413*outside)*zone;
       float tuck=(along-.818)*51.+2.9*inside+.786*sheet.z-1.24*wristCloth.z;
-      float pullback=.236*inside+.087*wristCloth.z*sheet.w+.099*hanging;
-      destination+=axis*cuff*(bias+.084*sheet.w*pull-.039-pullback);
-      destination+=normal2*(slack*(.111*sin(tuck)-.072*cos(1.76*tuck))+.104*inside*inside*cuff);
-      destination.y-=.087*drag*(.46+hanging);
+      float pullback=.135*inside+.138*wristCloth.z*sheet.w+.087*hanging;
+      destination+=axis*cuff*(.94*bias+.085*sheet.w*pull-.189-pullback+.092*knuckle);
+      destination+=normal2*(slack*(.111*sin(tuck)-.072*cos(1.76*tuck))+.037*inside*inside*cuff);
+      destination.y-=.045*drag*(.46+hanging);
       normal2=normalize(normal2-axis*slack*(.417*cos(tuck)+.394*sin(1.76*tuck)));
       ripples+=slack*(.199*sin(tuck)-.236*cos(1.76*tuck))-.24*squeeze*zone;
-      destination+=normal2*(.117*lip+.083*zone*ridge);
+      destination+=normal2*(-.066*lip+.109*zone*ridge-.038*zone);
       normal2=normalize(normal2-.38*zone*axis*cos(crease));
       ripples+=.216*zone*ridge-.62*smoothstep(.984,.999,along);
     }
@@ -2172,6 +2199,7 @@ void main(){
 
   article=vec2(part,s);
   region=vec2(position.y,part==1.?joint.w:arm);
+  if(part==2.)region.y=sheet.z;
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`;
 const fragment =
@@ -2209,6 +2237,21 @@ void main(){
     float amount=part==2.?.932:.86*smoothstep(-4.6,-2.31,region.x);
     float face=part==2.?1.:smoothstep(-.38,.56,-s*N.x);
     rgb=mix(rgb,fabric*(s<-.5?.913:.82),amount*(.58+.42*face));
+    if(s>.5&&part==2.){
+      // The broad cable of the sleeve ends before the narrow cuff.
+      // Angle in the garment's local section keeps the fine ribs
+      // running from elbow to wrist as the hand pronates.
+      float rows=smoothstep(.725,.871,stress.y);
+      float border=smoothstep(.891,.942,stress.y);
+      float azimuth=atan(card.w,region.y);
+      float phase=azimuth*33.+2.32*stress.y+.37*sin(azimuth*4.-stress.y*19.);
+      float visibility=1.-smoothstep(1.51,4.54,fwidth(phase));
+      float stitch=cos(phase)+.31*cos(2.*phase+.4);
+      vec3 roving=vec3(.364,.298,.234)*(1.+.158*stitch*visibility);
+      roving*=1.+.055*cos(253.*stress.y+.81*sin(phase));
+      roving*=1.-.241*exp(-pow(abs((stress.y-.91)*83.),2.));
+      rgb=mix(rgb,roving,rows*(.67+.217*border));
+    }
   }
   if(part>.5&&part<1.5){
     vec3 base=texture2D(faces,cloth).rgb;
@@ -2756,18 +2799,26 @@ void main(){
        float meniscus=smoothstep(.740,.922,length(bind.xz));
        rgb=vec3(.063,.014,.002)+vec3(.479,.304,.091)*attenuation;
        rgb*=.838+.132*bind.x+.167*bind.z;
-       vec3 glass=world+reflectDir*((-22.5-world.z)/min(-.08,reflectDir.z));
+       // The rising meniscus reflects a sliver of the window even
+       // when the level centre of the drink faces the ceiling.
+       vec3 curved=normalize(N-vec3(point.x,.0,point.y)*.669*meniscus);
+       vec3 ray=reflect(-v,curved);
+       vec3 glass=world+ray*((-22.5-world.z)/min(-.08,ray.z));
        float panes=smoothstep(.18,.67,abs(mod(glass.x+.26,5.93)-2.965));
        float window=smoothstep(3.6,4.31,glass.y)*(1.-smoothstep(14.9,16.56,glass.y))
              *smoothstep(-22.7,-19.7,glass.x);
        float gleam=window*panes*(.428+.48*smoothstep(6.2,12.54,glass.y));
+       float edgeLight=smoothstep(-.03,.55,ray.y)*smoothstep(.146,.425,-ray.z);
+       float indirect=smoothstep(.55,.93,ray.y)*(.61+.36*ray.x);
+       rgb+=vec3(.027,.034,.044)*indirect;
+       rgb+=vec3(.184,.205,.235)*meniscus*edgeLight*(.38+.62*panes);
        float glancing=pow(1.-clamp(dot(v,N),.0,1.),5.);
        rgb+=vec3(1.32,1.43,1.52)*gleam*(.061+.964*glancing);
        rgb+=sky*(.012+.139*glancing);
        float wet=exp(-58.*pow(abs(length(bind.xz)-.90),2.));
        rgb+=wet*vec3(.217,.103,.021)*(.31+.52*sin(phi*3.));
        rgb*=1.-.574*meniscus;
-       rgb+=vec3(.164,.141,.096)*wet*gleam;
+       rgb+=vec3(.246,.244,.238)*wet*gleam;
      }
   }
   float day=max(0.,dot(N,normalize(vec3(13.,16.,-11.)-world)));
