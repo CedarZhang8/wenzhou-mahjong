@@ -256,6 +256,72 @@ test("a player can see their new tile during the wrist turn from either side of 
   palm.material.dispose();
 });
 
+test("the thumb rolls down the face before the forefinger seats the tile", () => {
+  const data = readFileSync(
+    new URL("../client/art/grasp.bin", import.meta.url),
+  );
+  const skin = new Fingers(
+    data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+  );
+  const hand = new Object3D();
+  const tips = Array.from({ length: 10 }, () => new Vector3());
+  const relative = new Matrix4();
+  const track: { thumb: number; index: number; peak: number }[] = [];
+  const move = new Movements({
+    hide() {},
+    hold(
+      pivot: Vector3,
+      side: number,
+      yaw: number,
+      curl: number,
+      tilt: number,
+      roll: number,
+      mirror: number,
+      _active: number,
+      piece: Object3D,
+      force: number,
+      t: number,
+    ) {
+      positionHand(hand, pivot, side, yaw, tilt, roll, mirror);
+      skin.curl(curl, hand, piece, force, t);
+      skin.fingerSegments(hand, tips);
+      relative.copy(piece.matrix).invert();
+      // Work in the tile frame so lifting the arm cannot fake a grip change.
+      let peak = 0;
+      const pad = skin.geometry.attributes.contact;
+      for (let i = 0; i < pad.count; i++) peak = Math.max(peak, pad.getX(i));
+      track.push({
+        thumb: tips[9].applyMatrix4(relative).y,
+        index: tips[1].applyMatrix4(relative).y,
+        peak,
+      });
+    },
+  } as any);
+  const duration = move.enqueue(
+    {
+      side: 0,
+      draw: true,
+      target: "tile",
+      from: new Vector3(7.22, 0.72, 4.69),
+      to: new Vector3(7.52, 0.594, 8.62),
+      startYaw: -1.5 * Math.PI,
+      endYaw: 0,
+      startTilt: Math.PI / 2,
+      endTilt: -0.157,
+    },
+    0,
+  );
+  for (const t of [0.506, 0.62, 0.762, 0.84]) move.advance(t * duration);
+  const [lift, turn, push, release] = track;
+  assert.ok(
+    lift.thumb - turn.thumb > 0.29,
+    "the thumb should travel down the face",
+  );
+  assert.ok(push.index > 0.57, "the index should be above the upper edge");
+  assert.ok(push.peak > turn.peak + 0.09 && push.peak > release.peak + 0.09);
+  skin.geometry.dispose();
+});
+
 test("the thumb web stays continuous as the hand closes", () => {
   const bytes = readFileSync(
     new URL("../client/art/grasp.bin", import.meta.url),

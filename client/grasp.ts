@@ -77,6 +77,10 @@ export class Fingers {
   private surface = v();
   private push = Array.from({ length: 5 }, () => v());
   private gap = new Float32Array(5);
+  private load = new Float32Array(5);
+  private anchor = Array.from({ length: 5 }, () => v());
+  private outward = Array.from({ length: 5 }, () => v());
+  private tangent = v();
   private toHand = new T.Matrix4();
   private toPiece = new T.Matrix4();
   constructor(buf: ArrayBuffer) {
@@ -316,7 +320,7 @@ export class Fingers {
               : 0.018;
         const move = carry * settleBack;
         const breadth = turn ? 1.15 + 0.11 * move : 1;
-        const roll = turn
+        const padOffset = turn
           ? i === 0
             ? -0.061 * move
             : i === 4
@@ -326,9 +330,28 @@ export class Fingers {
         const start = across
           .clone()
           .multiplyScalar(lateral[i] * breadth)
-          .addScaledVector(raise, height + offset + roll);
+          .addScaledVector(raise, height + offset + padOffset);
         const lift = piece.userData.guide ?? 0;
         start.y += lift * (i === 0 ? 0.444 : i === 1 ? 0.329 : 0.0);
+        if (turn) {
+          // Shift the load from the middle finger to the index as the
+          // palm turns. Keep the thumb on the corner until the tile seats.
+          const pinch = phase(0.315, 0.402, 0.445, 0.549);
+          const brace = phase(0.487, 0.567, 0.615, 0.728);
+          const slide =
+            i === 0
+              ? 0.056 * pinch - 0.03 * brace
+              : i === 1
+                ? -0.04 * pinch + 0.083 * brace
+                : 0.061 * brace - 0.03 * pinch;
+          start.addScaledVector(across, slide);
+          start.y +=
+            i === 0
+              ? 0.067 * brace
+              : i === 1
+                ? 0.089 * pinch - 0.042 * brace
+                : -0.047 * pinch + 0.033 * brace;
+        }
         if (inspect) {
           // Roll the thumb around the face as the middle finger
           // unweights. The index pivots on the opposite edge.
@@ -435,7 +458,7 @@ export class Fingers {
     if (piece && ease > 0)
       this.contact(
         ease,
-        inspect ? 0.008 + 0.012 * phase(0.68, 0.74, 0.763, 0.813) : 0.019,
+        inspect ? 0.012 + 0.035 * phase(0.683, 0.749, 0.785, 0.831) : 0.019,
       );
     if (
       drop &&
@@ -522,6 +545,7 @@ export class Fingers {
       n = this.surface;
     const gap = this.gap;
     gap.fill(0.19);
+    this.load.fill(0);
     for (const p of this.push) p.set(0, 0, 0);
     for (let j = 0; j < this.finger.length; j++) {
       if (this.pressed[j] < 0.33) continue;
@@ -534,10 +558,16 @@ export class Fingers {
       if (dist < gap[d]) {
         gap[d] = dist;
         this.push[d].copy(n);
+        this.anchor[d].copy(point);
+        this.outward[d].copy(n);
       }
     }
     for (const d of [0, 1, 4]) {
       const shift = T.MathUtils.clamp(gap[d] + compression, -0.072, 0.137);
+      // The distal pad spreads sideways when it takes the load. Use
+      // the actual depth reached by this pad after the travel limit.
+      this.load[d] =
+        Math.min(compression, Math.max(0, shift - gap[d])) * strength;
       this.push[d].multiplyScalar(
         -shift * strength * T.MathUtils.smoothstep(strength, 0.55, 0.97),
       );
@@ -551,6 +581,17 @@ export class Fingers {
         .fromArray(a, i)
         .multiplyScalar(1 / 32767)
         .applyMatrix4(this.toPiece);
+      if (this.load[d] > 0 && this.weight[j] > 0.58) {
+        const delta = this.tangent.subVectors(point, this.anchor[d]);
+        const radius2 = delta.lengthSq();
+        if (radius2 < 0.095) {
+          const normal = this.outward[d];
+          delta.addScaledVector(normal, -normal.dot(delta));
+          const weight = 1 - radius2 / 0.095;
+          point.addScaledVector(delta, 5.8 * this.load[d] * weight * weight);
+          this.pressed[j] *= 1 + 6 * this.load[d] * weight;
+        }
+      }
       if (push.lengthSq() > 0) point.addScaledVector(push, this.weight[j]);
       if (
         Math.abs(point.x) < 0.43 &&

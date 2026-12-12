@@ -52,6 +52,37 @@ test("loose hair lags a turn, settles and resets after an interrupted clock", ()
   assert.ok(locks.tips.every((v) => v.length() === 0));
 });
 
+test("gaze, upper neck and shoulder settle in order, without drift on a paused frame", () => {
+  const rig = new Posture();
+  const first = [Infinity, Infinity, Infinity, Infinity];
+  for (let i = 0; i < 240; i++) {
+    const t = i / 60;
+    rig.update(t, still);
+    const signals = [
+      rig.attention[2].x,
+      rig.attention[2].y,
+      rig.neck.x,
+      rig.neck.z,
+    ];
+    signals.forEach((value, j) => {
+      if (value > 0.45) first[j] = Math.min(first[j], t);
+    });
+    assert.ok(finite(rig.neck));
+  }
+  assert.ok(
+    first[0] < first[1] &&
+      first[1] < first[2] &&
+      first[2] < first[3] &&
+      first[3] < 2,
+  );
+  rig.update(1.4, still);
+  const paused = rig.neck.clone();
+  rig.update(1.4, still);
+  assert.deepEqual(rig.neck, paused);
+  rig.update(1.4, new Vector4(3, 1, 1, 0));
+  assert.equal(rig.neck.lengthSq(), 0);
+});
+
 test("a reach loads only its own panel, while the hem stays pinned", () => {
   const cloth = new Drape();
   const pose = Array.from({ length: 3 }, () => new Vector4(0, 0, 0, 0));

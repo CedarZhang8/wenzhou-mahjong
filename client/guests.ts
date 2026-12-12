@@ -195,7 +195,14 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
           // lift independently of the shoulder without crossing it.
           const edge = T.MathUtils.smoothstep(s, -0.7, 0.71);
           const sideSeam = T.MathUtils.smoothstep(Math.abs(c), 0.055, 0.41);
-          h -= fold * (0.238 + 0.239 * edge) * sideSeam;
+          h -= fold * (0.156 + 0.191 * edge) * sideSeam;
+          // Extend the inner stand beneath the two leaves. Through the
+          // opening the viewer should see denim against the neck.
+          const stand =
+            T.MathUtils.smoothstep(y, 5.96, 7.14) *
+            T.MathUtils.smoothstep(s, 0.31, 0.93);
+          h += stand * (0.451 + 0.337 * T.MathUtils.smoothstep(c, -0.18, 0.44));
+          d += stand * (0.136 + 0.16 * T.MathUtils.smoothstep(c, -0.17, 0.461));
           x *= 1 - 0.085 * fold;
           d -= fold * edge * (0.146 + 0.193 * sideSeam);
         }
@@ -262,11 +269,14 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
             0.021 * Math.sin(8.2 * a - i * 0.26)
           : 0;
         const h =
-          height -
-          front * (rib ? 0.569 : 0.873) -
+          height +
+          (rib
+            ? (0.437 - 0.193 * s) * T.MathUtils.smoothstep(height, 6.48, 7.16)
+            : 0) -
+          front * (rib ? 0.471 : 0.873) -
           split * (rib ? 0.061 : 0.17) +
           ripple * 0.71;
-        const x = c * r * (rib ? 1.034 : 1),
+        const x = c * r * (rib ? 1.014 : 1),
           z = 0.63 + s * r + (rib ? 0.097 * c : 0);
         const u = rib ? 692 + 34 * c : side === 0 ? 330 + 16 * c : 83 + 12 * c;
         const v = rib
@@ -500,15 +510,15 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
     const throat = [
       V(0, 5.63, 0.24),
       V(0, 6.21, 0.28),
-      V(0, 6.75, 0.3),
-      V(0, 7.34, 0.32),
+      V(0, 6.75, side === 1 ? 0.578 : 0.3),
+      V(0, 7.34, side === 1 ? 0.473 : 0.32),
       V(0, 7.91, 0.321),
       V(0, 8.51, 0.315),
       V(0, 8.92, 0.411),
     ];
     const widths =
       side === 1
-        ? [1.24, 1.23, 1.179, 1.096, 1.098, 1.082, 0.859]
+        ? [1.242, 1.218, 1.149, 1.045, 1.121, 1.134, 0.859]
         : [1.37, 1.36, 1.29, 1.236, 1.256, 1.233, 1.01];
     const column = new T.CatmullRomCurve3(throat).getPoints(24);
     tube(
@@ -732,32 +742,57 @@ float motion(float t,float a,float b,float c,float d){
 vec4 relaxDigits(){
   float t=mod(tick,37.41);
   return vec4(
-     motion(t,1.416,1.858,35.167,35.549),
-     motion(t,1.673,1.978,34.973,35.366),
-     motion(t,1.625,2.017,34.916,35.316),
-     motion(t,1.476,1.901,34.726,35.307)
+     motion(t,1.484,1.879,35.129,35.492),
+     motion(t,1.737,2.045,34.987,35.366),
+     motion(t,1.655,1.958,34.834,35.273),
+     motion(t,1.566,1.847,34.738,35.265)
    );
 }
 void adjustCup(out vec3 fore,out vec3 middle,out vec3 ring,out vec3 little){
   float t=mod(tick,37.41);
   float tip=motion(t,.713,1.213,1.371,1.917);
   float hook=motion(t,.124,.69,.973,1.426);
+  // The rim is unloaded before the wrist bends. The middle pair keep
+  // supporting the cup while the index finger slips up and regrips.
+  float catchRim=motion(t,.311,.756,.841,1.318);
+  float rock=motion(t,.721,1.016,1.082,1.426);
   float pull=motion(t,1.464,1.794,2.047,2.629);
   float slip=motion(t,1.562,1.822,2.157,2.38);
   float press=motion(t,1.453,1.709,1.851,2.26);
   float raise=motion(t,15.44,15.86,16.1,16.93);
   float breathe=.35*sin(2.96*tick+1.08)+.18*sin(4.2*tick-.77);
-  fore=vec3(.099*hook+.116*pull-.053*press+.027*breathe+.1*raise,
-            .066*hook+.101*pull+.052*raise,
-            .063*hook+.109*pull-.061*press+.015*breathe);
+  fore=vec3(.138*hook+.113*catchRim+.116*pull-.053*press+.027*breathe+.1*raise,
+            .038*hook+.194*catchRim+.101*pull+.052*raise,
+            .084*hook+.105*catchRim+.109*pull-.061*press+.015*breathe);
   middle=vec3(-.055*hook+.081*tip+.037*pull-.103*slip,.038*slip,
               -.035*hook+.068*pull+.047*slip);
   ring=vec3(-.057*tip+.092*slip-.094*press+.012*breathe,.023*tip+.061*press,
             -.092*tip-.037*slip+.011*breathe);
-  little=vec3(.115*tip+.103*slip-.045*press+.025*breathe,.096*tip+.081*slip+.047*raise,
-              -.082*tip-.074*slip-.056*press-.031*breathe);
+  little=vec3(.114*tip+.12*rock+.103*slip-.045*press+.025*breathe,.108*tip+.143*rock+.081*slip+.047*raise,
+              -.097*tip-.09*rock-.074*slip-.056*press-.031*breathe);
 }
 uniform vec4 expression[3],attention[3];
+// A strip from the sternum to behind the ear and a shorter,
+ // wider head from the clavicle. Keep their ends attached as the jaw
+ // comes down; change their tension with rotation and lateral tilt.
+ vec4 cervical(vec3 p,vec2 pose){
+   float h=clamp((p.y-6.45)/2.31,.0,1.);
+   float theta=atan(abs(p.x),p.z-.327);
+   float twist=pose.y*sign(p.x);
+   float down=smoothstep(.135,.469,pose.x);
+   float lift=clamp(.41-.82*twist+.24*(1.-down),.111,.926);
+   float path=.33+1.086*h+.216*h*h+twist*.26*sin(3.14*h);
+   float cord=theta-path;
+   float branch=theta-(.934+.683*h-.043*down);
+   float taut=exp(-21.6*cord*cord);
+   float broad=exp(-11.2*branch*branch);
+   float high=smoothstep(6.42,7.21,p.y)*(1.-smoothstep(8.383,8.968,p.y));
+   float stretch=(taut+(.846-.524*h)*broad)*high*(.49+.71*lift);
+   float slope=(34.*cord*taut+(17.-10.*h)*branch*broad)*high*(.49+.71*lift);
+   float crease=p.y-7.353+.143*sin(2.11*theta)+.103*theta+.123*twist+.037*down;
+   float fold=down*exp(-216.*crease*crease)*smoothstep(.361,1.147,theta)*(1.-smoothstep(1.483,2.36,theta));
+   return vec4(stretch,slope,fold,crease);
+ }
 vec2 eyeLocal(vec2 chart,float s){
   vec2 at=vec2(chart.x,1.-chart.y)*vec2(1536,1024);
   bool left=at.x<(s<-.5?347.:s>.5?1195.:768.);
@@ -782,6 +817,7 @@ vec3 twist(vec4 q,vec3 p){
 }
 
 uniform vec3 present,locks[7];
+uniform vec4 nape;
 uniform vec4 ribs[3],spine[3],section[48],support,relaxed[69];
 varying vec3 bind;
 varying vec2 stress;
@@ -961,6 +997,13 @@ void main(){
       if(s<-.5){
          float armSide=smoothstep(-1.7,3.86,position.x)*anchor;
          float tension=armSide*(1.-support.y+.38*support.z);
+         float reaching=gesture(mod(tick,37.41),.651,1.384,1.753,2.319);
+         float panel=armSide*smoothstep(.017,4.8,position.y);
+         p.z+=panel*(.41*reaching-.277*relaxHand.y);
+         p.x+=panel*(.199*reaching-.279*relaxHand.z);
+         p.y-=panel*.374*reaching;
+         p.z+=panel*.14*sin(3.9*position.y+.951*position.x-2.874*reaching);
+         N.y-=panel*.29*cos(3.9*position.y+.951*position.x-2.874*reaching);
          float crease=position.y-.62*position.x-1.86-.63*support.y+.12*breathing;
          float ridge=cos(5.69*crease+.54*sin(1.52*position.x));
          float weight=exp(-.52*crease*crease)*armSide;
@@ -1012,10 +1055,42 @@ void main(){
         if(part==5.){
            float edge=smoothstep(.32,.89,sheet.y);
            float tip=edge*smoothstep(.39,.98,sheet.x);
+           // The near collar point tips up as the shoulder slides
+           // back. The far leaf is held by the seam near the scapula.
+           float bend=gesture(mod(tick,37.41),1.763,2.525,2.963,4.133);
+           float under=1.-smoothstep(-1.64,.291,position.x);
+           float fold=bend*under*edge;
+           p.z-=.172*fold;
+           p.y+=fold*(.236-.136*sheet.x);
+           p.x+=.19*tip*bend;
+           N.z+=.53*fold;
+           cavity*=1.-.213*fold;
+           float slide=gesture(mod(tick,37.41),2.665,3.084,3.434,4.975);
+           float angle=(.078*bend-.056*slide)*smoothstep(.09,.54,sheet.x)*edge;
+           vec3 hinge=vec3(1.431*arm,7.34,.26);
+           p=hinge+rotate(p-hinge,x,angle);
+           N=rotate(N,x,angle);
            float drift=.18*breathing+.27*load+.15*shift+.43*(1.-support.y)*arm;
            p.y+=tip*drift*.39-.12*tip*support.z;
            p.x+=tip*drift*.118*arm;
            p.z+=tip*(.067*drift+.106*support.z*arm+.072);
+           // The end of each leaf rests on the yoke. Only the roll
+           // above it moves freely when the shoulder drops away.
+           float seam=sheet.x;
+           float outer=smoothstep(.18,.936,sheet.y);
+           float attach=outer*smoothstep(.324,.913,seam);
+           float depth=2.216-.057*position.x*position.x;
+           float front=.083*breathing+.109*load+.063*shift;
+           float ease=.039*sin(7.3*seam+1.74*bend);
+           float top=position.y-.137*outer+.141*shift*position.x;
+           p.y=mix(p.y,top+.027*bend+.081*slide+.054*drift,.89*attach);
+           p.z=mix(p.z,depth+front+ease+.091*(1.-outer),attach*.89);
+           p.x=mix(p.x,position.x+.106*shift+.042*slide,.69*attach);
+           N.z+=attach*.432;
+           float returnFold=smoothstep(.57,.96,seam)*smoothstep(.23,.639,sheet.y);
+           p.y-=.188*returnFold;
+           p.z-=returnFold*(arm>.5?.32:.094);
+           cavity*=1.-.313*attach;
         }
       }
       if(s>.5){
@@ -1032,6 +1107,40 @@ void main(){
          p.y+=band*(higher+.107*breathing+.086*shift+.156*attention[2].z);
          p.x+=band*(.119*shift-.085*load);
          p.z+=band*(.07*breathing-.117*shrug*shoulder);
+         // The ribbing catches on the nape before the shoulder
+         // follows. Its front edge is free to drape under the chin.
+         float peak=smoothstep(5.37,7.28,position.y);
+         float rear=1.-smoothstep(.08,1.88,position.z);
+         float tug=(nape.y-.683*nape.z)*band;
+         float give=nape.z*band;
+         float seam=position.y+.49*position.x-.947*position.z-5.25-.62*tug;
+         float fold=exp(-2.53*seam*seam)*give;
+         p.y+=peak*(.437*tug-.293*give*shoulder+.137*rear*give-.113*nape.w);
+         p.x-=peak*.253*tug;
+         p.z+=peak*(.222*give-.389*tug)-.097*fold;
+         p.y+=.108*fold;
+         N.z+=.243*tug*rear;
+         N.y+=.497*seam*fold;
+         cavity*=1.-.187*fold;
+         // The knit is pinned where the back of the neck meets
+         // the opening, with slack over the near clavicle.
+         if(part<.5){
+           float front=smoothstep(-.08,2.41,position.z);
+           float draw=front*exp(-.21*(position.y-3.36)*(position.y-3.36));
+           float foldLine=position.y-.516*position.x-2.61+.846*nape.z-.437*nape.y;
+           float rumple=exp(-1.65*foldLine*foldLine);
+           p.z+=draw*(.336*rumple+.128*nape.y);
+           p.y+=draw*(.482*nape.y-.668*nape.z);
+           cavity*=1.+draw*.217*rumple;
+           N.y+=draw*1.92*foldLine*rumple;
+         }
+         float gather=peak*(1.-smoothstep(-.1,1.7,position.z));
+         float roll=position.y+.044*position.z-.36*position.x-6.75+.71*tug;
+         float flute=give*exp(-6.27*roll*roll);
+         p.y+=gather*(.163*give-.116*tug)+.187*flute;
+         p.z+=.156*gather-.234*flute;
+         N.y+=flute*1.46*roll;
+         cavity*=1.-.249*flute;
          if(part<.5){
             vec4 f=samplePanel(s,position.xy);
             float lap=(1.-smoothstep(1.43,4.52,abs(position.y-.244)))*smoothstep(-1.1,1.41,position.z);
@@ -1058,9 +1167,10 @@ void main(){
       float aim=-.117*cos(1.52*tick+s*2.)+.158*gesture(t,.77,1.17,1.97,2.35)-.19*gesture(t,5.2,5.78,7.21,7.6);
       vec4 look=attention[int(s+1.)];
       if(s<-.5)aim*=.58;
-      aim+=look.y*(s>.5?-.213:s<-.5?.184:-.147);
+      aim+=look.y*(s>.5?-.142:s<-.5?.184:-.147);
       float dip=.274+.076*abs(s)+.052*sin(1.32*tick+s*.47)+.066*gesture(t,4.6,5.,5.21,5.62)+.12*lifting;
       dip-=look.y*.182;
+      if(s>.5)dip+=.096*look.y-.044*nape.x+.034*nape.w;
       if(s<-.5){
         dip=mix(dip,grip.z,grip.w);
         aim=mix(aim,grip.y,grip.w);
@@ -1069,7 +1179,9 @@ void main(){
         float free=smoothstep(1.47,1.7,joint.z);
         float edge=smoothstep(1.41,2.419,-position.z);
         vec3 offset=mix(locks[1],locks[2],.739);
-        p+=offset*(.274*edge+.527*free);
+        p+=offset*(.532*edge+.617*free);
+        p.z+=edge*.176*(nape.x-nape.z);
+        p.y+=edge*(.19*(nape.y-look.y)+.053*nape.w);
         p.y+=offset.z*.311+.076*edge*look.z+.03*free*sin(4.8*tick+8.7*uv.x);
         p.x-=.082*look.y*edge;
       }else if(s>.5&&(part>=7.||part==1.)){
@@ -1181,19 +1293,24 @@ void main(){
            N.y-=5.1*furrow*fold;
         }
       }
-      if(part==6.&&s>.5){
-         // The skin over the muscle crossing the neck stretches at a
-         // different rate from the chin. Only the upper end turns fully.
-         float y=smoothstep(6.02,8.01,position.y);
-         float band=position.x-.62*y-.368+.087*look.y;
-         float cord=exp(-band*band*18.)*smoothstep(.36,1.12,position.z);
-         p.z+=.077*cord+.053*look.y*y;
-         p.x+=.041*cord;
-         p.y+=.064*y*(look.y-.38*look.z);
-         N.x+=1.24*cord*band;
-         float swallow=gesture(clock,1.77,1.93,2.13,2.417);
-         p.z+=.094*swallow*(1.-abs(normal.x));
-         p.y+=swallow*.119*(1.-y);
+      if(s>.5&&(part==1.||part==6.)){
+         stress=vec2(dip,aim);
+         vec4 shape=cervical(position,stress);
+         vec2 normalPlane=normalize(vec2(position.x,position.z-.327)+vec2(.0001));
+         p.xz+=normalPlane*(.127*shape.x-.052*shape.z);
+         if(part==6.) {
+           // Rotate the upper attachment with the head. Only the
+           // lowest section follows the collar.
+           float up=smoothstep(6.51,8.406,position.y);
+           float settle=gesture(clock,1.77,1.93,2.13,2.417);
+           float throat=1.-smoothstep(.26,.912,abs(normal.x));
+           p.z+=.087*settle*throat+.068*look.y*up;
+           p.y+=.079*up*(look.y-.46*look.z)+.101*settle*(1.-up);
+           float shoulder=1.-smoothstep(6.23,7.63,position.y);
+           p.x*=1.+.076*shoulder;
+           p.z+=.115*up-.146*(.465-up)*dip;
+           p.z-=.121*shoulder;
+         }
       }
       if(part==1.){
         vec4 mood=expression[int(s+1.)];
@@ -1251,11 +1368,29 @@ void main(){
         float laugh=smoothstep(.41,.94,look.z);
         float nose=smoothstep(1.66,2.44,position.z);
         float freeJaw=(1.-smoothstep(7.87,8.424,position.y))*nose;
+        if(s>.5){
+          // The lower teeth rotate with the jaw. Let the pad outside
+          // the mouth bunch under the lower eyelid before it relaxes.
+          float mandible=(1.-smoothstep(7.72,8.49,position.y))*smoothstep(.31,1.85,position.z);
+          vec3 pivot=vec3(.0,8.795,.432);
+          float gape=(.083+.037*sin(11.13*tick)-.031*mood.x)*laugh*mandible;
+          p=pivot+rotate(p-pivot,x,gape);
+          N=rotate(N,x,gape);
+          vec2 centre=(face-vec2(1261.,331.))/vec2(65.,61.);
+          float pad=exp(-dot(centre,centre))*look.z;
+          float ridge=(face.x-1244.+.59*(face.y-323.))/18.;
+          float crease=exp(-ridge*ridge)*pad;
+          p.x+=.12*pad-.052*crease;
+          p.y+=.106*pad+.063*laugh*sideLip*lip;
+          p.z-=.131*pad+.067*laugh*sideLip*lip;
+          N.y+=.31*pad*centre.y+.11*ridge*crease;
+          cavity*=1.-.24*crease+.092*pad;
+        }
         float open=.073+.043*sin(13.57*tick+.92*s);
         p.y-=freeJaw*open*laugh;
         p.z-=freeJaw*open*.579*laugh;
         float lowerLid=exp(-.24*dot(lid-vec2(.0,1.67),lid-vec2(.0,1.67)));
-        p.y+=laugh*(.063*lowerLid+.089*raised-.039*above);
+        p.y+=laugh*(.094*lowerLid+.109*raised-.039*above);
         p.x+=.046*sign(position.x)*laugh*lip;
         p.z+=.124*raised*laugh;
       }
@@ -1267,9 +1402,40 @@ void main(){
         aim+=.044*expression[int(s+1.)].y*(s<-.5?1.-grip.w:1.);
       }
       float hinge=part>=8.?smoothstep(6.66,8.34,p.y):propped?.74*smoothstep(4.08,8.17,p.y):smoothstep(6.89,8.12,p.y);
+      if(s>.5){
+         // Bending at the base of the neck moves the jaw on an arc,
+         // leaving a small second rotation around the ear. Pin the
+         // lower rings of the neck to the shoulder.
+         float h=part==6.?smoothstep(6.28,8.615,position.y):hinge;
+         float swivel=.044*(nape.y-look.y)-.015*nape.w;
+         vec3 jointRoot=vec3(0.,6.614,.379);
+         p=jointRoot+rotate(p-jointRoot,x,h*swivel);
+         N=rotate(N,x,h*swivel);
+         p.z+=h*(.205*(nape.x-nape.z)+.092*nape.w);
+         p.x-=h*.227*nape.x;
+         if(part==6.){
+           float hollow=exp(-4.8*(position.y-7.85)*(position.y-7.85));
+           float rear=1.-smoothstep(-.697,.18,position.z);
+           p.z+=rear*(.116+.057*nape.x)*hollow;
+           p.z+=rear*.162*(1.-h);
+           p.x*=1.+.098*(1.-h)-.061*hollow;
+           hinge=h*h;
+         }
+      }
       float pitch=propped?dip-.35:dip;
       p=neck+rotate(rotate(p-neck,x,pitch*hinge),y,aim*hinge);
       p.z+=.16*hinge;
+      if(part==6.&&s>.5) {
+         // Fit the insertion to the inside of the ribbed opening.
+         // Preserve the sternomastoid above the seam and move the
+         // lower rings with the garment near the shoulder.
+         float pin=1.-smoothstep(6.69,7.929,position.y);
+         vec2 centre=vec2(-.129*nape.y,.639+.203*nape.z-.153*nape.y);
+         vec2 dir=p.xz-centre;
+         float radius=length(dir);
+         float inset=1.189-.142*smoothstep(6.419,7.58,position.y);
+         p.xz-=dir*(pin*max(.0,1.-inset/max(radius,.01)));
+      }
       N=rotate(rotate(N,x,pitch*hinge),y,aim*hinge);
       p.y+=.08*breathing*hinge;
       if(propped){
@@ -1301,7 +1467,7 @@ void main(){
              float distal=smoothstep(.43,.751,sheet.y+.132*little);
              vec4 opening=relaxDigits();
              float rollOff=mix(mix(mix(opening.x,opening.y,middle),opening.z,ring),opening.w,little);
-             float releaseThumb=motion(mod(tick,37.41),1.632,1.962,35.012,35.356);
+             float releaseThumb=motion(mod(tick,37.41),1.339,2.111,34.696,35.466);
              float open=mix(rollOff,releaseThumb,thumb);
              float loose=open*(1.-.576*relaxHand.z);
              float arc=curve*shift.x*(1.-open);
@@ -1321,22 +1487,35 @@ void main(){
              // each pivot with its parent keeps the phalanx lengths.
              float finger=1.-thumb;
              float along=sheet.y+.138*little;
-             float tipAngle=(.144-.055*little)*smoothstep(.655,.794,along)*smoothstep(.0,.768,open);
-             float midAngle=(.403-.06*little)*smoothstep(.429,.646,along)*smoothstep(.047,.911,open);
-             float baseAngle=(.363-.071*little)*smoothstep(.104,.386,along)*smoothstep(.157,1.,open);
-             float curl=smoothstep(.23,.913,relaxHand.y+.162*ring)*(1.-.78*relaxHand.z);
-             float bend=finger*(1.-relaxHand.z*(.37+.243*ring)-curl*(.697+.241*ring));
+             // Uncurl the distal and base joints first. The middle
+             // phalanges take most of the angular travel but arrive later.
+             float outer=1.-middle;
+             float tipAngle=(.216+.068*outer-.055*little)*smoothstep(.65,.802,along)*smoothstep(.0,.732,open);
+             tipAngle+=.628*lift*smoothstep(.604,.791,along);
+             float midAngle=(.525-.125*ring+.074*outer)*smoothstep(.43,.654,along)*smoothstep(.14,.941,open);
+             float baseAngle=(.237-.052*little)*smoothstep(.149,.443,along)*smoothstep(.022,.838,open);
+             float curl=smoothstep(.278,.973,relaxHand.y+.163*ring-.115*outer);
+             float bend=finger*(1.-curl*(.166+.231*middle+.188*ring+.093*little));
              vec3 hingeD=vec3(-1.065+.29*little,0.,.314+.213*little);
              vec3 hingeP=vec3(-.832+.263*little,0.,.836+.097*little);
              vec3 hingeM=vec3(-.107+.019*little,0.,1.172-.085*little);
              p=hingeD+rotate(p-hingeD,y,tipAngle*bend);
              p=hingeP+rotate(p-hingeP,y,midAngle*bend);
              p=hingeM+rotate(p-hingeM,y,baseAngle*bend);
-             vec3 thenar=vec3(1.22,0.,.19);
-             float abduction=(-.237*loose+.478*curl)*opposition;
-             p=thenar+rotate(p-thenar,y,abduction);
-             N=rotate(N,y,abduction+bend*(tipAngle+midAngle+baseAngle));
-             p.y+=loose*(.027*curve*(1.-middle)-.039*little*curve-.176*opposition);
+             vec3 hingeT=vec3(.979,.984,-.659);
+             vec3 thenar=vec3(1.249,1.057,.202);
+             float fold=smoothstep(.185,.894,relaxHand.y);
+             float tuck=smoothstep(.017,.73,relaxHand.z);
+             float engage=smoothstep(.229,.361,sheet.y)*thumb;
+             float thumbTip=engage*(-.279*loose+.324*fold-.12*tuck);
+             float abduction=(-.183*loose+.641*fold+.111*tuck)*opposition;
+             float rotateIn=(-.101*loose-.57*fold+.053*tuck)*opposition;
+             p=hingeT+rotate(p-hingeT,y,thumbTip);
+             p=thenar+rotate(rotate(p-thenar,y,abduction),x,rotateIn);
+             N=rotate(rotate(N,y,thumbTip+abduction+bend*(tipAngle+midAngle+baseAngle)),x,rotateIn);
+             float gapSide=.088*outer-.063*ring-.052*little;
+             float liftTip=loose*finger*curve*(gapSide-.125*curl*(1.-middle));
+             p.y+=liftTip;
              float signedRadius=length(p.xz);
              vec2 radial=p.xz/signedRadius;
              float wall=.923+.113*p.y/3.19;
@@ -1382,7 +1561,7 @@ void main(){
            float crease=sin(flex*37.5+1.7*sheet.w+1.03*sheet.z);
            float lag=gesture(clock,.857,1.156,1.262,1.711)-.71*gesture(clock,6.93,7.34,7.71,8.11);
            float drag=smoothstep(.43,.964,flex);
-           float twist=drag*(.38*path+.34*lag+.21*flare);
+           float twist=drag*(.38*path+.34*lag+.21*flare-.603*relaxHand.y+.399*relaxHand.z);
            vec2 seam=mat2(cos(twist),sin(twist),-sin(twist),cos(twist))*sheet.zw;
            N=normalize(U*seam.x+V*seam.y);
            float fullness=.056*sin(36.3*flex+1.52*seam.x+2.6*seam.y-1.94*lag)
@@ -1481,6 +1660,19 @@ void main(){
         float fold=cos(ridge)+.44*cos(ridge*2.+.63);
         float pleat=sin(ridge*.47-1.53*stress+2.03*p.x);
         float strain=.6+shrug*crook+.32*lateral;
+        if(s>.5){
+           // The elbow drags the sweater across the upper arm. Cloth
+           // bunches into a diagonal fold, then falls slack again.
+           float turn=nape.y-.87*nape.z;
+           float slope=flex-.231-.093*normal.z+.059*nape.z;
+           float face=smoothstep(.014,.297,flex)*(1.-smoothstep(.67,.924,flex));
+           float gathers=exp(-68.*slope*slope);
+           p.z+=face*(.486*nape.z-.257*turn);
+           p.x+=arm*.186*gathers*nape.z;
+           p.y+=face*(.414*turn-.219*nape.z);
+           p+=N*(.163*gathers*sin(41.*slope)*nape.y);
+           N.y-=.745*gathers*cos(41.*slope)*nape.y;
+        }
         p+=N*(fold*(.024+.038*crook)+pleat*strain*.079);
         p.y+=.165*stress*crook;
         // Keep the seam out of a straight cut when the elbow bends.
@@ -1539,6 +1731,33 @@ void main(){
          vec3 embedded=position+vec3(.13*load,.08*breathing+.39*arm*settle,.081*breathing);
          p=mix(p,embedded,(s>.5?.26:.65)*cap);
       }
+      if(s<-.5&&arm<-.5&&part==2.) {
+         // The elbow stays on the thigh while the player leans
+         // forward. The fabric shortens near the inside seam.
+         float pull=gesture(mod(tick,37.41),1.738,2.459,2.861,4.137);
+         float slack=gesture(mod(tick,37.41),2.696,3.103,3.799,4.86);
+         float free=smoothstep(.038,.37,flex)*(1.-smoothstep(.633,.944,flex));
+         float press=flex-.392+.091*pull-.047*slack+.073*normal.z;
+         float seam=exp(-104.*press*press)*free;
+         float ridge=cos(48.*press+.74*normal.x);
+         float light=sin(48.*press+.74*normal.x);
+         p.z-=free*(.919*pull-.54*slack);
+         p.x-=free*(.223*pull+.118*slack);
+         p.y+=free*(.24*pull-.137*slack);
+         p+=N*.183*seam*ridge;
+         N.y-=seam*.794*light;
+         cavity*=1.+.28*seam*ridge;
+         stress.x+=.96*pull*free;
+         float roll=.51*pull-.687*slack;
+         float upper=1.-smoothstep(.079,.543,flex);
+         p.z-=.362*roll*upper;
+         p.y+=.711*roll*upper+.344*slack*free;
+         float ripple=position.y+.78*position.z-4.63+.636*roll;
+         float stressed=exp(-2.43*ripple*ripple)*upper;
+         p+=N*stressed*.157*cos(6.4*ripple);
+         N.z+=.688*stressed*sin(6.4*ripple);
+         cavity*=1.+.252*stressed*cos(6.4*ripple);
+      }
       p.z+=(.21*fidget+.32*lateral)*smoothstep(.28,.85,flex);
       p.y+=(.39*fidget+.24*lateral)*flex*reach;
       p.x+=arm*(.24*shrug+.31*lateral)*smoothstep(.22,.57,flex);
@@ -1555,7 +1774,8 @@ void main(){
   }
   if(s>.5){
      p.y-=.84;
-     if(part==1.||part>=7.)p.y-=.191;
+     if(part==1.||part>=7.)p.y-=.336;
+     if(part==6.)p.y-=.14*smoothstep(6.62,8.395,position.y);
      if(part!=1.&&part<7.)p.x*=.888;
   }
   if(part==12.){p=position+restCup.xyz;N=normal;}
@@ -1987,14 +2207,42 @@ void main(){
     float throat=smoothstep(6.45,7.32,bind.y)*(1.-smoothstep(8.53,9.102,bind.y));
     float near=1.-smoothstep(1.16,1.86,bind.z);
     float bridge=throat*near;
-    vec3 muscle=normalize(vec3(.33-bind.z,.139*(bind.y-7.49),bind.x));
-    float underEar=exp(-3.37*pow(abs(bind.y-8.614-.16*bind.z),2.));
-    float groove=bind.z-.784+.448*(bind.y-8.);
-    float strand=sin(bind.y*44.+bind.z*12.+.24*sin(bind.x*9.12));
-    vec3 skin=vec3(.127,.068,.045)*(.83+.213*ear+.053*strand);
-    skin*=1.-.31*underEar-.138*exp(-17.*groove*groove);
-    rgb=mix(rgb,skin,bridge);
-    N=normalize(mix(N,muscle,bridge*.943));
+    float forward=clamp(1.3*(bind.z-.035),0.,1.);
+    vec4 tissue=cervical(bind,stress);
+    float down=smoothstep(.128,.435,stress.x);
+    // Rotate the cylinder normal towards the sternum, continuing across
+    // the scan's lower bound. Let the moving jaw cast a soft penumbra.
+    vec3 muscle=normalize(vec3(.33-bind.z,.229*(bind.y-7.53),bind.x));
+    vec3 tangent=vec3(muscle.z,-.484,-muscle.x);
+    muscle=normalize(muscle+.132*tissue.y*tangent+vec3(0.,13.2*tissue.z*tissue.w,0.));
+    float underEar=exp(-4.47*pow(abs(bind.y-8.68-.143*bind.z),2.));
+    float edge=bind.y-8.159+.664*forward+.252*down+.166*stress.y;
+    float shade=smoothstep(-.471,.64,edge);
+    float chin=shade*(.32+.68*smoothstep(-.43,1.27,bind.z));
+    float clavicle=bind.y-6.97+.466*forward-.188*attention[2].z;
+    float collar=smoothstep(-.122,.568,clavicle);
+    float freckles=fract(53.076*fract(dot(floor(81.*bind),vec3(.76591,.4197,.068))));
+    float coarse=sin(bind.y*7.635+bind.z*6.241)*sin(14.*bind.x+4.67*bind.z);
+    vec3 skin=vec3(.199,.111,.076)*(.816+.191*ear+.044*coarse+.039*(freckles-.5));
+    skin*=1.-.224*underEar-.43*chin;
+    skin*=(.63+.37*collar)*(1.+.114*tissue.x-.22*tissue.z);
+    skin*=1.-.254*(1.-smoothstep(-1.11,-.147,bind.z));
+    // Stretch the undertones of the photographic swatch over the
+    // curved neck. The shaded side follows the jaw, the back the window.
+    float theta=atan(abs(bind.x),bind.z-.327);
+    float u=clamp(theta*.449-.063,.0,1.);
+    float vtx=clamp((bind.y+.18*forward-6.9)/1.837,.0,1.);
+    vec2 sampleAt=vec2(1293.+128.*u+vtx*7.,451.-47.*vtx+1.87*sin(5.2*u+vtx));
+    vec3 dermis=texture2D(portrait,vec2(sampleAt.x/1536.,1.-sampleAt.y/1024.),-.6).rgb;
+    vec3 base=mix(skin,dermis*vec3(.527,.411,.38),.68);
+    vec3 rise=vec3(.187,.135,.101)*smoothstep(1.52,2.39,theta)*(.27+.733*(1.-down));
+    float tendon=exp(-32.*pow(abs(theta-.48-.712*vtx-.127*stress.y),2.));
+    base+=rise;
+    base*=.93+.128*tissue.x-.172*tendon-.19*tissue.z;
+    base*=(1.-.43*chin-.16*underEar)*(.71+.37*collar);
+    base*=1.+.115*sin(7.3*bind.y+3.63*theta+.638*stress.y)*down;
+    rgb=mix(rgb,base,bridge);
+    N=normalize(mix(N,muscle,bridge*.921));
   }
   if(s<.5&&((part>.5&&part<1.5)||(part>5.5&&part<6.5))){
      float rear=1.-smoothstep(.16,1.38,bind.z);
@@ -2121,7 +2369,7 @@ void main(){
        float len=clamp(span/max(.2,length(through.xz)),.0,2.61);
        vec3 attenuation=exp(-vec3(1.28,2.94,5.21)*len);
        float meniscus=smoothstep(.740,.922,length(bind.xz));
-       rgb=vec3(.063,.014,.002)+vec3(.691,.386,.102)*attenuation;
+       rgb=vec3(.063,.014,.002)+vec3(.479,.304,.091)*attenuation;
        rgb*=.838+.132*bind.x+.167*bind.z;
        vec3 glass=world+reflectDir*((-22.5-world.z)/min(-.08,reflectDir.z));
        float panes=smoothstep(.18,.67,abs(mod(glass.x+.26,5.93)-2.965));
@@ -2182,6 +2430,7 @@ export function makeGuests(scene: T.Scene, loaded: () => void) {
     laugh: { value: null as T.Texture | null },
     fabric: { value: rig.cloth.field },
     locks: { value: rig.hair.tips },
+    nape: { value: rig.neck },
     relaxed: { value: rig.resting.sections },
     support: { value: rig.support },
     attention: { value: rig.attention },

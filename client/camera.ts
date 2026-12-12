@@ -24,7 +24,9 @@ export function frameTable(
   };
   const wide = smooth((92 - zoom) / 17) * smooth((35 - pitch) / 10);
   const distance =
-    22 - Math.min(6, Math.max(0, w / usable - 2.12) * 6) * (1 - wide);
+    22 +
+    4.7 * wide -
+    Math.min(6, Math.max(0, w / usable - 2.12) * 6) * (1 - wide);
   const pan = ((yaw - 0.95) * Math.PI) / 180,
     cos = Math.cos(pan),
     sin = Math.sin(pan);

@@ -116,15 +116,15 @@ export function hairAtNape(first: number, tri: number[], add: AddVertex) {
     }
     first += (points + 1) * rows;
   }
-  for (let i = 0; i < 121; i++) {
+  for (let i = 0; i < 47; i++) {
     const a = tau * seed(i + 231);
-    const lift = 0.066 + 0.146 * seed(i + 12);
-    const amount = 0.681 + 0.829 * seed(i + 197);
+    const lift = 0.039 + 0.106 * seed(i + 12) ** 3;
+    const amount = 0.39 + 0.773 * seed(i + 197);
     for (let j = 0; j <= steps; j++) {
       const t = j / steps,
         k = a + amount * t;
       const arc = Math.sin(Math.PI * t);
-      const r = 0.87 + (0.077 + lift) * arc + 0.076 * Math.cos(k * 3 + 2);
+      const r = 0.886 + (0.081 + lift) * arc + 0.076 * Math.cos(k * 3 + 2);
       const behind =
         -1.737 - 0.172 * Math.cos(k + 0.36) + 0.39 * (seed(i + 54) - 0.5);
       for (const sign of [-1, 1]) {
@@ -132,7 +132,7 @@ export function hairAtNape(first: number, tri: number[], add: AddVertex) {
         p.set(
           0.079 + 0.946 * d * Math.cos(k),
           9.091 + 0.912 * d * Math.sin(k),
-          behind - 0.214 * arc,
+          behind - 0.122 * arc,
         );
         add(p, 8, 1.56 + seed(i + 73) * 0.36, (830 * k) / tau, 415 * t);
       }

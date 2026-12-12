@@ -12,7 +12,7 @@ export const radius = (height: number) => 0.923 + (0.113 * height) / 3.19;
 // Center of the recessed wooden cup rest in the seated frame, with
 // no contribution from the player's spine. The foot ring is 1.545 below
 // the ceramic's origin.
-export const tray = new Vector3(5.59, -0.31, 3.39);
+export const tray = new Vector3(5.14, -0.31, 3.39);
 const base = tray.clone().addScaledVector(y, 1.545);
 const stone = new Quaternion().setFromAxisAngle(y, 1.244);
 
@@ -68,10 +68,10 @@ export class Tea {
     const tilt = ease(clock, 0.17, 1.063) - ease(clock, 36.57, 37.38);
     const dock = ease(clock, 0.697, 1.796) - ease(clock, 35.39, 36.795);
     const open = ease(clock, 1.582, 2.165) - ease(clock, 34.853, 35.357);
-    const away = ease(clock, 1.681, 2.308) - ease(clock, 34.318, 35.099);
-    const lower = ease(clock, 1.957, 2.901) - ease(clock, 33.749, 34.637);
+    const away = ease(clock, 1.732, 2.279) - ease(clock, 34.318, 35.099);
+    const lower = ease(clock, 1.961, 2.899) - ease(clock, 33.749, 34.637);
     const lap = ease(clock, 2.551, 3.581) - ease(clock, 33.113, 34.027);
-    const turn = ease(clock, 1.776, 2.358) - ease(clock, 34.393, 34.915);
+    const turn = ease(clock, 1.831, 2.413) - ease(clock, 34.393, 34.915);
     const swing = Math.sin(Math.PI * down);
     const hold = 1 - down;
     const pitch =
@@ -139,9 +139,9 @@ export class Tea {
     this.hand.copy(this.ceramic);
     this.wrist
       .set(
-        2.28 + 3.16 * away,
-        -0.084 + 0.343 * Math.sin(Math.PI * away),
-        0.92 + 0.211 * away,
+        2.28 + 3.37 * away,
+        -0.084 + 0.357 * Math.sin(Math.PI * away),
+        0.92 + 0.485 * away,
       )
       .applyQuaternion(this.hand)
       .add(local);
@@ -156,7 +156,7 @@ export class Tea {
     );
     this.hand.slerp(
       this.q
-        .setFromEuler(this.angles.set(0.461, 1.746, -0.103, "ZXY"))
+        .setFromEuler(this.angles.set(0.401, 1.676, -0.027, "ZXY"))
         .premultiply(this.hip),
       turn,
     );
@@ -170,7 +170,7 @@ export class Tea {
       this.q.setFromEuler(this.angles.set(0.93, 0.508, 0.46, "ZYX")),
       lap,
     );
-    const roll = Math.sin(away * Math.PI) * 0.127 + 0.268 * away * (1 - lower);
+    const roll = Math.sin(away * Math.PI) * 0.273 + 0.715 * away * (1 - lower);
     this.hand.multiply(this.q.setFromAxisAngle(x, -roll));
     this.hip.invert();
     this.handWorld.copy(this.wrist);

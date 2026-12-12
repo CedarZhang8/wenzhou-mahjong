@@ -35,6 +35,9 @@ varying vec2 st;
 uniform sampler2D skin;
 uniform mat4 palmTile;
 uniform float pressure;
+uniform vec2 articulation;
+// Cleavage contrast, vein contrast and skin-detail phase per seat.
+uniform vec3 features;
 varying float strain;
 varying vec3 original;
 ${fingerFeatures}
@@ -87,14 +90,14 @@ void main(){
  float nail=cuticle(p);
  float enamelCover=1.-smoothstep(.83,1.08,nail);
  vec2 surface=p.xy+.24*p.z;
- float freckles=grain(surface*94.);
- float veins=vessels(p);
+ float freckles=grain(surface*94.+features.z);
+ float veins=vessels(p+vec3(.022*sin(features.z+6.4*p.y),.019*cos(features.z),0.))*features.y;
  float freckle=smoothstep(.84,.99,freckles);
- float warmth=grain(surface*12.63)-.5;
- float marks=sin(p.y*265.+cos(p.x*42.+p.y*8.)*1.4);
+ float warmth=grain(surface*12.63+features.z)-.5;
+ float marks=sin(p.y*265.+cos(p.x*42.+p.y*8.)*1.4+features.z);
  float joints=skinCrease(p,vec3(.081,.326,.139))+skinCrease(p,vec3(-.071,.341,.143))+skinCrease(p,vec3(-.211,.315,.137))+skinCrease(p,vec3(-.36,.232,.079));
- float narrow=sin(135.*p.y+cos(20.*p.x)*2.52+1.37*warmth);
- float wrinkles=(fold+.68*joints)*smoothstep(.45,.985,narrow);
+ float narrow=sin(135.*p.y+cos(20.*p.x+features.z)*2.52+1.37*warmth);
+ float wrinkles=(fold+.68*joints)*smoothstep(.45,.985,narrow)*(.62+.71*smoothstep(.09,.921,articulation.x));
  float bed=1.-smoothstep(.82,1.15,nail);
  float ridge=pow(.5+.5*marks,4.)*fold;
  albedo*=mix(.955,1.045,micro)+warmth*.069-.124*freckle;
@@ -109,18 +112,28 @@ void main(){
  enamelCover=max(enamelCover,outer);
  bed=max(bed,outer);
  float thumbBase=exp(-sq((p.x-.229)*11.)-sq((p.y+.098)*8.));
- float flex=thumbJoint*.71+thumbBase*.29;
- float skinfold=172.*p.y+5.3*sin(16.*p.x+p.y*3.)+2.8*grain(p.xy*19.)+3.*p.z;
+ // Skin slides over the saddle joint before the tip closes. Two
+ // shallow creases run across the raised web, on the palm side.
+ float foldIn=smoothstep(.056,.88,articulation.x);
+ float web=exp(-sq((p.x-.217)*7.2)-sq((p.y-.061)*4.9));
+ float line=p.y-.826*(p.x-.216)+.164*sin(p.x*6.3)-.109+
+         .052*foldIn-.021*articulation.y;
+ float rise=exp(-sq(23.*line))-.61*exp(-sq(29.*(line+.042)));
+ float webFold=web*rise*(.48+.58*foldIn);
+ albedo*=1.-.247*webFold;
+ N=normalize(N+webFold*(.289*N.zxy-.164*N.yzx));
+ float flex=thumbJoint*.71+thumbBase*(.29+.47*foldIn);
+ float skinfold=features.z+172.*p.y+5.3*sin(16.*p.x+p.y*3.)+2.8*grain(p.xy*19.)+3.*p.z;
  float stress=pow(.5+.5*sin(skinfold),5.)*(.45+.55*grain(surface*37.));
- albedo*=1.-flex*(.062+.204*stress);
+ albedo*=1.-features.x*flex*(.062+.204*stress);
  // Soft mottling, pores, and a faint flush over each compressing joint.
  float grainFine=grain(vec2(p.x+.6*p.y,p.z-.73*p.y)*133.)-.5;
  albedo*=1.+grainFine*.107;
  float flush=clamp(thumbJoint+.65*fold+.53*joints,0.,1.);
  albedo+=vec3(.035,.009,.007)*flush;
  albedo=mix(albedo,vec3(dot(albedo,vec3(.27,.63,.1))),.126);
- albedo*=mix(vec3(1.),vec3(.91,.68,.60),fold+joints*.66);
- albedo*=1.-.24*ridge-.24*wrinkles;
+ albedo*=mix(vec3(1.),vec3(.91,.68,.60),(fold+joints*.66)*features.x);
+ albedo*=1.-features.x*(.24*ridge+.24*wrinkles);
  albedo+=.024*fold*max(0.,-narrow);
  albedo+=.042*strain*vec3(.45,.28,.22);
  albedo*=mix(vec3(1.),vec3(1.07,.91,.85),strain);
@@ -130,7 +143,7 @@ void main(){
  albedo*=1.-.32*exp(-sq((nail-1.04)*9.))-.28*bedSide*exp(-sq((outline-1.02)*8.));
  vec3 facet=normalize(cross(dFdx(w),dFdy(w)));
  N=normalize(mix(N,facet,.016));
- N=normalize(N+vec3(freckles-.5,ridge-1.36*wrinkles,veins+grainFine)*.131);
+ N=normalize(N+vec3(freckles-.5,features.x*(ridge-1.36*wrinkles),veins+grainFine)*.131);
 
 
  float ao=ambientExposure(w,N),window=directExposure(w,N);
@@ -198,7 +211,15 @@ void main(){
 }`;
 
 const yarn = [0x574a41, 0x323c50, 0x393a40, 0xc9c3c4];
-const tones = [0xe6e2de, 0xdedbd9, 0xc7c4bc, 0xf2eced];
+const tones = [0xded5c9, 0xdbcac7, 0xc7c4bc, 0xf7f4f2];
+// The same scan is used for collision, with differences in pigmentation
+// and skin texture fixed to the corresponding seat's bind coordinates.
+const details = [
+  vector(1.14, 1.18, 0),
+  vector(1.35, 0.93, 1.55),
+  vector(0.92, 1.29, -0.82),
+  vector(0.63, 0.54, 4.13),
+];
 const wristLocal = vector(0.052, -0.029, 0.45);
 
 export class Hands {
@@ -226,6 +247,8 @@ export class Hands {
         tint: { value: new T.Color() },
         palmTile: { value: new T.Matrix4() },
         pressure: { value: 0 },
+        articulation: { value: new T.Vector2() },
+        features: { value: new T.Vector3() },
       },
     });
     this.sleeve.material = new T.ShaderMaterial({
@@ -328,6 +351,7 @@ export class Hands {
     this.fingers.fingerSegments(m, this.light.uniforms.fingers.value);
     this.light.uniforms.grasping.value = active > 0.035;
     m.material.uniforms.pressure.value = piece ? pressure : 0;
+    m.material.uniforms.articulation.value.set(curl, roll);
     if (piece) m.material.uniforms.palmTile.value.copy(piece.matrix).invert();
     const wrist = wristLocal
       .clone()
@@ -342,6 +366,7 @@ export class Hands {
     this.lean.set(side, mirror, active, extension);
     this.active = active;
     m.material.uniforms.tint.value.setHex(tones[side]);
+    m.material.uniforms.features.value.copy(details[side]);
     this.sleeve.material.uniforms.tint.value.setHex(yarn[side]);
     this.sleeve.material.uniforms.knit.value = side === 3;
     this.sleeve.visible = this.mesh.visible = active > 0.035;

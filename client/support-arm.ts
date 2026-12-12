@@ -42,7 +42,13 @@ export class SupportArm {
     const c = this.curve.points;
     const { shoulder, elbow, dir, average } = this;
     const lift = 1 - MathUtils.lerp(path, carry, 0.27);
-    shoulder.set(3.791, 5.061 + 0.324 * lift, 0.173 + 0.428 * lift);
+    const reachOut =
+      Math.sin(path * Math.PI) * 0.76 + 0.51 * path * (1 - release.y);
+    shoulder.set(
+      3.791 + 0.247 * reachOut,
+      5.061 + 0.324 * lift - 0.296 * reachOut,
+      0.173 + 0.428 * lift + 0.461 * reachOut - 0.273 * release.y,
+    );
     dir.subVectors(wrist, shoulder);
     const distance = dir.length();
     dir.divideScalar(distance);

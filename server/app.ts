@@ -45,7 +45,7 @@ export async function createApp(options: {
     }
     if (url.pathname === "/api/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, version: "0.4.1" }));
+      res.end(JSON.stringify({ ok: true, version: "0.4.2" }));
       return;
     }
     if (url.pathname.startsWith("/api/audit/")) {

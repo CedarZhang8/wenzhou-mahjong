@@ -22,6 +22,7 @@ export class Posture {
   readonly tea = new Tea();
   readonly resting = new SupportArm();
   readonly hair = new HairMotion();
+  readonly neck = new Vector4();
   readonly cloth = new Drape();
   readonly support = new Vector4();
   readonly palm = new Vector3();
@@ -68,11 +69,12 @@ export class Posture {
         0.79 * gesture(phase, 18.737, 19.06, 19.15, 19.59);
       const smile =
         0.661 * gesture(phase, 2.623, 3.328, 4.04, 5.13) +
-        0.956 * gesture(phase, 11.35, 11.98, 12.61, 13.47) +
-        0.63 * gesture(phase, 18.79, 19.22, 19.74, 20.49);
+        (s > 0 ? 0.483 : 0.956) * gesture(phase, 11.25, 11.84, 12.09, 13.41) +
+        (s > 0 ? 0.895 : 0.63) * gesture(phase, 18.79, 19.22, 19.74, 20.49);
       // The eyes reach their target first. The shoulder under the
       // raised cheek then follows, and settles a little after the chin.
       const follow =
+        (s > 0 ? 0.52 : 1) *
         (gesture(phase, 2.374, 2.97, 3.49, 4.17) +
           0.722 * gesture(phase, 6.994, 7.39, 7.59, 8.16) +
           gesture(phase, 11.172, 11.763, 12.42, 13.02) +
@@ -98,7 +100,7 @@ export class Posture {
       const load =
         (1 - lifting) *
         (s < 0
-          ? 0.49 * gesture(clock, 2.58, 3.31, 4.46, 5.8) -
+          ? 0.372 * gesture(clock, 2.129, 3.749, 4.629, 6.41) -
             0.42 * gesture(clock, 11, 13, 14.1, 16)
           : s > 0
             ? -0.24 * gesture(clock, 1.39, 2.33, 3.95, 5.13) +
@@ -167,7 +169,7 @@ export class Posture {
       if (s < 0) {
         // A player with a drink at the lips stays more upright. Release
         // that constraint as the supporting hand returns to the lap.
-        const hold = 1 - gesture(tick % 37.41, 2.24, 3.06, 33.76, 34.81);
+        const hold = 1 - gesture(tick % 37.41, 2.215, 4.938, 33.76, 34.81);
         const back = this.spine[i];
         back.x = MathUtils.lerp(
           back.x,
@@ -179,18 +181,64 @@ export class Posture {
         back.w *= 1 - 0.64 * hold;
       }
       if (s > 0) {
+        // Eyes lead. Transfer the turn to the lower neck and
+        // shoulder over a longer interval than the initial glance.
+        const response = (delay: number) =>
+          (gesture(
+            phase,
+            2.21 + delay,
+            2.71 + delay,
+            2.92 + delay,
+            3.55 + delay,
+          ) +
+            0.64 *
+              gesture(
+                phase,
+                6.81 + delay,
+                7.21 + delay,
+                7.38 + delay,
+                7.84 + delay,
+              ) +
+            gesture(
+              phase,
+              11.02 + delay,
+              11.58 + delay,
+              11.84 + delay,
+              12.62 + delay,
+            ) +
+            0.79 *
+              gesture(
+                phase,
+                18.67 + delay,
+                19.21 + delay,
+                19.31 + delay,
+                19.94 + delay,
+              )) *
+          (1 - lifting);
         const look = this.attention[i].y;
+        const nodBack =
+          (1 - lifting) *
+          (gesture(phase, 11.77, 12.01, 12.072, 12.38) -
+            0.58 * gesture(phase, 12.15, 12.39, 12.49, 12.82));
+        this.neck.set(
+          response(0.078),
+          response(0.219),
+          response(0.347),
+          nodBack,
+        );
         const aim =
           -0.117 * Math.cos(1.52 * tick + 2) +
           0.158 * gesture(t, 0.77, 1.17, 1.97, 2.35) -
           0.19 * gesture(t, 5.2, 5.78, 7.21, 7.6) -
-          0.213 * look;
+          0.142 * look;
         const nod =
           0.35 +
           0.052 * Math.sin(1.32 * tick + 0.47) +
           0.066 * gesture(t, 4.6, 5, 5.21, 5.62) +
           0.12 * lifting -
-          0.182 * look;
+          0.086 * look -
+          0.044 * this.neck.x +
+          0.034 * nodBack;
         this.hair.step(tick, nod, aim + this.spine[i].y, tilt, this.spine[i].z);
       }
     }

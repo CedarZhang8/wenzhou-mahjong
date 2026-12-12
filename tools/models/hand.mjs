@@ -341,9 +341,29 @@ function pose(g, release = 0) {
         [k, b - 30 * (1 - g), 0.123],
         [m, a - 19 * (1 - g), 0.146],
       ]) {
-        const tilt = -radians(
-          angle * blend(at - radius, at + radius, y) * digitWeight,
-        );
+        const rotation = -radians(angle * digitWeight);
+        if (
+          release !== 2 &&
+          digit < 2 &&
+          Math.abs(rotation) > 1e-5 &&
+          Math.abs(y - at) < radius
+        ) {
+          // Join the two phalanges with a circular arc tangent to both
+          // shafts. Applying a fraction of the hinge rotation about a
+          // fixed pivot instead produces a hard corner on the knuckle.
+          // The arc meets the unmodified bones at both ends, keeping
+          // the lengths and fingertip targets outside this band intact.
+          const arc = (rotation * (y - at + radius)) / (2 * radius);
+          const r = radius / Math.tan(rotation * 0.5);
+          q.y -= y;
+          q.z -= z0;
+          q.applyAxisAngle(vec(1, 0, 0), arc);
+          q.y += at - radius + r * Math.sin(arc);
+          q.z += z0 + r * (1 - Math.cos(arc));
+          n.applyAxisAngle(vec(1, 0, 0), arc);
+          continue;
+        }
+        const tilt = rotation * blend(at - radius, at + radius, y);
         q.y -= at;
         q.z -= z0;
         q.applyAxisAngle(vec(1, 0, 0), tilt);

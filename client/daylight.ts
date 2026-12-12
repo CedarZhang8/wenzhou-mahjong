@@ -2,7 +2,9 @@ import * as T from "three";
 
 // Two orthographic height fields. The second is sheared along the skylight
 // direction, so its texels correspond to points where rays hit the baize.
-// RGB carries height, coverage and clearance. The mip chain is the soft shadow pyramid.
+// Each RGBA texel holds height and coverage for two classes of surfaces.
+// Filter the table and the moving arm separately so a high sleeve crossing
+// a low tile cannot average into the shape of a new edge on the tile.
 const shadowVertex = `
 uniform vec2 shift;
 varying float altitude,gap;
@@ -22,7 +24,7 @@ void main(){
  // the cloth. Its upper surface must not erase that tile's shadow.
  if(extent.x>.40&&vertical.z>.999&&abs(instanceMatrix[3].y-.72)<.0005)gap=0.;
  #else
- gap=max(.0,(modelMatrix*pt).y-.31);
+ gap=1.;
  #endif
  pt=modelMatrix*pt;
  altitude=pt.y;
@@ -30,7 +32,11 @@ void main(){
 }`;
 const shadowFrag = `
 varying float altitude,gap;
-void main(){gl_FragColor=vec4(clamp(altitude/8.,0.,1.),1.,clamp(gap*.5,0.,1.),1.);}`;
+void main(){
+  float air=smoothstep(.047,.25,gap);
+  gl_FragColor=vec4((1.-air)*clamp(altitude/2.,0.,1.),1.-air,
+                    air*clamp(altitude/8.,0.,1.),air);
+}`;
 
 export class Daylight {
   private direction = new T.Vector2(0.72, -0.9);
@@ -120,17 +126,17 @@ float access(vec3 at){
  return .40+.40*fromWindow+.36*reveal-.16*shade;
 }
 float occluders(sampler2D field, vec2 uv, float y, float lod){
- vec3 m=textureLod(field,uv,lod+level).rgb;
- // Recover the mean height conditional on coverage for thin silhouettes.
- float h=m.r*8./max(m.g,.0001);
+ vec4 m=textureLod(field,uv,lod+level);
+ // Recover both conditional heights from the same filtered sample.
+ vec2 h=m.rb*vec2(2.,8.)/max(m.ga,vec2(.0001));
+ vec2 depth=max(vec2(.0),h-y);
+ vec2 blocked=smoothstep(vec2(.012),vec2(.16+lod*.012),depth)*m.ga;
  float margin=.5-max(abs(uv.x-.5),abs(uv.y-.5));
- float depth=max(0.,h-y);
- // A raised forearm blocks less of the sky than an object in contact.
- // Suppress the hard, narrow lobes before the soft, wide lobe.
+ // A raised forearm occludes a smaller part of the sky. Suppress the
+ // narrow lobes as the distance from the receiver grows.
  float width=mix(.77,.19,smoothstep(1.3,5.2,lod));
- float suspended=smoothstep(.015,.65,m.b*2./max(.0001,m.g)-y);
- float transmission=1.-width*max(suspended,smoothstep(1.,3.4,depth));
- return m.g*transmission*smoothstep(.012,.16+lod*.012,depth)*smoothstep(.0,.04,margin);
+ float suspended=1.-width*smoothstep(.207,.96,depth.y);
+ return (blocked.x+blocked.y*suspended)*smoothstep(.0,.04,margin);
 }
 float ambientExposure(vec3 w,vec3 n){
  vec2 a=w.xz/24.+.5;

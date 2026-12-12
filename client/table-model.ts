@@ -38,10 +38,9 @@ void main(){
     color=illumination(w,n,ao,shadow)*pigment;
     color+=vec3(.033,.055,.046)*(rim+pile*gloss)*ao*shadow;
     // Short, cloth-coloured contact shadow below the rounded toe. The
-    // overhead field stores clearance conditional on silhouette coverage.
-    vec3 m=textureLod(overhead,w.xz/24.+.5,level+1.49).rgb;
-    float foot=2.*m.b/max(.001,m.g);
-    float contact=(1.-smoothstep(.02,.17,foot))*smoothstep(.008,.72,m.g);
+    // green channel contains only the silhouettes touching the cloth.
+    float coverage=textureLod(overhead,w.xz/24.+.5,level+1.49).g;
+    float contact=smoothstep(.008,.72,coverage);
     color*=(1.+wear*.09)*(1.-.57*contact);
     if(area.x>0.){
       vec2 d=abs(w.xz)-area;
