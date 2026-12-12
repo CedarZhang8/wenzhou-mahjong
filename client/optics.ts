@@ -1,6 +1,6 @@
 import * as T from "three";
 import type { Hands } from "./hands";
-import { frameTable } from "./camera";
+import { frameTable, HandShutter } from "./camera";
 import { Daylight, focus } from "./daylight";
 import empty from "./art/interior.webp";
 import street from "./art/street.webp";
@@ -146,12 +146,10 @@ export class Optics {
   private output: T.Mesh<T.PlaneGeometry, T.ShaderMaterial>;
   private width = 0;
   private height = 0;
-  private prevPoint = new T.Vector3();
-  private restPoint = new T.Vector3();
+  private readonly path = new HandShutter();
   private prevAt = 0;
   private shadowsInvalid = true;
   private sceneTime = 0;
-  private lastSide = -1;
   private guests: ReturnType<typeof makeGuests>;
   private textures: T.Texture[];
   constructor(
@@ -253,51 +251,27 @@ export class Optics {
     this.guests.uniforms.tick.value = this.sceneTime;
     const dt = now - this.prevAt;
     const u = this.output.material.uniforms;
-    u.exposureTime.value = 0;
-    if (!freeze && side >= 0) {
-      const pt = point.clone().project(camera);
-      if (side === this.lastSide && dt > 0 && dt < 110) {
-        const v = pt
-          .clone()
-          .sub(this.prevPoint)
-          .multiplyScalar((0.5 * 13.5) / dt);
-        v.z = 0;
-        v.clampLength(0, 0.064);
-        if (v.lengthSq() > 3e-6) {
-          u.exposureTime.value = 1;
-          u.swipe.value.set(v.x, v.y, (pt.x + 1) * 0.5, (pt.y + 1) * 0.5);
-        }
-      }
-      this.prevPoint.copy(pt);
-    }
     this.guests.rig.update(
       this.sceneTime,
       lean,
       side < 0 || freeze ? undefined : tile,
     );
-    if (!freeze && this.guests.uniforms.present.value.x > 0.5) {
-      const hand = this.guests.rig.palm.clone().project(camera);
-      if (side < 0 && this.lastSide < 0 && dt > 0 && dt < 110) {
-        const dir = hand
-          .clone()
-          .sub(this.restPoint)
-          .multiplyScalar(8.25 / dt);
-        dir.z = 0;
-        dir.clampLength(0, 0.036);
-        if (dir.lengthSq() > 1.06e-5) {
-          u.exposureTime.value = 1;
-          u.swipe.value.set(
-            dir.x,
-            dir.y,
-            (hand.x + 1) * 0.5,
-            (hand.y + 1) * 0.5,
-          );
-        }
-      }
-      this.restPoint.copy(hand);
-    }
+    const subject =
+      side >= 0
+        ? point
+        : this.guests.uniforms.present.value.x > 0.5
+          ? this.guests.rig.palm
+          : undefined;
+    u.exposureTime.value = this.path.track(
+      camera,
+      side,
+      freeze ? undefined : subject,
+      dt,
+      u.swipe.value,
+    )
+      ? 1
+      : 0;
     this.prevAt = now;
-    this.lastSide = side;
     return this.guests.rig;
   }
   restore() {

@@ -29,6 +29,7 @@ test("fingertips keep contact throughout a turn without crossing the shell", () 
     p = new Vector3();
   const { rest, position } = skin.geometry.attributes;
   let checked = 0;
+  const twoFingerGrip = new Set<number>();
   const tips = Array.from({ length: 10 }, () => new Vector3());
   const thumbFlexion = new Map<number, number[]>();
   const hold = (
@@ -71,6 +72,9 @@ test("fingertips keep contact throughout a turn without crossing the shell", () 
       minimum[2] < 0.025 && Math.min(...minimum.slice(0, 2)) < 0.025,
       "side " + side + " t " + t + " gap " + minimum,
     );
+    if (minimum[0] < 0.01 && minimum[2] < 0.01 && minimum[1] > 0.27) {
+      twoFingerGrip.add(side);
+    }
     if ((side === 0 || side === 2) && t <= 0.705) {
       // Measure the last segment relative to the palm. Turning the
       // wrist with the whole object cannot satisfy this check.
@@ -118,6 +122,33 @@ test("fingertips keep contact throughout a turn without crossing the shell", () 
       -Math.PI * 0.5,
       -Math.PI * 0.5,
     ],
+    // A short return over one's own rack and a longer reach to a
+    // corner where the next bank is perpendicular to the standing row.
+    [2, true, [-4.7, 0.24, -7.23], [7.52, 0.57, -8.62], -Math.PI, -Math.PI],
+    [
+      2,
+      true,
+      [7.23, 0.72, 5.49],
+      [7.52, 0.57, -8.62],
+      -1.5 * Math.PI,
+      -Math.PI,
+    ],
+    [
+      3,
+      true,
+      [7.32, 0.24, -7.16],
+      [8.62, 0.57, 7.52],
+      -Math.PI,
+      -1.5 * Math.PI,
+    ],
+    [
+      3,
+      true,
+      [7.17, 0.72, 0.24],
+      [8.62, 0.57, 7.52],
+      -1.5 * Math.PI,
+      -1.5 * Math.PI,
+    ],
     [0, true, [7.18, 0.24, 4.71], [7.52, 0.58, 8.62], (-3 * Math.PI) / 2, 0],
   ] as const) {
     const action = new Movements({ hide() {}, hold } as any);
@@ -143,7 +174,13 @@ test("fingertips keep contact throughout a turn without crossing the shell", () 
       for (const t of [0.765, 0.789, 0.812, 0.825, 0.838, 0.843])
         action.advance(duration * t);
   }
-  assert.equal(checked, 84);
+  assert.equal(checked, 136);
+  for (const seat of [0, 1, 2]) {
+    assert.ok(
+      twoFingerGrip.has(seat),
+      "middle finger never lifted on seat " + seat,
+    );
+  }
   for (const side of [0, 2]) {
     const angles = thumbFlexion.get(side)!;
     assert.ok(
@@ -153,7 +190,7 @@ test("fingertips keep contact throughout a turn without crossing the shell", () 
   }
 });
 
-test("a lower tile can be lifted past the upright rack and the adjacent stack", () => {
+function checkWallDraws(side: 1 | 2 | 3, slots: number[], times: number[]) {
   const data = readFileSync(
     new URL("../client/art/grasp.bin", import.meta.url),
   );
@@ -162,17 +199,22 @@ test("a lower tile can be lifted past the upright rack and the adjacent stack", 
   );
   const hand = new Object3D(),
     point = new Vector3();
-  const right = -1.5 * Math.PI;
-  const wall = wallPlacement(101);
-  const next = [102, 103].map((index) => {
+  const sign = side === 1 ? -1 : 1;
+  const bearing = (side === 1 ? -0.5 : -1.5) * Math.PI;
+  const obstacles = Array.from({ length: 128 }, (_, index) => {
     const neighbor = wallPlacement(index);
     const tile = new Object3D();
-    tile.position.set(neighbor.z, index % 2 ? 0.24 : 0.72, -neighbor.x);
-    tile.rotation.set(Math.PI / 2, right - neighbor.angle, 0, "YXZ");
+    tile.position.set(
+      sign * neighbor.z,
+      index % 2 ? 0.24 : 0.72,
+      -sign * neighbor.x,
+    );
+    tile.rotation.set(Math.PI / 2, bearing - neighbor.angle, 0, "YXZ");
     tile.updateMatrix();
     return tile.matrix.clone().invert();
   });
   const { position } = fingers.geometry.attributes;
+  let next: Matrix4[] = [];
   let samples = 0,
     worst = Infinity;
   const hold = (
@@ -197,11 +239,11 @@ test("a lower tile can be lifted past the upright rack and the adjacent stack", 
       // Use the whole occupied strip, including the slot jitter and
       // the width of a turned edge. No tile faces are needed here.
       const rack = Math.max(
-        Math.abs(point.x - NEAR_RACK) - 0.427,
+        Math.abs(point.x - sign * NEAR_RACK) - 0.427,
         point.y - 1.14,
       );
       worst = Math.min(worst, point.y, rack);
-      if (point.y > 1.03 || point.z > 5.23) continue;
+      if (point.y > 1.03) continue;
       for (const box of next) {
         local.copy(point).applyMatrix4(box);
         const gap =
@@ -215,26 +257,68 @@ test("a lower tile can be lifted past the upright rack and the adjacent stack", 
     }
     samples++;
   };
-  const m = new Movements({ hide() {}, hold } as any);
-  const duration = m.enqueue(
-    {
-      side: 3,
-      draw: true,
-      target: "new",
-      from: new Vector3(wall.z, 0.24, -wall.x),
-      to: new Vector3(NEAR_RACK, 0.57, 7.52),
-      startYaw: right - wall.angle,
-      endYaw: right,
-      startTilt: Math.PI / 2,
-      endTilt: 0,
-    },
-    0,
-  );
-  for (let i = 0; i < 65; i++) m.advance(duration * (0.215 + i * 0.0045));
-  assert.equal(samples, 65);
-  assert.ok(worst > 0, "finger touched an obstacle by " + -worst);
+  for (const index of slots) {
+    const wall = wallPlacement(index);
+    const lower = index % 2 === 1;
+    const limit = (Math.floor(index / 32) + 1) * 32;
+    // Include the lower tile at the pickup point as well as the next
+    // stack in both layers. A change of wall turns the row by 90°.
+    next = obstacles.slice(index + 1, Math.min(limit, index + (lower ? 3 : 4)));
+    const m = new Movements({ hide() {}, hold } as any);
+    const duration = m.enqueue(
+      {
+        side,
+        draw: true,
+        target: "new",
+        from: new Vector3(sign * wall.z, lower ? 0.24 : 0.72, -sign * wall.x),
+        to:
+          side !== 2
+            ? new Vector3(sign * NEAR_RACK, 0.57, 7.52)
+            : new Vector3(7.52, 0.57, -NEAR_RACK),
+        startYaw: bearing - wall.angle,
+        endYaw: side !== 2 ? bearing : -Math.PI,
+        startTilt: Math.PI / 2,
+        endTilt: 0,
+      },
+      0,
+    );
+    for (const t of times) {
+      m.advance(duration * t);
+      if (worst <= 0)
+        assert.fail(
+          "finger touched an obstacle by " +
+            -worst +
+            " at wall position " +
+            index +
+            ", t " +
+            t,
+        );
+    }
+  }
+  assert.equal(samples, slots.length * times.length);
   fingers.geometry.dispose();
+}
+
+test("a lower tile can be lifted past the upright rack and the adjacent stack", () => {
+  checkWallDraws(
+    3,
+    [101],
+    Array.from({ length: 65 }, (_, i) => 0.215 + i * 0.0045),
+  );
 });
+
+for (const side of [1, 2, 3] as const)
+  test(
+    "seat " + side + " lifts past the next stack on both layers of every bank",
+    () => {
+      // Sample approach, the change of grip, first contact and departure.
+      checkWallDraws(
+        side,
+        Array.from({ length: 128 }, (_, i) => i),
+        [0.304, 0.318, 0.325, 0.332, 0.34, 0.351, 0.369, 0.38, 0.395],
+      );
+    },
+  );
 
 test("the thumb lifts clear of the preceding upright tile during left- and right-hand draws", () => {
   const bytes = readFileSync(

@@ -166,7 +166,11 @@ void main(){
  float forward=pow(max(.0,dot(v,-incoming(w))),3.);
  float rim=pow(1.-abs(dot(v,N)),2.);
  rgb+=vec3(.102,.052,.036)*forward*rim;
- rgb+=vec3(.027,.019,.015)*strain*enamelCover;
+ // The soft rim flushes under load. The smaller patch directly
+ // above the contact and the nail bed pale as the finger presses.
+ float pressed=smoothstep(1.,1.69,strain);
+ rgb=mix(rgb,rgb*vec3(1.036,1.155,1.201)+vec3(.014,.009,.006),pressed);
+ rgb+=vec3(.027,.019,.015)*(min(strain,1.)+.66*pressed)*enamelCover;
  rgb+=lacquer(w,N,v,mix(.491,.215,enamelCover),ao,window)*(.429+.763*enamelCover);
  vec3 tileSpace=(palmTile*vec4(w,1.)).xyz;
  float gap=length(max(abs(tileSpace)-vec3(.36,.51,.18),vec3(0.)))-.06;

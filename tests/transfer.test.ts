@@ -1,11 +1,44 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Vector3, Object3D, PerspectiveCamera } from "three";
+import { Vector3, Vector4, Object3D, PerspectiveCamera } from "three";
 import { approachVector, progress } from "../client/transfer.js";
 import { overlap } from "../shared/tile-overlap.js";
-import { frameTable } from "../client/camera.js";
+import { frameTable, HandShutter } from "../client/camera.js";
 import { Movements, type Transfer } from "../client/movements.js";
 import { NEAR_RACK, tableRow } from "../shared/hand-row.js";
+
+test("changing the lens never drags a stationary sleeve across the cup", () => {
+  const path = new HandShutter(),
+    camera = new PerspectiveCamera(),
+    swipe = new Vector4();
+  const still = new Vector3(-9, 3, -2);
+  for (const side of [-1, 2]) {
+    for (const pitch of [27, 31, 78, 34, 62]) {
+      frameTable(
+        camera,
+        pitch === 34 ? 1249 : 1280,
+        720,
+        pitch,
+        98,
+        pitch === 78 ? 7 : -1,
+      );
+      assert.equal(path.track(camera, side, still, 1000 / 24, swipe), false);
+    }
+    const next = still.clone().add(new Vector3(0.86, 0, 0));
+    frameTable(camera, 1249, 585, 32, 94, 0);
+    assert.equal(path.track(camera, side, next, 16.7, swipe), true);
+    const expected = next
+      .clone()
+      .project(camera)
+      .sub(still.clone().project(camera));
+    assert.ok(
+      Math.abs(swipe.x - (expected.x * (side < 0 ? 8.25 : 6.75)) / 16.7) < 1e-7,
+    );
+    assert.equal(path.track(camera, side, still, 420, swipe), false);
+    assert.equal(path.track(camera, side, undefined, 16, swipe), false);
+    assert.equal(path.track(camera, side, next, 16, swipe), false);
+  }
+});
 
 test("the lens keeps the near and far racks visible at the extremes of the controls", () => {
   const cam = new PerspectiveCamera();

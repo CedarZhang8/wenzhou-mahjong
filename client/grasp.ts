@@ -287,6 +287,12 @@ export class Fingers {
       curl[4] += 0.08 * rotate - 0.143 * trail;
       shape[2] = 0.44 * lift - 0.54 * rotate + 0.39 * trail - 0.174 * free;
       shape[3] = 0.59 * lift - 0.534 * trail + 0.43 * free;
+      const loosen = phase(0.373, 0.431, 0.472, 0.587);
+      const guard = phase(0.544, 0.621, 0.702, 0.795);
+      curl[0] += 0.121 * loosen - 0.213 * guard;
+      curl[1] -= 0.185 * loosen;
+      shape[2] += 0.63 * trail - 0.611 * guard;
+      shape[3] += 0.23 * rotate - 0.467 * loosen + 0.34 * guard;
     }
     if (drop === 3) {
       // From the player's left hand the back of the little finger
@@ -319,28 +325,37 @@ export class Fingers {
     if (turn) {
       // Wrap the free fingers back along the palm on the initial
       // lift. Open the ring finger as the index leads the hand home.
-      const cradle = phase(0.302, 0.385, 0.437, 0.554);
-      const extend = phase(0.403, 0.531, 0.583, 0.694);
+      const cradle = phase(0.241, 0.341, 0.365, 0.481);
+      const extend = phase(0.364, 0.473, 0.565, 0.694);
       const reach = phase(0.526, 0.609, 0.699, 0.794);
       curl[2] += 0.105 * cradle - 0.313 * extend - 0.22 * free;
       curl[3] -= 0.313 * reach + 0.24 * free;
-      shape[2] = 0.387 * cradle - 0.536 * extend + 0.198 * reach - 0.364 * free;
-      shape[3] = -0.341 * cradle + 0.381 * extend - 0.53 * reach + 0.062 * free;
+      shape[2] = 0.462 * cradle - 0.714 * extend + 0.198 * reach - 0.364 * free;
+      shape[3] = -0.482 * cradle + 0.587 * extend - 0.53 * reach + 0.062 * free;
+      const liftOff = phase(0.46, 0.543, 0.581, 0.657);
+      const straighten = phase(0.63, 0.701, 0.742, 0.81);
+      curl[1] -= 0.271 * liftOff;
+      curl[0] += 0.108 * liftOff - 0.27 * straighten;
+      curl[4] -= 0.149 * liftOff + 0.161 * straighten;
+      shape[2] += 0.576 * liftOff - 0.483 * straighten;
+      shape[3] -= 0.653 * liftOff - 0.395 * straighten;
     }
     if (piece?.userData.sideDraw) {
       // The two free digits keep the exposed corner clear. The little
       // finger unfolds ahead of the ring finger as the thumb slips off.
-      const catchEdge = phase(0.368, 0.461, 0.503, 0.587);
+      const spread = phase(0.191, 0.245, 0.276, 0.352);
+      const catchEdge = phase(0.331, 0.429, 0.492, 0.587);
       const follow = phase(0.478, 0.596, 0.644, 0.711);
       const uncurl = phase(0.627, 0.725, 0.813, 0.921);
       const release = phase(0.712, 0.785, 0.841, 0.967);
-      curl[2] -= 0.217 * catchEdge + 0.47 * release;
-      curl[3] -= 0.19 * follow + 0.52 * uncurl;
+      curl[2] -= 0.319 * catchEdge + 0.47 * release;
+      curl[3] -= 0.34 * follow + 0.52 * uncurl + 0.205 * spread;
       shape[2] =
-        0.32 * lift - 0.376 * catchEdge + 0.353 * follow - 0.62 * release;
+        0.39 * lift - 0.562 * catchEdge + 0.364 * follow - 0.62 * release;
       shape[3] =
         -0.181 * lift +
-        0.153 * catchEdge -
+        0.356 * catchEdge -
+        0.27 * spread -
         0.473 * follow -
         0.661 * uncurl +
         0.213 * release;
@@ -352,6 +367,9 @@ export class Fingers {
     const roll = inspect ? phase(0.519, 0.583, 0.643, 0.726) : 0;
     const place = inspect ? phase(0.624, 0.711, 0.748, 0.831) : 0;
     const guide = inspect ? phase(0.714, 0.789, 0.827, 0.903) : 0;
+    // On seating the tile the fingertip stays on the bevel, while
+    // the last two joints bend under load, then extend to release.
+    const press = inspect ? phase(0.688, 0.747, 0.765, 0.812) : 0;
     if (inspect) {
       curl[0] += 0.19 * roll - 0.23 * place;
       const pivotOut = phase(0.496, 0.568, 0.612, 0.687);
@@ -376,6 +394,32 @@ export class Fingers {
         0.35 * phase(0.517, 0.596, 0.643, 0.721) +
         0.77 * phase(0.593, 0.667, 0.712, 0.804) -
         0.28 * guide;
+    }
+    // A precision pinch does not immobilise the entire hand. When
+    // the index takes the load, lift the middle pad off the bevel.
+    // The ring finger trails in extension, then folds in for landing.
+    const unhook =
+      drop === 1
+        ? phase(0.294, 0.397, 0.444, 0.555)
+        : turn
+          ? phase(0.468, 0.535, 0.591, 0.68)
+          : inspect
+            ? phase(0.373, 0.47, 0.532, 0.664)
+            : 0;
+    const followIndex =
+      drop === 1
+        ? phase(0.282, 0.35, 0.42, 0.542)
+        : turn
+          ? phase(0.43, 0.497, 0.534, 0.622)
+          : inspect
+            ? phase(0.396, 0.504, 0.568, 0.643)
+            : 0;
+    if (unhook || followIndex) {
+      curl[1] = T.MathUtils.lerp(curl[1], drop ? 0.291 : 0.283, unhook);
+      curl[2] = T.MathUtils.lerp(curl[2], drop ? 0.248 : 0.423, followIndex);
+      shape[2] *= 1 - followIndex;
+      curl[3] = T.MathUtils.lerp(curl[3], drop ? 0.317 : 0.493, followIndex);
+      shape[3] *= 1 - 0.86 * followIndex;
     }
     shape[0] *= relaxed;
     shape[1] *= relaxed;
@@ -502,6 +546,16 @@ export class Fingers {
         // On the last left-handed push roll the thumb onto the
         // near face before the gap at the neighbour closes.
         start.addScaledVector(dir, Math.max(0.12, distance));
+        if (piece.userData.clearStack) {
+          const top = piece.userData.clearStack;
+          if (i === 4) {
+            // Press the exposed back. Roll to the edge after clearing
+            // the next stack, keeping the opposite finger on the flank.
+            start.lerp(this.world.set(-0.036, -0.373, -0.384), top);
+          } else if (i === 1) {
+            start.y -= 0.129 * top;
+          }
+        }
         if (inspect && i === 0 && hand.scale.x > 0) {
           // During the push the index runs over the bevel. A
           // ray tangent to the top edge can jump from one face
@@ -530,6 +584,7 @@ export class Fingers {
           .clampLength(0, 0.203 + 0.086 * peel)
           .multiplyScalar(ease);
       }
+      this.pads[1].multiplyScalar(1 - unhook);
       // Last two fingers fold back clear of the pieces alongside the grip.
       this.pads[2]
         .set(
@@ -558,9 +613,9 @@ export class Fingers {
     if (rolling) {
       const angles = inspect
         ? [
-            0.137 * load - 0.242 * pivot + 0.181 * place - 0.132 * guide,
+            0.137 * load - 0.242 * pivot + 0.237 * press - 0.187 * guide,
             -0.205 * load + 0.199 * roll - 0.11 * place,
-            -0.19 * load + 0.259 * pivot - 0.206 * place + 0.096 * guide,
+            -0.19 * load + 0.179 * pivot - 0.152 * press + 0.119 * guide,
           ]
         : drop
           ? [
@@ -571,7 +626,9 @@ export class Fingers {
           : [
               -0.196 * load + 0.151 * transfer - 0.323 * brace,
               0.125 * load - 0.293 * transfer + 0.16 * brace,
-              0.246 * load - 0.202 * transfer + 0.234 * brace,
+              // Seat the thumb on the flank first. Bending the IP joint
+              // ahead of the lift turns it back over the tile like a hook.
+              (turn ? -0.194 : -0.16) * load - 0.052 * transfer + 0.128 * brace,
             ];
       for (const d of [0, 1, 4]) {
         const [open, closed] = this.centers[d];
@@ -599,6 +656,7 @@ export class Fingers {
     if (piece && ease > 0)
       this.contact(
         ease,
+        unhook,
         inspect
           ? 0.012 +
               0.023 * load +
@@ -761,7 +819,7 @@ export class Fingers {
   // Skin contact in the tile's frame. First settle each active finger
   // against the face nearest its pad, then flatten just the soft tissue
   // that would penetrate. The tile trajectory never depends on the hand.
-  private contact(strength: number, compression: number) {
+  private contact(strength: number, unhook: number, compression: number) {
     const a = this.position.array,
       b = this.normal.array;
     const point = this.joint,
@@ -787,13 +845,18 @@ export class Fingers {
       }
     }
     for (const d of [0, 1, 4]) {
-      const shift = T.MathUtils.clamp(gap[d] + compression, -0.072, 0.137);
+      const support = d === 1 ? strength * (1 - unhook) : strength;
+      const shift = T.MathUtils.clamp(
+        gap[d] + compression,
+        -0.072,
+        d === 4 ? 0.165 : d === 1 ? 0.177 : 0.137 + 0.057 * unhook,
+      );
       // The distal pad spreads sideways when it takes the load. Use
       // the actual depth reached by this pad after the travel limit.
       this.load[d] =
-        Math.min(compression, Math.max(0, shift - gap[d])) * strength;
+        Math.min(compression, Math.max(0, shift - gap[d])) * support;
       this.push[d].multiplyScalar(
-        -shift * strength * T.MathUtils.smoothstep(strength, 0.55, 0.97),
+        -shift * support * T.MathUtils.smoothstep(support, 0.55, 0.97),
       );
     }
     for (let h = 0; h < this.mobile.length; h++) {
@@ -812,8 +875,11 @@ export class Fingers {
           const normal = this.outward[d];
           delta.addScaledVector(normal, -normal.dot(delta));
           const weight = 1 - radius2 / 0.095;
-          point.addScaledVector(delta, 5.8 * this.load[d] * weight * weight);
-          this.pressed[j] *= 1 + 6 * this.load[d] * weight;
+          // A load maximum at the centre of the pad displaces tissue
+          // into the rim. Ease into the denser skin around the nail.
+          const load = this.load[d] * weight;
+          point.addScaledVector(delta, 9.8 * load * weight);
+          this.pressed[j] *= 1 + 15 * load;
         }
       }
       if (push.lengthSq() > 0) point.addScaledVector(push, this.weight[j]);
@@ -827,7 +893,7 @@ export class Fingers {
           point.addScaledVector(n, 0.0004 - dist);
           // A pad in contact takes on the plane's opposing normal.
           n.transformDirection(this.toHand);
-          const k = T.MathUtils.smoothstep(-dist, 0.0, 0.052) * 0.61;
+          const k = T.MathUtils.smoothstep(-dist, -0.009, 0.046) * 0.74;
           b[i] = b[i] * (1 - k) - 127 * n.x * k;
           b[i + 1] = b[i + 1] * (1 - k) - 127 * n.y * k;
           b[i + 2] = b[i + 2] * (1 - k) - 127 * n.z * k;

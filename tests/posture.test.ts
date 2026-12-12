@@ -45,6 +45,29 @@ test("the player follows the visible wall cut and settles without a clock jump",
   }
 });
 
+test("the observers settle independently after a draw and reset on a time jump", () => {
+  const live = new Posture(),
+    control = new Posture(),
+    lift = new Vector4(0, 1, 1, 1);
+  const point = new Vector3(4, 1.4, 5.1);
+  const onset = [Infinity, Infinity, Infinity];
+  for (let frame = 0; frame < 180; frame++) {
+    const t = frame / 60;
+    live.update(t, frame < 71 ? lift : still, frame < 71 ? point : undefined);
+    control.update(t, still);
+    for (let seat = 0; seat < 3; seat++) {
+      const delta = Math.abs(live.spine[seat].w - control.spine[seat].w);
+      if (delta > 0.03) onset[seat] = Math.min(onset[seat], t);
+      if (frame > 165) assert.ok(delta < 1e-6);
+    }
+  }
+  assert.ok(onset[1] < onset[0] && onset[0] < onset[2] && onset[2] < 1.6);
+  live.update(3.01, lift, point);
+  live.update(4.61, still);
+  control.update(4.61, still);
+  for (let i = 0; i < 3; i++) assert.deepEqual(live.spine[i], control.spine[i]);
+});
+
 test("long draws bring the shoulder forward only as the wrist extends", () => {
   const y = new Vector3(0, 1, 0);
   for (const side of [1, 2, 3])

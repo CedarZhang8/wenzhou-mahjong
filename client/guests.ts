@@ -1177,6 +1177,17 @@ void main(){
            // A soft rim rolls inwards below the jaw and catches
            // unevenly at the back of the neck when the head turns.
            float a=atan(position.x,position.z-.63);
+           // The hem below the chin yields as it comes back down.
+           // The near shoulder stays planted, so the new crease dies
+           // out at the side seam rather than moving the whole neck.
+           float frontRib=smoothstep(.36,1.8,position.z);
+           float tuck=frontRib*(.56*nape.w+.44*nape.z)*peak;
+           float valley=position.y-6.827+.32*sin(a-.4)-.195*tuck;
+           float seamFold=exp(-19.2*valley*valley)*tuck;
+           p.y-=.217*tuck;
+           p.z+=.176*tuck-.219*seamFold;
+           cavity*=1.-.25*seamFold;
+           N.y-=3.6*valley*seamFold;
            float local=smoothstep(6.52,7.33,position.y+.26*cos(a));
            float slack=sin(3.*a-.57+.74*tug)+.37*cos(6.*a+.62*give);
            float depth=.056+.067*slack+.013*max(.0,cos(a+.41));
@@ -1256,7 +1267,7 @@ void main(){
       aim+=look.y*(s>.5?-.142:s<-.5?.184:-.147);
       float dip=.274+.076*abs(s)+.052*sin(1.32*tick+s*.47)+.066*gesture(t,4.6,5.,5.21,5.62)+.12*lifting;
       dip-=look.y*.182;
-      if(s>.5)dip+=.096*look.y-.044*nape.x+.034*nape.w;
+      if(s>.5)dip+=.096*look.y-.044*nape.x+.069*nape.w;
       vec4 target=sight[int(s+1.)];
       float engaged=target.z;
       // Compensate for torso pitch instead of counting a forward
@@ -1395,7 +1406,7 @@ void main(){
            // Rotate the upper attachment with the head. Only the
            // lowest section follows the collar.
            float up=smoothstep(6.51,8.406,position.y);
-           float settle=gesture(clock,1.77,1.93,2.13,2.417);
+           float settle=gesture(clock,1.77,1.93,2.13,2.417)+.62*max(.0,nape.w);
            float throat=1.-smoothstep(.26,.912,abs(normal.x));
            p.z+=.087*settle*throat+.068*look.y*up;
            p.y+=.079*up*(look.y-.46*look.z)+.101*settle*(1.-up);
@@ -1414,7 +1425,7 @@ void main(){
         // Rotate the mandible about the hinge under the ear. A
         // restrained smile lifts the cheeks after the lips part.
         float jaw=(1.-smoothstep(7.99,8.71,position.y))*smoothstep(.49,1.87,position.z);
-        float gap=.071*look.z+.061*(nape.x-nape.y)+.023*breathing;
+        float gap=.079*look.z+.068*(nape.x-nape.y)+.019*breathing+.044*nape.w;
         // Round the transition from the mandible to the soft throat
         // below the ear as she looks down.
         float underside=jaw*(1.-smoothstep(7.46,8.21,position.y));
@@ -1476,6 +1487,17 @@ void main(){
         vec2 cheek=(face-(s>.5?vec2(1283.,315.):s<-.5?vec2(283.,307.):vec2(768.,321.)))/vec2(52.,58.);
         if(abs(s)<.5)cheek.x=abs(cheek.x)-1.21;
         float raised=look.z*exp(-dot(cheek,cheek));
+        if(s==0.){
+          // The near cheek gathers first. Close the lower lid a little
+          // on that side before opening either corner of the mouth.
+          float side=smoothstep(-.42,.42,position.x);
+          float start=look.z*(1.-look.z);
+          float halfSmile=start*(side-.46);
+          raised*=(1.04+.37*side);
+          p.y+=.134*halfSmile*lip+.123*raised*exp(-.24*dot(lid-vec2(.0,1.4),lid-vec2(.0,1.4)));
+          p.x+=.076*halfSmile*lip*sign(position.x);
+          p.z+=.107*halfSmile*lip;
+        }
         vec2 brow=(lid+vec2(.0,3.84))*vec2(.61,.43);
         float above=(1.-.45*mood.x)*exp(-dot(brow,brow));
         p.y+=.114*raised+.045*above*(look.y-.44*look.z+.125*mood.y);
@@ -1494,7 +1516,13 @@ void main(){
           p=pivot+rotate(p-pivot,x,gape);
           N=rotate(N,x,gape);
           vec2 centre=(face-vec2(1261.,331.))/vec2(65.,61.);
-          float pad=exp(-dot(centre,centre))*look.z;
+          float pad=exp(-dot(centre,centre))*(look.z+.231*mood.z);
+          // Lips meet first and gather on the cheek side. Keep
+          // this small compared with the turn about the jaw hinge.
+          float press=mood.z*lip;
+          p.z+=.132*press;
+          p.y+=.096*press*(1.-2.*smoothstep(8.12,8.38,position.y));
+          p.x-=.071*press*sideLip;
           float ridge=(face.x-1244.+.59*(face.y-323.))/18.;
           float crease=exp(-ridge*ridge)*pad;
           p.x+=.12*pad-.052*crease;
@@ -2112,7 +2140,23 @@ void main(){
       float ridge=sin(crease)+.36*sin(2.37*crease);
       float zone=smoothstep(.683,.852,along)*(1.-smoothstep(.91,.979,along));
       float lip=smoothstep(.945,.981,along)*(1.-smoothstep(.982,1.,along));
-      destination+=axis*cuff*(bias+.084*sheet.w*pull-.039);
+      // Compare the sleeve tangent with the wrist. The knit stretches
+      // along the back of a bend and collects at its inside. Let the
+      // bottom of the ribbing dip independently of the wrist rotation.
+      vec3 elbowLine=normalize(section[36].xyz-section[30].xyz);
+      vec3 carpus=normalize(section[45].xyz-section[39].xyz);
+      float inside=clamp(dot(normal2,carpus-elbowLine),-1.,1.);
+      float squeeze=max(inside,0.);
+      float hanging=max(-normal2.y,.0);
+      float outside=max(-inside,.0);
+      float slack=(.46+.77*squeeze-.413*outside)*zone;
+      float tuck=(along-.818)*51.+2.9*inside+.786*sheet.z-1.24*wristCloth.z;
+      float pullback=.236*inside+.087*wristCloth.z*sheet.w+.099*hanging;
+      destination+=axis*cuff*(bias+.084*sheet.w*pull-.039-pullback);
+      destination+=normal2*(slack*(.111*sin(tuck)-.072*cos(1.76*tuck))+.104*inside*inside*cuff);
+      destination.y-=.087*drag*(.46+hanging);
+      normal2=normalize(normal2-axis*slack*(.417*cos(tuck)+.394*sin(1.76*tuck)));
+      ripples+=slack*(.199*sin(tuck)-.236*cos(1.76*tuck))-.24*squeeze*zone;
       destination+=normal2*(.117*lip+.083*zone*ridge);
       normal2=normalize(normal2-.38*zone*axis*cos(crease));
       ripples+=.216*zone*ridge-.62*smoothstep(.984,.999,along);
@@ -2202,7 +2246,12 @@ void main(){
     vec2 cheek=chart-lipCenter;
     cheek.x=s>.5?cheek.x-65.:s<-.5?cheek.x+61.:abs(cheek.x)-62.;
     float fold=1.-smoothstep(.29,1.15,length((cheek+vec2(.0,28.))/vec2(64.,69.)));
-    front=mix(front,amused,look.z*max(lips,.96*fold));
+    float grin=look.z;
+    if(s==0.){
+      float side=smoothstep(717.,819.,chart.x);
+      grin*=.64+.32*side;
+    }
+    front=mix(front,amused,grin*max(lips,.96*fold));
     // Lower lids lift as the cheeks rise.
     front=mix(front,amused,look.z*.64*lidArea*(1.-open)*(1.-mood.x));
     // Tension at the outer corner and a crease below the lower lid
@@ -2215,9 +2264,9 @@ void main(){
        vec2 upper=card.xy+shiftUp/vec2(1536.,-1024.);
        vec2 lower=card.xy+shiftDown/vec2(1536.,-1024.);
        vec3 squint=mix(texture2D(laugh,lower,-.39).rgb,texture2D(laugh,upper,-.39).rgb,
-           abs(s)*look.x*(1.-mood.x));
+           look.x*(1.-mood.x));
        float area=1.-smoothstep(.59,1.19,length(vec2(q.x*.41,q.y*.192)));
-       front=mix(front,squint,joy*area*(s==0.?.44:.97));
+       front=mix(front,squint,joy*area*(s==0.?.646:.97)*(1.-mood.x));
        vec2 under=s>.5?vec2(18.,506.):s<-.5?vec2(-1.,506.):vec2(7.,503.);
        vec2 high=s>.5?vec2(3.,-25.):vec2(3.,-28.);
        vec3 smileDown=texture2D(laugh,card.xy+under/vec2(1536.,-1024.),-.49).rgb;
@@ -2225,7 +2274,7 @@ void main(){
        vec3 smile=mix(smileDown,smileUp,abs(s)*look.x);
        float corner=1.-smoothstep(.39,1.24,length((cheek+vec2(.0,47.))/vec2(57.,64.)));
        float mouth=1.-smoothstep(.69,1.44,length((chart-lipCenter)/lipScale));
-       float jaw=smoothstep(.509,1.,look.z)*(s<-.5?.783:.924);
+       float jaw=smoothstep(.509,1.,grin)*(s<-.5?.783:.924);
        front=mix(front,smile,max(jaw*mouth,.87*corner*joy*(1.-area)));
     }
     if(s<-.5){

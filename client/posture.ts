@@ -42,10 +42,22 @@ export class Posture {
     new Vector4(0, 0, 0, 0),
   ];
   private lastLook = -1;
+  private lookingAhead = false;
+  private observedDraw = -Infinity;
   private followPiece(tick: number, lean: Vector4, tile?: Vector3) {
     const dt = tick - this.lastLook;
     if (dt === 0) return;
     this.lastLook = tick;
+    // Let the spectators shift their weight after a visible draw.
+    // Avoid synchronising their shoulders to the instant the hand
+    // disappears. This never requests additional idle frames.
+    if (dt < 0 || dt > 0.275) {
+      this.lookingAhead = false;
+      this.observedDraw = -Infinity;
+    }
+    const visible = !!tile && lean.x === 0 && lean.z > 0.17;
+    if (visible && !this.lookingAhead) this.observedDraw = tick;
+    this.lookingAhead = visible;
     for (let i = 0; i < 3; i++) {
       const sight = this.sight[i];
       if (dt < 0 || dt > 0.275) sight.set(0, 0, 0, 0);
@@ -133,7 +145,10 @@ export class Posture {
         0.79 * gesture(phase, 18.737, 19.06, 19.15, 19.59);
       const smile =
         0.661 * gesture(phase, 2.623, 3.328, 4.04, 5.13) +
-        (s > 0 ? 0.483 : 0.956) * gesture(phase, 11.25, 11.84, 12.09, 13.41) +
+        (s === 0
+          ? 0.534 * gesture(phase, 11.346, 12.352, 12.507, 13.671)
+          : (s > 0 ? 0.483 : 0.956) *
+            gesture(phase, 11.25, 11.84, 12.09, 13.41)) +
         (s > 0 ? 0.895 : 0.63) * gesture(phase, 18.79, 19.22, 19.74, 20.49);
       // The eyes reach their target first. The shoulder under the
       // raised cheek then follows, and settles a little after the chin.
@@ -230,6 +245,24 @@ export class Posture {
           0.23 * load +
           (i === 1 ? -0.63 + 0.4 * readjust : 0),
       );
+      const afterDraw = tick - this.observedDraw;
+      if (afterDraw < 2.687) {
+        const shift =
+          (1 - lifting) *
+          (s < 0
+            ? gesture(afterDraw, 0.917, 1.373, 1.568, 2.344)
+            : s > 0
+              ? gesture(afterDraw, 1.21, 1.762, 1.948, 2.684)
+              : gesture(afterDraw, 0.439, 0.994, 1.213, 2.073));
+        const torso = this.spine[i];
+        torso.w += shift * (s < 0 ? 0.524 : s > 0 ? -0.315 : 0.448);
+        torso.x += shift * (s < 0 ? -0.083 : s > 0 ? 0.107 : 0.041);
+        torso.y -= shift * (0.085 + 0.024 * s);
+        torso.z += shift * (s < 0 ? 0.054 : -0.039);
+        this.ribs[i].y += shift * (s < 0 ? 0.247 : -0.198);
+        this.ribs[i].z += shift * (s > 0 ? -0.281 : 0.316);
+        this.ribs[i].w += shift * (s < 0 ? -0.138 : 0.293);
+      }
       if (tile && lifting > 0) {
         // A reach over the middle of the table starts at the hips.
         // Weight it by the actual wrist extension so a distant tile
@@ -317,7 +350,9 @@ export class Posture {
         const nodBack =
           (1 - lifting) *
           (gesture(phase, 11.77, 12.01, 12.072, 12.38) -
-            0.58 * gesture(phase, 12.15, 12.39, 12.49, 12.82));
+            0.58 * gesture(phase, 12.15, 12.39, 12.49, 12.82) +
+            0.887 * gesture(phase, 12.493, 12.809, 13.039, 13.58) -
+            0.538 * gesture(phase, 13.041, 13.349, 13.455, 14.097));
         this.neck.set(
           response(0.078),
           response(0.219),
@@ -329,6 +364,13 @@ export class Posture {
         // farther than the spine itself.
         const seated = this.spine[i];
         const quiet = 1 - lifting;
+        // A little movement remains in the shoulders as the eyes
+        // return to the rack. A lip press fades before the collar settles.
+        const relaxJaw = quiet * gesture(phase, 12.21, 12.5, 12.654, 12.973);
+        this.expression[i].z += relaxJaw * 0.81;
+        this.ribs[i].y +=
+          quiet * 0.122 * gesture(phase, 12.762, 13.133, 13.313, 13.956);
+        seated.z += 0.032 * nodBack - 0.012 * relaxJaw;
         seated.x = MathUtils.lerp(seated.x, 0.048, 0.63 * quiet);
         seated.w *= 1 - 0.59 * quiet;
         seated.y *= 1 - 0.44 * quiet;
@@ -344,7 +386,7 @@ export class Posture {
           0.12 * lifting -
           0.086 * look -
           0.044 * this.neck.x +
-          0.034 * nodBack;
+          0.069 * nodBack;
         this.hair.step(
           tick,
           MathUtils.lerp(nod, sight.y - seated.x, sight.z),
