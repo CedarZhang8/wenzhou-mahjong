@@ -88,7 +88,7 @@ function assert(v: unknown, message: string): asserts v {
 }
 export class RoomService {
   private rooms = new Map<string, Room>();
-  onChange: (roomId: string) => void = () => {};
+  onChange: (roomId: string, onlyPlayer?: string) => void = () => {};
   onExpired: (roomId: string) => void = () => {};
   constructor(
     private store: Store,
@@ -133,7 +133,7 @@ export class RoomService {
     );
     return structuredClone(r);
   }
-  private persist(r: Room) {
+  private persist(r: Room, onlyPlayer?: string) {
     r.version++;
     this.store.transaction(() => {
       this.store.save(r);
@@ -146,7 +146,7 @@ export class RoomService {
         );
     });
     this.rooms.set(r.id, structuredClone(r));
-    this.onChange(r.id);
+    this.onChange(r.id, onlyPlayer);
   }
   private findToken(token: string) {
     const hash = hashToken(token);
@@ -309,11 +309,10 @@ export class RoomService {
   }
   command(s: Session, input: Command) {
     const cmd = commandSchema.parse(input);
-    const current = this.get(s);
+    const r = this.get(s);
     const key = s.playerId + ":" + cmd.requestId;
-    if (current.seen.includes(key)) return;
-    assert(cmd.roundId === (current.round?.id ?? null), "操作所属牌局已结束");
-    const r = structuredClone(current);
+    if (r.seen.includes(key)) return;
+    assert(cmd.roundId === (r.round?.id ?? null), "操作所属牌局已结束");
     const p = r.players.find((p) => p.id === s.playerId)!;
     assert(p.connection, "请重连后再操作");
     this.elapse(r);
@@ -489,7 +488,8 @@ export class RoomService {
     }
     r.seen.push(key);
     if (r.seen.length > 2048) r.seen.splice(0, r.seen.length - 2048);
-    this.persist(r);
+    // Private ordering changes neither hand counts nor the public turn.
+    this.persist(r, cmd.type === "moveHand" ? p.id : undefined);
   }
   private elapse(r: Room) {
     const clock = r.round?.responseClock;
@@ -783,14 +783,20 @@ export class RoomService {
   }
   tick() {
     for (const original of this.rooms.values()) {
-      const r = structuredClone(original);
-      if (r.round?.game?.pending && r.players.every((p) => p.connection)) {
+      if (
+        original.round?.game?.pending &&
+        original.players.every((p) => p.connection)
+      ) {
+        const r = structuredClone(original);
         this.elapse(r);
         this.drainResponses(r);
         this.persist(r);
       }
-      if (r.allOfflineSince !== null && this.now() - r.allOfflineSince >= HOUR)
-        this.expire(r);
+      if (
+        original.allOfflineSince !== null &&
+        this.now() - original.allOfflineSince >= HOUR
+      )
+        this.expire(original);
     }
     this.store.purge(this.now());
   }
@@ -798,9 +804,10 @@ export class RoomService {
     const r = this.get(s),
       p = r.players.find((p) => p.id === s.playerId)!,
       round = r.round;
+    const drawnPositions = new Set(round?.game?.events.map((e) => e.position));
     const wallPositions = round?.game
       ? Array.from({ length: 128 }, (_, i) => i).filter(
-          (i) => !round.game!.events.some((e) => e.position === i),
+          (i) => !drawnPositions.has(i),
         )
       : round
         ? Array.from(

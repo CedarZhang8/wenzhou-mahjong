@@ -152,16 +152,7 @@ export type ServerMessage =
       code?: "RESUME_REJECTED";
     }
   | { type: "expired" };
-export const TILE_KINDS = [
-  ...["m", "p", "s"].flatMap((s) =>
-    Array.from({ length: 9 }, (_, i) => `${s}${i + 1}`),
-  ),
-  "z1",
-  "z2",
-  "z3",
-  "z4",
-  "z7",
-];
+export { TILE_KINDS } from "./tile-kinds.js";
 export function canonicalManifest(m: Manifest) {
   return JSON.stringify({
     version: m.version,

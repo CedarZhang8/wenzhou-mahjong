@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { TableScene, type SceneCommand } from "./TableScene";
 import type { Snapshot } from "../shared/protocol";
-export function TableView({
+export default function TableView({
   snapshot,
   active,
   send,
   selected,
   onSelect,
   pitch,
+  zoom,
 }: {
   snapshot: Snapshot | null;
   active: boolean;
@@ -15,6 +16,7 @@ export function TableView({
   selected: string | null;
   onSelect: (id: string | null) => void;
   pitch: number;
+  zoom: number;
 }) {
   const ref = useRef<HTMLDivElement>(null),
     scene = useRef<TableScene | null>(null),
@@ -40,7 +42,7 @@ export function TableView({
     scene.current?.update(snapshot);
   }, [snapshot]);
   useEffect(() => scene.current?.setSelection(selected), [selected]);
-  useEffect(() => scene.current?.setView(pitch), [pitch]);
+  useEffect(() => scene.current?.setView(pitch, zoom), [pitch, zoom]);
   return (
     <div className="table-canvas" ref={ref}>
       {error && (

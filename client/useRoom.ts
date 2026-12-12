@@ -47,8 +47,9 @@ export function useRoom() {
     [recentCode, setRecentCode] = useState("");
   const latest = useRef<Snapshot | null>(null);
   const results = useRef(new Map<string, (ok: boolean) => void>());
+  const [initialSeat] = useState(readSaved);
   const socket = useRef<WebSocket | null>(null),
-    saved = useRef<Saved | null>(readSaved()),
+    saved = useRef<Saved | null>(initialSeat),
     auth = useRef<Auth | null>(null),
     pending = useRef(new Map<string, Command>()),
     attempt = useRef(0),
@@ -164,12 +165,12 @@ export function useRoom() {
         if (s.commitment && s.roundId) {
           try {
             const key = `oujian.receipt.${s.roundId}`;
-            const previous = JSON.parse(localStorage.getItem(key) || "null");
-            if (previous || s.phase === "committed")
-              localStorage.setItem(
-                key,
-                JSON.stringify(observeReceipt(previous, s)),
-              );
+            const savedReceipt = localStorage.getItem(key);
+            const previous = JSON.parse(savedReceipt || "null");
+            if (previous || s.phase === "committed") {
+              const updated = JSON.stringify(observeReceipt(previous, s));
+              if (savedReceipt !== updated) localStorage.setItem(key, updated);
+            }
           } catch (e) {
             setError(e instanceof Error ? e.message : "无法保存牌墙承诺");
             auth.current = null;

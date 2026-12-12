@@ -1,5 +1,20 @@
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
+    person: (
+      <>
+        <circle cx="12" cy="7" r="4" />
+        <path d="M3 21a9 8 0 0 1 18 0" />
+      </>
+    ),
+    tiles: (
+      <>
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <path d="M3 14h18M3 17h18" />
+      </>
+    ),
+    full: <path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" />,
+    exit: <path d="M14 3H4v18h10M10 12h12m-5-5 5 5-5 5" />,
+    back: <path d="M20 12H4m6-6-6 6 6 6" />,
     invite: (
       <>
         <path d="M15 8a3 3 0 1 0-6 0 3 3 0 0 0 6 0ZM4 20a8 8 0 0 1 12-7M19 14v6m-3-3h6" />
@@ -12,7 +27,8 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
     ),
     view: (
       <>
-        <path d="m12 3 9 5v9l-9 5-9-5V8l9-5ZM3 8l9 5 9-5M12 13v9" />
+        <path d="M1 12Q12 -4 23 12Q12 28 1 12Z" />
+        <circle cx="12" cy="12" r="3.5" />
       </>
     ),
     shield: (

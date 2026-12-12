@@ -1,4 +1,12 @@
 import type { HandTile } from "./protocol.js";
+// Offsetting each bank gives the wall four clear corners. Keep the logical
+// rack at z=8 and allow for the tilted face on the viewer's side only.
+export const WALL_SCALE = 0.86,
+  WALL_Z = 7.01,
+  NEAR_RACK = 8.15;
+export const wallStackX = (index: number) => (index - 7.5) * 0.742 - 0.33;
+export const rackIndex = (first: number, length: number, x: number) =>
+  Math.max(0, Math.min(length - 1, Math.round((x - first) / 0.94)));
 /** A player's upright hand and face-up melds share the space outside their wall. */
 export function tableRow(count: number, meldSizes: readonly number[] = []) {
   const handWidth = count ? 0.85 + (count - 1) * 0.94 : 0;
@@ -38,10 +46,7 @@ export function reorderHand(
   const index = hand.findIndex((t) => t.id === id);
   if (index < 0) throw Error("这张牌不在手中");
   const first = tableRow(hand.length, meldSizes).hand[0];
-  const target = Math.max(
-    0,
-    Math.min(hand.length - 1, Math.round((x - first) / 0.94)),
-  );
+  const target = rackIndex(first, hand.length, x);
   const [tile] = hand.splice(index, 1);
   hand.splice(target, 0, tile);
   rowLayout(hand, meldSizes);

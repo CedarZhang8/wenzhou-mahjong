@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { verifyAudit } from "../../shared/audit";
 import type { Snapshot } from "../../shared/protocol";
 import { Icon } from "./Icon";
-export function AuditPanel({
+export default function AuditPanel({
   snapshot,
   onClose,
 }: {

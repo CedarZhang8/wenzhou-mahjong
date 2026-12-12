@@ -1,4 +1,5 @@
 import { useState } from "react";
+import logo from "../art/logo.webp";
 import { Icon } from "./Icon";
 export function Lobby({
   onEnter,
@@ -21,23 +22,28 @@ export function Lobby({
   return (
     <div className="lobby-shade">
       <section className="lobby-panel" aria-label="进入牌桌">
-        <h1>瓯间 · 温州麻将</h1>
+        <h1>
+          <img src={logo} alt="瓯间 · 温州麻将" fetchPriority="high" />
+        </h1>
         <form
           onSubmit={(e) => {
             e.preventDefault();
             onEnter(name.trim(), capacity, tab === "join" ? code : undefined);
           }}
         >
-          <label htmlFor="nickname">你的称呼</label>
-          <input
-            id="nickname"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={14}
-            placeholder="朋友怎么称呼你"
-            autoComplete="nickname"
-            required
-          />
+          <div className="name-field">
+            <Icon name="person" size={26} />
+            <input
+              id="nickname"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={14}
+              aria-label="你的称呼"
+              placeholder="你的称呼"
+              autoComplete="nickname"
+              required
+            />
+          </div>
           <div className="tabs" role="tablist" aria-label="进入方式">
             <button
               type="button"
@@ -58,7 +64,6 @@ export function Lobby({
           </div>
           {tab === "create" ? (
             <div className="capacity">
-              <span>这一桌几个人</span>
               <div>
                 {([3, 4] as const).map((n) => (
                   <button
@@ -74,9 +79,9 @@ export function Lobby({
             </div>
           ) : (
             <div className="code-input">
-              <label htmlFor="join-code">房间码</label>
               <input
                 id="join-code"
+                aria-label="房间码"
                 inputMode="numeric"
                 pattern="[0-9]{6}"
                 maxLength={6}
@@ -100,7 +105,7 @@ export function Lobby({
               : tab === "create"
                 ? "创建房间"
                 : "加入房间"}
-            <Icon name="arrow" />
+            <Icon name="arrow" size={28} />
           </button>
         </form>
         {recentCode && (

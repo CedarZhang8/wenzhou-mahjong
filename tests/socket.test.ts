@@ -89,10 +89,11 @@ test("real websocket create/join/private deal/move/reconnect; strict messages an
     const hand0 = views[0].snapshot.hand[0];
     assert.ok(!JSON.stringify(views[1]).includes(hand0.id));
     a.send({ type: "moveHand", tileId: hand0.id, x: 2, z: 8, angle: 0.2 });
-    await a.until(
+    const reordered = await a.until(
       (m) =>
         m.type === "snapshot" &&
-        m.snapshot.hand.some((t: any) => t.id === hand0.id && t.z === 8),
+        m.snapshot.version > views[0].snapshot.version &&
+        m.snapshot.hand.findIndex((t: any) => t.id === hand0.id) > 0,
     );
     a.send({ type: "moveHand", tileId: hand0.id, x: Infinity, z: 8, angle: 0 });
     await a.until((m) => m.type === "error");
@@ -105,6 +106,15 @@ test("real websocket create/join/private deal/move/reconnect; strict messages an
       restored.snapshot.hand.find((t: any) => t.id === hand0.id).z,
       8,
     );
+    assert.deepEqual(restored.snapshot.hand, reordered.snapshot.hand);
+    for (const peer of clients.slice(1, 3)) {
+      assert.ok(
+        !peer.messages.some(
+          (m) => m.snapshot?.version === reordered.snapshot.version,
+        ),
+        "private order should not trigger other players' snapshots",
+      );
+    }
     assert.equal(restored.snapshot.commitment, committed.snapshot.commitment);
   } finally {
     clients.forEach((c) => c.ws.terminate());

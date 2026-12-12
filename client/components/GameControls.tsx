@@ -1,5 +1,5 @@
 import type { Snapshot } from "../../shared/protocol";
-import { tileAsset, tileName } from "../tiles";
+import { tileAsset, tileName } from "../tile-names";
 export function GameControls({
   s,
   enabled,
@@ -116,6 +116,38 @@ export function GameControls({
 export function GameStatus({ s }: { s: Snapshot }) {
   const g = s.game;
   if (!g) return null;
+  return (
+    <div className="match-status">
+      {s.roundNumber ? (
+        <>
+          <span>第 {g.circle} 圈</span>
+          <span>第 {s.roundNumber} 局</span>
+        </>
+      ) : (
+        <span>{s.capacity} 人桌</span>
+      )}
+      {g.wild && (
+        <>
+          <span>
+            余牌 <b>{s.remaining}</b>
+          </span>
+          <span className="base">底 {g.base}</span>
+          <aside
+            className="wild-card"
+            aria-label="财神"
+            title={`白板代原牌 · 翻财 ${g.luckyDice?.join(" + ")}`}
+          >
+            财神 <img src={tileAsset(g.wild)} alt={tileName(g.wild)} />
+          </aside>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function ActionFeed({ s }: { s: Snapshot }) {
+  const g = s.game;
+  if (!g) return null;
   const motions: Record<string, string> = {
     deal: "发牌完成",
     draw: "摸了一张牌",
@@ -128,19 +160,6 @@ export function GameStatus({ s }: { s: Snapshot }) {
   const latest = g.motions.slice(-1);
   return (
     <>
-      {g.wild && (
-        <aside className="wild-card" aria-label="财神">
-          <img src={tileAsset(g.wild)} alt={tileName(g.wild)} />
-          <div>
-            <strong>财神 · {tileName(g.wild)}</strong>
-            <small>白板代原牌 · 底 {g.base}</small>
-            <small className="lucky-detail">
-              翻财 {g.luckyDice?.join(" + ")} · 尾数第{" "}
-              {(g.luckyDice?.[0] ?? 0) + (g.luckyDice?.[1] ?? 0)} 叠
-            </small>
-          </div>
-        </aside>
-      )}
       {latest.length > 0 && (
         <div className="action-feed" aria-live="polite" aria-label="牌桌动态">
           {latest.map((m) => (

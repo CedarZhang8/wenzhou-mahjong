@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
 import * as THREE from "three";
+import { NEAR_RACK } from "../shared/hand-row";
+import { frameTable } from "../client/camera";
 import type { Snapshot } from "../shared/protocol";
 // Preserve CSS geometry and pointer coordinates; CI has no hardware GPU.
 const deviceScaleFactor = process.env.CI ? 0.5 : 1;
@@ -15,14 +17,8 @@ function project(
     0.1,
     150,
   );
-  camera.position.set(
-    0,
-    Math.sin((33 * Math.PI) / 180) * 20.4,
-    0.8 + Math.cos((33 * Math.PI) / 180) * 20.4,
-  );
-  camera.lookAt(0, 0, 0.8);
-  camera.updateMatrixWorld();
-  const p = new THREE.Vector3(x, y, z).project(camera);
+  frameTable(camera, box.width, box.height, 33, 98);
+  const p = new THREE.Vector3(x, y, z === 8 ? NEAR_RACK : z).project(camera);
   return {
     x: box.x + ((p.x + 1) * box.width) / 2,
     y: box.y + ((1 - p.y) * box.height) / 2,
@@ -48,6 +44,7 @@ for (const capacity of [3, 4] as const)
     const pages = await Promise.all(contexts.map((c) => c.newPage()));
     const states: Snapshot[] = [];
     const errors: string[] = [];
+    const handMoves = Array<number>(capacity).fill(0);
     const pending = Array.from({ length: capacity }, () => new Set<string>());
     for (const [i, p] of pages.entries()) {
       await p.addInitScript(() => {
@@ -65,6 +62,7 @@ for (const capacity of [3, 4] as const)
         ws.on("framesent", (frame) => {
           try {
             const m = JSON.parse(String(frame.payload));
+            if (m.type === "moveHand") handMoves[i]++;
             if (["moveHand", "movePublic", "discard"].includes(m.type))
               pending[i].add(m.requestId);
           } catch {}
@@ -82,6 +80,13 @@ for (const capacity of [3, 4] as const)
     try {
       await pages[0].goto("/");
       await pages[0].screenshot({ path: "artifacts/lobby.png" });
+      await expect(pages[0].locator("canvas")).toHaveCount(0);
+      if (capacity === 4 && !process.env.CI) {
+        await pages[0].setViewportSize({ width: 1672, height: 941 });
+        await pages[0].waitForLoadState("networkidle");
+        await pages[0].screenshot({ path: "artifacts/lobby-1672.png" });
+        await pages[0].setViewportSize({ width: 1440, height: 960 });
+      }
       await pages[0].getByLabel("你的称呼").fill("林间");
       await pages[0]
         .getByRole("button", { name: capacity === 3 ? "三人" : "四人" })
@@ -129,7 +134,11 @@ for (const capacity of [3, 4] as const)
       const commitment = states[0].commitment;
       expect(states.every((s) => s.commitment === commitment)).toBeTruthy();
       // Native pointer drag on an actual 3D tile; network snapshots are the observable server result.
-      await dealer.waitForTimeout(1000);
+      await dealer.locator("canvas").waitFor();
+      await expect(dealer.locator("canvas")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
       let box = (await dealer.locator("canvas").boundingBox())!;
       const original = { ...states[dealerIndex].hand[4] };
       let from = project(box, original.x, original.z),
@@ -143,6 +152,7 @@ for (const capacity of [3, 4] as const)
           states[dealerIndex].hand.findIndex((t) => t.id === original.id),
         )
         .toBe(7);
+      expect(handMoves[dealerIndex]).toBe(1);
       let lastLayout = "";
       await expect
         .poll(
@@ -161,7 +171,15 @@ for (const capacity of [3, 4] as const)
       expect(states[dealerIndex].hand).toEqual(arranged);
       expect(states[dealerIndex].commitment).toBe(commitment);
       // Two independent fingers move two separate hand tiles; a cancelled finger never discards.
-      await dealer.waitForTimeout(1100);
+      await dealer.locator("canvas").waitFor();
+      await expect(dealer.locator("canvas")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
+      await expect(pages[2].locator("canvas")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
       const ipad = pages[2],
         cdp = await contexts[2].newCDPSession(ipad);
       box = (await ipad.locator("canvas").boundingBox())!;
@@ -261,7 +279,11 @@ for (const capacity of [3, 4] as const)
       await expect(pages[0].getByLabel("牌桌动态")).toContainText("摸了一张牌");
       expect(states[0].commitment).toBe(commitment);
       await pages[0].setViewportSize({ width: 1536, height: 1024 });
-      await pages[0].waitForTimeout(500);
+      await expect(pages[0].locator("canvas")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
+      await pages[0].waitForTimeout(420);
       await pages[0].screenshot({ path: "artifacts/table-desktop.png" });
       await ipad.screenshot({ path: "artifacts/table-ipad.png" });
       for (const p of [pages[0], ipad])
@@ -274,8 +296,29 @@ for (const capacity of [3, 4] as const)
         const canvas = (await p.locator("canvas").boundingBox())!;
         for (const hud of await p.locator(".seat, .wild-card").all()) {
           const box = (await hud.boundingBox())!;
-          expect(box.y + box.height).toBeLessThanOrEqual(canvas.y);
+          expect(
+            box.y + box.height <= canvas.y + 0.5 ||
+              box.y >= canvas.y + canvas.height - 0.5,
+            "HUD must sit above or below the play surface",
+          ).toBe(true);
         }
+      }
+      if (capacity === 4 && !process.env.CI) {
+        for (const [width, height] of [
+          [1249, 693],
+          [1672, 941],
+          [844, 390],
+        ]) {
+          await pages[0].setViewportSize({ width, height });
+          await pages[0].waitForTimeout(400);
+          await pages[0].screenshot({ path: `artifacts/table-${width}.png` });
+          expect(
+            await pages[0].evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          ).toBeTruthy();
+        }
+        await pages[0].setViewportSize({ width: 1536, height: 1024 });
       }
       // Invite dialog remains usable and exposes a real room URL.
       await pages[0]
@@ -297,11 +340,13 @@ for (const capacity of [3, 4] as const)
       expect(states[0].myId).toBe(originalPlayer);
       await pages[0].getByRole("button", { name: "视角", exact: true }).click();
       await pages[0].getByLabel("俯仰角", { exact: false }).fill("55");
+      await pages[0].getByLabel("牌桌缩放").fill("83");
       await pages[0].reload();
       await pages[0].getByRole("button", { name: "视角", exact: true }).click();
       await expect(pages[0].getByLabel("俯仰角", { exact: false })).toHaveValue(
         "55",
       );
+      await expect(pages[0].getByLabel("牌桌缩放")).toHaveValue("83");
       expect(errors).toEqual([]);
     } finally {
       await Promise.all(contexts.map((c) => c.close()));
@@ -507,6 +552,11 @@ for (const scenario of ["claims", "win"] as const)
         .getByRole("button", { name: "掷骰开牌", exact: true })
         .click();
       await expect(pages[0].getByTestId("hand-count")).toHaveText("17 张");
+      if (!process.env.CI)
+        await expect(pages[0].locator("canvas")).toHaveAttribute(
+          "aria-busy",
+          "false",
+        );
       if (scenario === "win") {
         await pages[0].getByRole("button", { name: "胡", exact: true }).click();
         for (const p of pages)
@@ -522,6 +572,10 @@ for (const scenario of ["claims", "win"] as const)
         await pages[0]
           .getByRole("button", { name: "关闭校验", exact: true })
           .click();
+        await expect(pages[0].locator("canvas")).toHaveAttribute(
+          "aria-busy",
+          "false",
+        );
         await pages[0].screenshot({ path: "artifacts/settlement.png" });
       } else {
         const beforeCanvas = await pages[2].locator("canvas").boundingBox();
@@ -543,6 +597,13 @@ for (const scenario of ["claims", "win"] as const)
         expect(await pages[2].locator("canvas").boundingBox()).toEqual(
           beforeCanvas,
         );
+        if (!process.env.CI) {
+          await expect(pages[1].locator("canvas")).toHaveAttribute(
+            "aria-busy",
+            "false",
+          );
+          await pages[1].screenshot({ path: "artifacts/claim-choices.png" });
+        }
         // Keep the real 10-second deadline. Software rendering must not spend
         // that window on screenshots or sequential layout-stability waits.
         // Both visible controls receive native keyboard activation in parallel;
@@ -620,7 +681,7 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   const box = (await page.locator("canvas").last().boundingBox())!;
   await page.waitForTimeout(1100);
   const from = project(box, 0, 8),
-    to = project(box, 1.4, -0.6, 0.05);
+    to = project(box, 1.4, -0.6, 0.52);
   const drag = async () => {
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
@@ -637,6 +698,8 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
     .poll(() => page.evaluate(() => !!(window as any).testCommand))
     .toBe(true);
   const c = await page.evaluate(() => (window as any).testCommand);
+  expect(c.x).toBeCloseTo(1.4, 1);
+  expect(c.z).toBeCloseTo(-0.6, 1);
   for (const delay of [50, 300, 1100]) {
     await page.waitForTimeout(delay);
     expect(await position()).toEqual({ x: c.x, y: 0.28, z: c.z });
@@ -644,7 +707,7 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   // Rejection restores the original hand without mutating the authoritative snapshot.
   await page.evaluate(() => (window as any).testDone(false));
   await expect
-    .poll(async () => Math.abs((await position()).z - 8))
+    .poll(async () => Math.abs((await position()).z - NEAR_RACK))
     .toBeLessThan(0.01);
   await drag();
   await page.waitForTimeout(100);

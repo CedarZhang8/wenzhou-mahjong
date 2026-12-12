@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tableRow, reorderHand, rowLayout } from "../shared/hand-row.js";
+import {
+  WALL_SCALE,
+  WALL_Z,
+  wallStackX,
+  NEAR_RACK,
+  tableRow,
+  reorderHand,
+  rowLayout,
+} from "../shared/hand-row.js";
 import { resolveTiles, PUBLIC_BOUNDS } from "../server/physics.js";
 type Box = { x: number; z: number; w: number; h: number };
 const intersects = (a: Box, b: Box) =>
@@ -9,7 +17,12 @@ const intersects = (a: Box, b: Box) =>
 function boxes(count: number, sizes: number[], seat = 0) {
   const r = tableRow(count, sizes);
   return [
-    ...r.hand.map((x) => ({ x, z: 8, w: 0.85, h: 0.48 })),
+    ...r.hand.map((x) => ({
+      x,
+      z: seat === 0 ? NEAR_RACK : 8,
+      w: 0.85,
+      h: seat === 0 ? Math.hypot(1.14, 0.48) : 0.48,
+    })),
     ...r.melds.flatMap((xs) =>
       xs.map((x) => ({ x, z: 8, w: 0.85 * 0.69, h: 1.16 * 0.69 })),
     ),
@@ -22,8 +35,17 @@ test("up to five chow/pung/kong groups share one row without touching the wall o
   const wall: Box[] = [];
   for (let side = 0; side < 4; side++)
     for (let i = 0; i < 16; i++) {
-      let b = { x: (i - 7.5) * 0.86, z: 6.7, w: 0.85, h: 1.16 };
+      let b = {
+        x: wallStackX(i),
+        z: WALL_Z,
+        w: 0.85 * WALL_SCALE,
+        h: 1.14 * WALL_SCALE,
+      };
       for (let j = 0; j < side; j++) b = { x: -b.z, z: b.x, w: b.h, h: b.w };
+      assert.ok(
+        wall.every((other) => !intersects(other, b)),
+        "adjacent wall stacks overlap",
+      );
       wall.push(b);
     }
   for (let m = 0; m <= 5; m++)

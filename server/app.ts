@@ -43,7 +43,7 @@ export async function createApp(options: {
     }
     if (url.pathname === "/api/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, version: "0.2.1" }));
+      res.end(JSON.stringify({ ok: true, version: "0.3.0" }));
       return;
     }
     if (url.pathname.startsWith("/api/audit/")) {
@@ -89,6 +89,7 @@ export async function createApp(options: {
         ".css": "text/css",
         ".svg": "image/svg+xml",
         ".png": "image/png",
+        ".webp": "image/webp",
         ".ico": "image/x-icon",
         ".json": "application/json",
         ".woff2": "font/woff2",
@@ -97,6 +98,10 @@ export async function createApp(options: {
         "Content-Security-Policy",
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'",
       );
+      if (/^\/assets\/[\w.-]+-[\w-]{8,}\.\w+$/.test(pathname))
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      else if (/^\/tiles\/\w+\.svg$/.test(pathname))
+        res.setHeader("Cache-Control", "public, max-age=86400");
       res.writeHead(200, {
         "Content-Type": types[extname(path)] ?? "application/octet-stream",
       });
@@ -144,10 +149,11 @@ export async function createApp(options: {
       p.socket.send(JSON.stringify(m));
     }
   };
-  service.onChange = (roomId) => {
+  service.onChange = (roomId, onlyPlayer) => {
     for (const peer of peers.values())
       if (
         peer.session?.roomId === roomId &&
+        (!onlyPlayer || peer.session.playerId === onlyPlayer) &&
         service.active(peer.session, peer.id)
       )
         send(peer, { type: "snapshot", snapshot: service.view(peer.session) });
