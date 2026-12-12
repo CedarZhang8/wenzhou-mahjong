@@ -27,6 +27,8 @@ test("fingertips keep contact throughout a turn without crossing the shell", () 
     p = new Vector3();
   const { rest, position } = skin.geometry.attributes;
   let checked = 0;
+  const tips = Array.from({ length: 10 }, () => new Vector3());
+  const thumbFlexion = new Map<number, number[]>();
   const hold = (
     pivot: Vector3,
     side: number,
@@ -67,6 +69,17 @@ test("fingertips keep contact throughout a turn without crossing the shell", () 
       minimum[2] < 0.025 && Math.min(...minimum.slice(0, 2)) < 0.025,
       "side " + side + " t " + t + " gap " + minimum,
     );
+    if ((side === 0 || side === 2) && t <= 0.705) {
+      // Measure the last segment relative to the palm. Turning the
+      // wrist with the whole object cannot satisfy this check.
+      skin.fingerSegments(hand, tips);
+      const flexion = tips[9]
+        .sub(tips[8])
+        .transformDirection(new Matrix4().copy(hand.matrix).invert()).y;
+      const angles = thumbFlexion.get(side) ?? [];
+      angles.push(flexion);
+      thumbFlexion.set(side, angles);
+    }
     checked++;
   };
   for (const [side, draw, source, destination, from, to] of [
@@ -113,6 +126,13 @@ test("fingertips keep contact throughout a turn without crossing the shell", () 
         action.advance(duration * t);
   }
   assert.equal(checked, 58);
+  for (const side of [0, 2]) {
+    const angles = thumbFlexion.get(side)!;
+    assert.ok(
+      Math.max(...angles) - Math.min(...angles) > 0.18,
+      "fixed thumb on seat " + side,
+    );
+  }
 });
 
 test("the thumb lifts clear of the preceding upright tile during left- and right-hand draws", () => {

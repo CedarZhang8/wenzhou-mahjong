@@ -12,6 +12,23 @@ const shots = {
   window: { duration: 4.4 },
   lobby: { duration: 4.4 },
   view: { initial: "after23", duration: 3.75 },
+  // Keep one client, one animation clock and one wall across the cuts.
+  // The four snapshots are the same moves used in the public preview.
+  sequence: {
+    initial: "after24",
+    duration: 15,
+    steps: [
+      [0.24, "after25"],
+      [0.47, "play26"],
+      [0.585, "after26"],
+      [0.72, "after27"],
+    ],
+    cameras: [
+      [0, 25, 75, -7],
+      [0.455, 68, 97, 0],
+      [0.694, 33, 98, 0],
+    ],
+  },
   discard: {
     initial: "after24",
     duration: 4.2,
@@ -306,10 +323,14 @@ async function render(shot) {
       const updates = (config.steps || [])
         .filter(([part]) => frame === Math.floor(frames * part))
         .map(([, id]) => id);
+      const change = config.cameras?.find(
+        ([part]) => frame === Math.floor(frames * part),
+      );
       const info = await page.evaluate(
         async ({
           frame,
           frames,
+          change,
           shot,
           pitch,
           zoom,
@@ -340,7 +361,8 @@ async function render(shot) {
             return null;
           }
           const s = window.scene;
-          if (shot === "view") {
+          if (change) s.setView(change[1], change[2], change[3]);
+          else if (shot === "view") {
             const progress = frame / Math.max(1, frames - 1);
             // Replay a sequence of short camera adjustments at the same
             // controls exposed by the table, with a pause to examine the wall.
@@ -380,7 +402,18 @@ async function render(shot) {
           }
           return { calls, triangles };
         },
-        { frame, frames, shot, pitch, zoom, yaw, t, updates, upload: direct },
+        {
+          frame,
+          frames,
+          shot,
+          pitch,
+          zoom,
+          yaw,
+          change,
+          t,
+          updates,
+          upload: direct,
+        },
       );
       if (direct && ((frame + 1) % batchSize === 0 || frame === frames - 1)) {
         await drainFrames(page, film, (frame % batchSize) + 1);

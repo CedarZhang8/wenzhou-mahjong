@@ -340,6 +340,49 @@ test("a folded arm stays by the chest while the wrist leaves the lap", () => {
   sleeve.geometry.dispose();
 });
 
+test("sleeve shadows reuse the visible positions without displacing a joint", () => {
+  const detailed = new Sleeve(),
+    shadow = new Sleeve();
+  const first = new Posture().sleeve,
+    second = new Posture().sleeve;
+  const a = new Vector3(),
+    b = new Vector3();
+  const subset = new Set(shadow.shadow.index!.array);
+  assert.ok(
+    subset.size > 0 &&
+      shadow.shadow.index!.count < detailed.geometry.index!.count / 3,
+  );
+  assert.equal(
+    shadow.geometry.attributes.position,
+    shadow.shadow.attributes.position,
+  );
+  for (let i = 0; i <= 6; i++) {
+    const t = i / 6;
+    const args = [
+      new Vector3(3, 0.5 + Math.sin(3 * t) * 3, -12 + 13 * t),
+      new Vector3(0.1, 0.35, -0.94).normalize(),
+      new Vector3(3.8, 4.7, -14.8),
+      new Vector3(0.53, -1, -0.64),
+      1,
+      2,
+    ] as const;
+    detailed.fit(...args, first);
+    shadow.fit(...args, second, true);
+    for (const j of subset) {
+      a.fromBufferAttribute(detailed.geometry.attributes.position, j);
+      b.fromBufferAttribute(shadow.shadow.attributes.position, j);
+      assert.ok(a.equals(b));
+    }
+    assert.deepEqual(first, second);
+  }
+  assert.equal(shadow.geometry.attributes.uv.version, 0);
+  assert.equal(shadow.geometry.attributes.normal, undefined);
+  for (const mesh of [detailed, shadow]) {
+    mesh.geometry.dispose();
+    mesh.shadow.dispose();
+  }
+});
+
 test("the transported sleeve seam is orthonormal from the shoulder to a lifting wrist", () => {
   const rig = new Posture(),
     arm = new Sleeve(),
@@ -360,9 +403,10 @@ test("the transported sleeve seam is orthonormal from the shoulder to a lifting 
           1.63 + Math.sin(reach * 3.142),
           -14 + 11.1 * reach,
         );
+        const through = local(0.12, 0.19, -0.9).normalize();
         arm.fit(
           wrist,
-          local(0.12, 0.19, -0.9).normalize(),
+          through,
           shoulder,
           local(0.53, -1, -0.64),
           1,
@@ -371,6 +415,14 @@ test("the transported sleeve seam is orthonormal from the shoulder to a lifting 
         );
         assert.ok(unit(rig.sleeve[0]).distanceTo(shoulder) < 1e-5);
         assert.ok(unit(rig.sleeve[45]).distanceTo(wrist) < 0.19);
+        const cuff = unit(rig.sleeve[42]).sub(unit(rig.sleeve[45]));
+        assert.ok(cuff.length() > 0.42 && cuff.angleTo(through) < 0.12);
+        // The hand extends under the sleeve. Check that the opening
+        // still surrounds the wrist after the knit is scaled for seat 3.
+        assert.ok(rig.sleeve[45].w * (seat === 3 ? 0.87 : 1) > 0.778);
+        assert.ok(
+          Math.abs(rig.sleeve[46].w) + Math.abs(rig.sleeve[47].w) < 0.01,
+        );
         for (let i = 0; i < 48; i += 3) {
           const a = unit(rig.sleeve[i + 1]),
             b = unit(rig.sleeve[i + 2]);

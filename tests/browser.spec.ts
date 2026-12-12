@@ -109,17 +109,16 @@ for (const capacity of [3, 4] as const)
           .getByRole("button", { name: "加入房间", exact: true })
           .click();
       }
-      for (const p of pages) {
-        await expect(
-          p.getByRole("button", { name: "准备", exact: true }),
-        ).toBeVisible();
-        await p.getByRole("button", { name: "准备", exact: true }).click();
-      }
-      for (const p of pages) {
-        await expect(
-          p.getByRole("button", { name: "掷骰换座", exact: true }),
-        ).toBeVisible();
-        await p.getByRole("button", { name: "掷骰换座", exact: true }).click();
+      // Each seat can ready and roll independently. Drive them in
+      // parallel within a phase, with a barrier before the next phase.
+      for (const name of ["准备", "掷骰换座"]) {
+        await Promise.all(
+          pages.map(async (p) => {
+            const control = p.getByRole("button", { name, exact: true });
+            await expect(control).toBeVisible();
+            await control.click();
+          }),
+        );
       }
       for (const p of pages)
         await expect(p.getByTestId("commitment-status")).toBeVisible();
@@ -289,10 +288,12 @@ for (const capacity of [3, 4] as const)
           .toBeTruthy();
       expect(states[0].publicTiles).toEqual(states[1].publicTiles);
       expect(states[1].publicTiles).toEqual(states[2].publicTiles);
-      for (const p of pages) {
-        const pass = p.getByRole("button", { name: "过", exact: true });
-        if (await pass.isVisible()) await pass.click();
-      }
+      await Promise.all(
+        pages.map(async (p) => {
+          const pass = p.getByRole("button", { name: "过", exact: true });
+          if (await pass.isVisible()) await pass.click();
+        }),
+      );
       await expect
         .poll(() => states[0].remaining)
         .toBe(128 - capacity * 16 - 2);
@@ -630,11 +631,14 @@ for (const scenario of ["claims", "win"] as const)
         .getByRole("button", { name: "掷骰开牌", exact: true })
         .click();
       await expect(pages[0].getByTestId("hand-count")).toHaveText("17 张");
-      if (!process.env.CI)
-        await expect(pages[0].locator("canvas")).toHaveAttribute(
-          "aria-busy",
-          "false",
-        );
+      // Start the timed offer with the deal visible on every seat.
+      // Let each browser finish its own initial GPU upload before
+      // starting the real 10-second response window.
+      await Promise.all(
+        pages.map((p) =>
+          expect(p.locator("canvas")).toHaveAttribute("aria-busy", "false"),
+        ),
+      );
       if (scenario === "win") {
         await pages[0].getByRole("button", { name: "胡", exact: true }).click();
         for (const p of pages)
@@ -666,12 +670,10 @@ for (const scenario of ["claims", "win"] as const)
         await pages[0]
           .getByRole("button", { name: "打出", exact: true })
           .click();
-        await expect(
-          pages[1].getByRole("button", { name: /^吃 / }),
-        ).toHaveCount(2);
-        await expect(
-          pages[2].getByRole("button", { name: /^碰 / }),
-        ).toBeVisible();
+        await Promise.all([
+          expect(pages[1].getByRole("button", { name: /^吃 / })).toHaveCount(2),
+          expect(pages[2].getByRole("button", { name: /^碰 / })).toBeVisible(),
+        ]);
         expect(await pages[2].locator("canvas").boundingBox()).toEqual(
           beforeCanvas,
         );

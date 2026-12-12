@@ -243,6 +243,20 @@ export class Posture {
         back.y += lean.y * 0.099 * transfer;
         back.z += lean.y * 0.026 * transfer;
         back.w += 0.184 * MathUtils.clamp(across, -6, 6) * transfer;
+        if (s > 0) {
+          // Moving a tile a short way off the rack involves the shoulder
+          // blade even when the wrist never crosses the table centre.
+          const carry = MathUtils.smoothstep(depth, 6.2, 11.6);
+          const reach = MathUtils.smoothstep(lean.w, 0.008, 0.221);
+          const weight =
+            (0.48 * carry + 0.52) * reach * lifting * (1 - transfer);
+          back.x += 0.121 * weight;
+          back.y += 0.113 * lean.y * weight;
+          back.z += 0.046 * lean.y * weight;
+          back.w += 0.073 * across * weight;
+          this.ribs[i].y += 0.56 * weight;
+          this.ribs[i].w -= lean.y * 0.453 * weight;
+        }
       }
       if (s < 0) {
         // A player with a drink at the lips stays more upright. Release

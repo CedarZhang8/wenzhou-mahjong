@@ -154,10 +154,14 @@ export class Optics {
   private lastSide = -1;
   private guests: ReturnType<typeof makeGuests>;
   private textures: T.Texture[];
-  constructor(scene: T.Scene, loaded: () => void) {
+  constructor(
+    scene: T.Scene,
+    loaded: () => void,
+    private readonly software = false,
+  ) {
     const small = matchMedia("(pointer:coarse)").matches;
-    this.light = new Daylight(small ? 768 : 1024);
-    this.standardSamples = small ? 2 : 4;
+    this.light = new Daylight(software ? 384 : small ? 768 : 1024);
+    this.standardSamples = software ? 0 : small ? 2 : 4;
     this.buffer = new T.WebGLRenderTarget(1, 1, {
       samples: this.standardSamples,
     });
@@ -205,7 +209,7 @@ export class Optics {
           noiseSeed: { value: 0 },
           swipe: { value: new T.Vector4() },
           exposureTime: { value: 0 },
-          economy: { value: false },
+          economy: { value: software },
         },
         vertexShader: lensVS,
         fragmentShader: lensFS,
@@ -216,7 +220,7 @@ export class Optics {
     this.output.frustumCulled = false;
   }
   setEconomy(enabled: boolean) {
-    this.output.material.uniforms.economy.value = enabled;
+    this.output.material.uniforms.economy.value = enabled || this.software;
     const samples = enabled ? 0 : this.standardSamples;
     if (this.buffer.samples !== samples) {
       // Changing the MSAA attachment requires a new framebuffer, even

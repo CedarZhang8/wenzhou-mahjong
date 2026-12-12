@@ -252,12 +252,21 @@ type Vertex = (
 export function teacup(first: number, tri: number[], vertex: Vertex) {
   const sections = [
     [0.002, -1.442],
-    [0.571, -1.476],
-    [0.602, -1.545],
-    [0.683, -1.545],
-    [0.724, -1.472],
-    [0.771, -1.384],
-    [0.84, -1.241],
+    // Recess the bottom inside a ceramic foot. The narrow contact
+    // patch stays at the same height when the cup is put down.
+    [0.516, -1.446],
+    [0.562, -1.462],
+    [0.584, -1.49],
+    [0.593, -1.534],
+    [0.608, -1.545],
+    [0.677, -1.545],
+    [0.694, -1.537],
+    [0.703, -1.508],
+    [0.717, -1.476],
+    [0.753, -1.431],
+    [0.797, -1.369],
+    [0.841, -1.281],
+    [0.869, -1.2],
     [radius(-1.126), -1.126],
     [radius(-0.81), -0.81],
     [radius(-0.46), -0.46],

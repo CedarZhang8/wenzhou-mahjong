@@ -19,6 +19,7 @@ node tools/capture/run.mjs lobby window view discard draw deal
 | `lobby` | 带输入框的开房页 |
 | `window` | 隐藏表单，检查整段窗边画面 |
 | `view` | 缓慢改变俯仰和水平转角 |
+| `sequence` | 在同一个客户端里连续录制 15 秒。按全桌、俯视、近桌的顺序切换镜头，接续三次出牌和三次摸牌。 |
 | `discard` | 侧面出牌、对面摸牌 |
 | `draw` | 右侧出牌、自己摸牌 |
 | `deal` | 掷骰及发牌 |

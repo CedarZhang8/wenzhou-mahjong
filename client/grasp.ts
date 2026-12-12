@@ -24,6 +24,8 @@ export function positionHand(
 }
 const roots = [0.36, 0.33, 0.303, 0.216, -0.021];
 const pads = [0.808, 0.877, 0.784, 0.546, 0.389];
+const fingertipAxis = v(1, 0, 0);
+const thumbAxis = v(0.57, 0.035, 0.82).normalize();
 const lateral = [-0.184, 0.215, 0.0, 0.0, -0.061];
 // A 0.06 bevel is the significant part of the clearance where the
 // grip rolls over the edge. A box would catch on the corner mid-turn.
@@ -71,6 +73,11 @@ export class Fingers {
   private thenar: Float32Array;
   private centers = Array.from({ length: 5 }, () => [v(), v()]);
   private pads = Array.from({ length: 5 }, () => v());
+  private knuckles = Array.from({ length: 5 }, () => ({
+    rotation: new T.Matrix3(),
+    pad: v(),
+  }));
+  private rollMatrix = new T.Matrix4();
   // The distal segment of each finger casts a short contact shadow on
   // neighbouring tile faces. Sample the same skin that is displayed.
   private rings = Array.from({ length: 10 }, () => [] as number[]);
@@ -494,6 +501,50 @@ export class Fingers {
     }
     const a = this.position.array,
       b = this.normal.array;
+    // A pinch fixes points on the tile, not the direction of each
+    // phalanx. Roll the last joints about the moving pad centres as
+    // the thumb crosses the bevel and the middle finger takes weight.
+    // Compute three small rotations per pose and use the same ones
+    // for the surface normals before the contact solve.
+    const rolling = !!piece && ease > 0;
+    const load = phase(0.21, 0.33, 0.397, 0.49);
+    const transfer = phase(0.366, 0.489, 0.54, 0.65);
+    const brace = phase(0.519, 0.617, 0.688, 0.772);
+    if (rolling) {
+      const angles = inspect
+        ? [
+            0.137 * load - 0.242 * pivot + 0.181 * place - 0.132 * guide,
+            -0.205 * load + 0.199 * roll - 0.11 * place,
+            -0.19 * load + 0.259 * pivot - 0.206 * place + 0.096 * guide,
+          ]
+        : drop
+          ? [
+              -0.183 * load + 0.113 * transfer - 0.286 * brace,
+              0.069 * load - 0.246 * transfer + 0.171 * brace,
+              0.237 * load - 0.154 * transfer + 0.269 * brace,
+            ]
+          : [
+              -0.196 * load + 0.151 * transfer - 0.323 * brace,
+              0.125 * load - 0.293 * transfer + 0.16 * brace,
+              0.246 * load - 0.202 * transfer + 0.234 * brace,
+            ];
+      for (const d of [0, 1, 4]) {
+        const [open, closed] = this.centers[d];
+        const { pad, rotation } = this.knuckles[d];
+        pad
+          .copy(open)
+          .lerp(closed, curl[d])
+          .add(this.pads[d])
+          .multiplyScalar(32767);
+        const angle = angles[d === 4 ? 2 : d] * ease;
+        rotation.setFromMatrix4(
+          this.rollMatrix.makeRotationAxis(
+            d === 4 ? thumbAxis : fingertipAxis,
+            angle,
+          ),
+        );
+      }
+    }
     const oppose =
       ((0.003 + 0.017 * curl[4] + 0.009 * pivot - 0.007 * roll + 0.005 * flex) *
         32767) /
@@ -527,14 +578,45 @@ export class Fingers {
       a[i] += length * v.x;
       a[i + 1] += length * v.y;
       a[i + 2] += length * v.z;
+      if (rolling && (d < 2 || d === 4) && weight > 0.069) {
+        const { pad, rotation } = this.knuckles[d];
+        const influence = T.MathUtils.smoothstep(weight, 0.069, 0.732);
+        const pt = this.joint
+          .fromArray(a, i)
+          .sub(pad)
+          .applyMatrix3(rotation)
+          .add(pad);
+        const normal = this.surface.fromArray(b, i).applyMatrix3(rotation);
+        a[i] += influence * (pt.x - a[i]);
+        a[i + 1] += influence * (pt.y - a[i + 1]);
+        a[i + 2] += influence * (pt.z - a[i + 2]);
+        b[i] = T.MathUtils.clamp(
+          b[i] + influence * (normal.x - b[i]),
+          -127,
+          127,
+        );
+        b[i + 1] = T.MathUtils.clamp(
+          b[i + 1] + influence * (normal.y - b[i + 1]),
+          -127,
+          127,
+        );
+        b[i + 2] = T.MathUtils.clamp(
+          b[i + 2] + influence * (normal.z - b[i + 2]),
+          -127,
+          127,
+        );
+      }
     }
     if (piece && ease > 0)
       this.contact(
         ease,
         inspect
-          ? 0.012 + 0.035 * phase(0.683, 0.749, 0.785, 0.831)
+          ? 0.012 +
+              0.023 * load +
+              0.018 * pivot +
+              0.046 * phase(0.683, 0.749, 0.785, 0.831)
           : turn
-            ? 0.017 + 0.019 * phase(0.321, 0.398, 0.593, 0.747)
+            ? 0.017 + 0.019 * phase(0.321, 0.398, 0.593, 0.747) + 0.017 * brace
             : 0.019,
       );
     if (

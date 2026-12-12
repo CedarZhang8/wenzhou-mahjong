@@ -165,7 +165,7 @@ void main(){
  // surface reflection. Contact brightens the compressed nail bed.
  float forward=pow(max(.0,dot(v,-incoming(w))),3.);
  float rim=pow(1.-abs(dot(v,N)),2.);
- rgb+=vec3(.133,.046,.025)*forward*rim;
+ rgb+=vec3(.102,.052,.036)*forward*rim;
  rgb+=vec3(.027,.019,.015)*strain*enamelCover;
  rgb+=lacquer(w,N,v,mix(.491,.215,enamelCover),ao,window)*(.429+.763*enamelCover);
  vec3 tileSpace=(palmTile*vec4(w,1.)).xyz;
@@ -224,7 +224,9 @@ void main(){
 }`;
 
 const yarn = [0x574a41, 0x323c50, 0x393a40, 0xc9c3c4];
-const tones = [0xded5c9, 0xdbcac7, 0xc7c4bc, 0xf7f4f2];
+// Account for the stronger window light on the back of a reaching
+// hand. The three seated faces are mostly in the reflected light.
+const tones = [0xdad3cd, 0xb5b0b8, 0xb6bacc, 0xcbd3d5];
 // The same scan is used for collision, with differences in pigmentation
 // and skin texture fixed to the corresponding seat's bind coordinates.
 const details = [
@@ -239,6 +241,7 @@ export class Hands {
   private readonly mesh = new T.Mesh<T.BufferGeometry, T.ShaderMaterial>();
   private readonly cuff = new Sleeve();
   private readonly sleeve = new T.Mesh<T.BufferGeometry, T.ShaderMaterial>();
+  private readonly caster: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
   readonly skin: T.Texture;
   private fingers?: Fingers;
   private disposed = false;
@@ -274,10 +277,12 @@ export class Hands {
       },
     });
     this.sleeve.geometry = this.cuff.geometry;
-    for (const m of [this.mesh, this.sleeve]) {
+    this.caster = new T.Mesh(this.cuff.shadow, this.sleeve.material);
+    this.caster.layers.set(1);
+    this.mesh.layers.enable(1);
+    for (const m of [this.mesh, this.sleeve, this.caster]) {
       m.visible = false;
       m.frustumCulled = false;
-      m.layers.enable(1);
       scene.add(m);
     }
   }
@@ -337,7 +342,7 @@ export class Hands {
   private active = 0;
   hide() {
     this.light.uniforms.grasping.value = false;
-    this.mesh.visible = this.sleeve.visible = false;
+    this.mesh.visible = this.sleeve.visible = this.caster.visible = false;
     this.side = -1;
     this.lean.set(0, 0, 0, 0);
   }
@@ -384,7 +389,10 @@ export class Hands {
     m.material.uniforms.features.value.copy(details[side]);
     this.sleeve.material.uniforms.tint.value.setHex(yarn[side]);
     this.sleeve.material.uniforms.knit.value = side === 3;
-    this.sleeve.visible = this.mesh.visible = active > 0.035;
+    this.caster.visible =
+      this.sleeve.visible =
+      this.mesh.visible =
+        active > 0.035;
   }
   fitSleeve(posture: Posture) {
     if (this.side < 0 || !this.mesh.visible) return;
@@ -411,6 +419,10 @@ export class Hands {
       side === 0
         ? vector(mirror * 0.7, -0.65, 0.7)
         : vector(mirror * 0.529, -1, 0.645).applyAxisAngle(up, angle);
+    // The garment already supplies the camera-facing sleeve for the
+    // other seats. Its proxy only needs positions for shadow casting.
+    const shadowOnly = side !== 0 && posture.dressed;
+    this.sleeve.visible = !shadowOnly;
     this.cuff.fit(
       wrist,
       through,
@@ -419,16 +431,14 @@ export class Hands {
       this.active,
       side,
       posture.sleeve,
+      shadowOnly,
     );
-    // Other seats keep their own sewn sleeve. The inexpensive proxy
-    // still casts a contact shadow in both of the light passes.
-    if (side === 0 || !posture.dressed) this.sleeve.layers.enable(0);
-    else this.sleeve.layers.disable(0);
   }
   dispose() {
     this.disposed = true;
     this.mesh.geometry.dispose();
     this.cuff.geometry.dispose();
+    this.cuff.shadow.dispose();
     this.mesh.material.dispose();
     this.sleeve.material.dispose();
     this.skin.dispose();

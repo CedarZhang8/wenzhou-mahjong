@@ -5,6 +5,7 @@ const SIDES = 32,
 
 export class Sleeve {
   readonly geometry = new T.BufferGeometry();
+  readonly shadow = new T.BufferGeometry();
   private p = new T.Float32BufferAttribute(
     new Float32Array(RINGS * (SIDES + 1) * 3),
     3,
@@ -24,6 +25,19 @@ export class Sleeve {
     this.geometry.setAttribute("position", this.p);
     this.geometry.setAttribute("uv", this.uv);
     this.geometry.setIndex(idx);
+    // Both light passes can sample every second ring and vertex from
+    // the same position buffer. Preserve the end ring on either side.
+    const coarse = [];
+    for (let i = 0; i < RINGS - 1; i += 2) {
+      const next = Math.min(i + 2, RINGS - 1);
+      for (let j = 0; j < SIDES; j += 2) {
+        const a = i * (SIDES + 1) + j,
+          b = next * (SIDES + 1) + j;
+        coarse.push(a, a + 2, b, b, a + 2, b + 2);
+      }
+    }
+    this.shadow.setAttribute("position", this.p);
+    this.shadow.setIndex(coarse);
   }
   fit(
     wrist: T.Vector3,
@@ -33,6 +47,7 @@ export class Sleeve {
     unfold: number,
     seat = 2,
     frames?: T.Vector4[],
+    shadowOnly = false,
   ) {
     // Two-link elbow solve with a lateral pole vector. Bending the sleeve
     // around that joint keeps its length stable when the wrist pulls back.
@@ -68,6 +83,18 @@ export class Sleeve {
         .addScaledVector(away, 0.41 + 0.085 * (behind - 12));
       tucked.y = shoulder.y - 5.86 + 0.13 * wrist.y;
       elbow.lerp(tucked, 1 - reach);
+      // As the wrist comes down beside the ribs, the elbow goes back.
+      // Otherwise it can sit exactly at the wrist for a frame and
+      // invert the last few sleeve sections on the way to the lap.
+      const withdraw = T.MathUtils.smoothstep(behind, 9.8, 12.86);
+      const room = shoulder.dot(away) + 1.31 - behind;
+      const wanted = Math.min(2.55, room);
+      const left = wanted - (elbow.dot(away) - behind);
+      elbow.addScaledVector(
+        away,
+        0.5 * withdraw * (left + Math.sqrt(left * left + 0.08)),
+      );
+      elbow.addScaledVector(lateral, 0.496 * withdraw);
       // Raise the elbow to clear the wood when extending forward.
       // In every pose keep it below its own shoulder.
       // The forearm passes over a 1.14-high rack before the wrist
@@ -94,19 +121,19 @@ export class Sleeve {
     const transition = axis
       .clone()
       .multiplyScalar(inFrame ? Math.min(2.19, 0.39 * forearm) : 1.38);
-    const sleeveDir = inFrame
-      ? through
-          .clone()
-          .lerp(elbow.clone().sub(wrist).normalize(), 0.32)
-          .normalize()
-      : through;
+    // The cloth covers the last portion of the hand model. Keep this
+    // part straight along the carpus. Starting an elbow bend at the very
+    // edge of the cuff lets the radius poke through the side on a lift.
+    const covered = inFrame ? Math.min(0.51, forearm * 0.46) : 0;
+    const cuffEnd = wrist.clone().addScaledVector(through, covered);
+    const sleeveDir = through;
     const lower = new T.CubicBezierCurve3(
-      wrist,
-      wrist
+      cuffEnd,
+      cuffEnd
         .clone()
         .addScaledVector(
           sleeveDir,
-          inFrame ? Math.min(1.84, forearm * 0.352) : 1.35,
+          inFrame ? Math.min(1.15, (forearm - covered) * 0.288) : 1.35,
         ),
       elbow.clone().sub(transition),
       elbow,
@@ -147,10 +174,15 @@ export class Sleeve {
       const path = distance < forearm ? lower : upper;
       const u =
         distance < forearm
-          ? distance / forearm
+          ? (distance - covered) / (forearm - covered)
           : (distance - forearm) / (d - forearm);
-      path.getPoint(u, c);
-      path.getTangent(Math.max(0, u), dir);
+      if (inFrame && distance <= covered) {
+        c.copy(wrist).addScaledVector(through, distance);
+        dir.copy(through);
+      } else {
+        path.getPoint(u, c);
+        path.getTangent(Math.max(0, u), dir);
+      }
       if (cap > 0) c.addScaledVector(dir, 1.19 * Math.sin(cap));
       if (Math.abs(dir.dot(b)) > 0.997) b.set(1, 0, 0);
       a.crossVectors(b, dir).normalize();
@@ -158,10 +190,18 @@ export class Sleeve {
       const broad = knit[i]?.[1] ?? 1.06 + 0.54 * t + 0.06 * Math.sin(t * 5);
       if (frames && inFrame && i <= last && i % 3 === 0) {
         const id = last - i;
-        frames[id].set(c.x, c.y, c.z, broad);
-        frames[id + 1].set(-dir.x, -dir.y, -dir.z, 0);
+        // Only the visible garment has the knit and cuff lip. The
+        // shadow proxy can keep its closed, slightly recessed end.
+        const rim =
+          (seat === 3 ? 0.949 : 0.888) +
+          0.09 * T.MathUtils.smoothstep(distance, 0, 0.62);
+        frames[id].set(c.x, c.y, c.z, Math.max(broad, rim));
+        frames[id + 1].set(-dir.x, -dir.y, -dir.z, distance - forearm);
       }
-      for (let j = 0; j <= SIDES; j++) {
+      // Keep the transported sections above even when a dressed player
+      // needs this mesh only in the height field.
+      if (shadowOnly && i % 2 && i !== RINGS - 1) continue;
+      for (let j = 0; j <= SIDES; j += shadowOnly ? 2 : 1) {
         const u = j / SIDES,
           phi = u * 2 * Math.PI;
         const fold =
@@ -190,10 +230,20 @@ export class Sleeve {
           c.y + a.y * cos + b.y * sin,
           c.z + a.z * cos + b.z * sin,
         );
-        this.uv.setXY(jn, u, distance + cap);
+        if (!shadowOnly) this.uv.setXY(jn, u, distance + cap);
       }
     }
     if (frames && inFrame) {
+      // A straight arm stretches the elbow smooth. As it bends, store
+      // the inner crook in each ring's transported basis. These spare
+      // components let the shader bunch the inside and tension the back
+      // of the sleeve without adding any per-vertex weights.
+      const crook = wrist
+        .clone()
+        .sub(elbow)
+        .normalize()
+        .add(shoulder.clone().sub(elbow).normalize())
+        .multiplyScalar(0.583);
       // Transport the shoulder seam along the curve. A separate world
       // 'up' at each ring would flip the seam at a vertical elbow.
       for (let id = 0; id < 48; id += 3) {
@@ -202,11 +252,28 @@ export class Sleeve {
         if (!id && Math.abs(dir.dot(across)) > 0.914) across.set(0, 1, 0);
         outward.crossVectors(dir, across).normalize();
         across.crossVectors(outward, dir).normalize();
-        frames[id + 1].set(across.x, across.y, across.z, 0);
-        frames[id + 2].set(outward.x, outward.y, outward.z, 0);
+        const crease =
+          (1 - T.MathUtils.smoothstep(Math.abs(tangent.w), 0.24, 2.79)) *
+          T.MathUtils.smoothstep(id, 0, 6) *
+          (1 - T.MathUtils.smoothstep(id, 33, 39));
+        frames[id + 1].set(
+          across.x,
+          across.y,
+          across.z,
+          crease * crook.dot(across),
+        );
+        frames[id + 2].set(
+          outward.x,
+          outward.y,
+          outward.z,
+          crease * crook.dot(outward),
+        );
       }
     }
-    this.p.needsUpdate = this.uv.needsUpdate = true;
-    this.geometry.computeVertexNormals();
+    this.p.needsUpdate = true;
+    if (!shadowOnly) {
+      this.uv.needsUpdate = true;
+      this.geometry.computeVertexNormals();
+    }
   }
 }

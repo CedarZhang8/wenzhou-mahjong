@@ -72,6 +72,9 @@ export class TableScene {
   private actor: Hands;
   private yaw = 0;
   private economy = false;
+  private readonly software: boolean;
+  private pending: WebGLSync | null = null;
+  private pendingSince = 0;
   private factory: TileBatch;
   private table: ReturnType<typeof makeTable>;
   private zoom = 98;
@@ -131,12 +134,24 @@ export class TableScene {
       powerPreference: "default",
     });
 
+    // A CPU rasterizer may otherwise spend several seconds drawing a
+    // single turn. Only identify local software drivers. Keep the normal
+    // route if the browser withholds the renderer description.
+    const context = this.renderer.getContext();
+    const debug = context.getExtension("WEBGL_debug_renderer_info");
+    const rasterizer = debug
+      ? String(context.getParameter(debug.UNMASKED_RENDERER_WEBGL))
+      : "";
+    this.software =
+      /SwiftShader|llvmpipe|softpipe|Microsoft Basic Render|Software Rasterizer/i.test(
+        rasterizer,
+      );
     this.renderer.setClearColor(0, 0);
     this.renderer.domElement.setAttribute("aria-label", "可拖动的三维麻将桌");
     this.renderer.domElement.setAttribute("role", "img");
     this.host.append(this.renderer.domElement);
     const loaded = () => this.invalidate(0);
-    this.optics = new Optics(this.scene, loaded);
+    this.optics = new Optics(this.scene, loaded, this.software);
     this.factory = new TileBatch(this.scene, loaded, this.optics.light);
     this.table = makeTable(loaded, this.optics.light);
     this.actor = new Hands(this.scene, this.optics.light);
@@ -180,6 +195,8 @@ export class TableScene {
   }
   private context = (e: Event) => e.preventDefault();
   private restored = () => {
+    // Synchronisation objects from a lost context are no longer valid.
+    this.pending = null;
     this.optics.restore();
     this.actor.restore();
     this.invalidate(0);
@@ -207,11 +224,15 @@ export class TableScene {
     const w = this.host.clientWidth,
       h = this.host.clientHeight;
     if (!w || !h) return;
-    const pixels = this.economy
-      ? 1_250_000
-      : matchMedia("(pointer:coarse)").matches
-        ? 2_100_000
-        : 3_150_000;
+    const pixels = this.software
+      ? this.economy
+        ? 320_000
+        : 580_000
+      : this.economy
+        ? 1_250_000
+        : matchMedia("(pointer:coarse)").matches
+          ? 2_100_000
+          : 3_150_000;
     const scale = Math.min(
       devicePixelRatio,
       this.economy ? 1 : 1.5,
@@ -900,18 +921,38 @@ export class TableScene {
     if (document.hidden) this.cancelAll();
     else this.invalidate();
   };
+  // Software WebGL may take longer than a frame to draw a hand. Let
+  // the browser process pointer events and socket updates in the meantime.
+  // Submit the newest pose when the old frame is done, without waiting
+  // synchronously or filling the GPU queue with obsolete drag positions.
+  private frameAvailable(now: number) {
+    if (!this.pending) return true;
+    const gl = this.renderer.getContext();
+    if ("clientWaitSync" in gl && !gl.isContextLost()) {
+      const status = gl.clientWaitSync(this.pending, 0, 0);
+      if (status === gl.TIMEOUT_EXPIRED && now - this.pendingSince < 1250)
+        return false;
+      gl.deleteSync(this.pending);
+    }
+    this.pending = null;
+    return true;
+  }
   private animate = () => {
     this.frame = 0;
     if (document.hidden || this.disposed) return;
     const now = performance.now(),
       finalFrame = now >= this.animateUntil;
+    if (this.software && !this.frameAvailable(now)) {
+      this.frame = requestAnimationFrame(this.animate);
+      return;
+    }
     // Cap passive animation, never the input, the network or the final pose.
     if (
-      this.economy &&
+      (this.economy || this.software) &&
       !finalFrame &&
       !this.drags.size &&
       this.lastRender &&
-      now - this.lastRender < 31
+      now - this.lastRender < (this.software ? (this.economy ? 82 : 49) : 31)
     ) {
       this.frame = requestAnimationFrame(this.animate);
       return;
@@ -1035,6 +1076,14 @@ export class TableScene {
       this.actor.side >= 0 || this.dice.mesh.visible,
       this.actor,
     );
+    if (this.software) {
+      const gl = this.renderer.getContext();
+      if ("fenceSync" in gl && !gl.isContextLost()) {
+        this.pending = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        this.pendingSince = now;
+        gl.flush();
+      }
+    }
     const canvas = this.renderer.domElement;
     if (
       !this.flights.size &&
@@ -1065,6 +1114,10 @@ export class TableScene {
     c.removeEventListener("lostpointercapture", this.cancel);
     c.removeEventListener("contextmenu", this.context);
     c.removeEventListener("webglcontextrestored", this.restored);
+    const gl = this.renderer.getContext();
+    if (this.pending && "deleteSync" in gl && !gl.isContextLost())
+      gl.deleteSync(this.pending);
+    this.pending = null;
     this.dice.dispose();
     this.table.dispose();
     this.actor.dispose();

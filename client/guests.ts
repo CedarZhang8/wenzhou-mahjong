@@ -866,7 +866,10 @@ uniform vec4 lean;
 varying vec2 cloth;
 varying vec4 card;
 varying vec3 world,n;
-varying vec4 region;
+// Material and seat IDs are discrete. Perspective interpolation can
+// put fragments of a cup in the shirt branch on software drivers.
+flat varying vec2 article;
+varying vec2 region;
 varying float cavity;
 vec3 rotate(vec3 v,vec3 a,float t){
   return v*cos(t)+cross(a,v)*sin(t)+a*dot(a,v)*(1.-cos(t));
@@ -1395,13 +1398,23 @@ void main(){
            p.x*=1.+.076*shoulder;
            p.z+=.115*up-.146*(.465-up)*dip;
            p.z-=.121*shoulder;
+           float bridge=smoothstep(6.5,7.32,position.y)*(1.-smoothstep(7.32,8.5,position.y));
+           float beneath=smoothstep(-.15,.91,position.z);
+           p.z+=.148*bridge*beneath;
+           p.x*=1.+.076*bridge*beneath;
+           N.y-=.212*beneath*bridge;
          }
       }
       if(s>.5&&part==1.){
         // Rotate the mandible about the hinge under the ear. A
         // restrained smile lifts the cheeks after the lips part.
         float jaw=(1.-smoothstep(7.99,8.71,position.y))*smoothstep(.49,1.87,position.z);
-        float gap=.062*look.z+.049*(nape.x-nape.y)+.015*breathing;
+        float gap=.071*look.z+.061*(nape.x-nape.y)+.023*breathing;
+        // Round the transition from the mandible to the soft throat
+        // below the ear as she looks down.
+        float underside=jaw*(1.-smoothstep(7.46,8.21,position.y));
+        p.y-=.118*underside*(1.-smoothstep(.84,1.84,position.z));
+        N.y-=.184*underside;
         vec3 hinge=vec3(0.,8.92,.361);
         p=hinge+rotate(p-hinge,x,gap*jaw);
         N=rotate(N,x,gap*jaw);
@@ -2031,8 +2044,10 @@ void main(){
     int k=min(14,int(floor(arc)))*3;
     float f=fract(arc);
     vec4 center=mix(section[k],section[k+3],f);
-    vec3 horizontal=mix(section[k+1].xyz,section[k+4].xyz,f);
-    vec3 radial=mix(section[k+2].xyz,section[k+5].xyz,f);
+    vec4 h=mix(section[k+1],section[k+4],f);
+    vec4 v=mix(section[k+2],section[k+5],f);
+    vec3 horizontal=h.xyz;
+    vec3 radial=v.xyz;
     vec3 surface=horizontal*sheet.z+radial*sheet.w;
     vec3 normal2=normalize(surface+vec3(.0,.000001,.0));
     float pace=smoothstep(.042,1.,lifting);
@@ -2040,6 +2055,14 @@ void main(){
     float cuff=smoothstep(.86,.96,along);
     float ripples=.054*sin(fold)+.037*sin(fold*1.87+2.23*sheet.w)
         +.079*cos(14.6*along+3.02*sheet.z+1.31*lean.w);
+    // Compression is on the inside of the elbow. Carry the ridge a
+    // little way around the arm and stretch the outside of the knit.
+    float bend=(h.w*sheet.z+v.w*sheet.w)*(1.-cuff);
+    float pinch=smoothstep(-.38,.82,bend)*length(vec2(h.w,v.w))*(1.-cuff);
+    float gather=along*76.+1.17*sheet.z-1.736*sheet.w+3.28*bend+.82*lean.w;
+    float bunched=sin(gather)-.32*sin(2.*gather+.69);
+    ripples*=1.+.54*min(.0,bend);
+    ripples+=pinch*(.155*bunched-.097);
     float volume=(1.-.13*max(.0,s))*(center.w+ripples*(1.-.76*cuff));
     // Continue the shirt over the shoulder. The first rings tuck
     // under the yoke, the outer seam stays rounded as the elbow rises.
@@ -2051,6 +2074,9 @@ void main(){
     vec3 destination=center.xyz+normal2*volume;
     destination+=seam*(vec3(0.,.21,.0)+lateral*(.14+.09*outside));
     normal2=normalize(normal2+seam*vec3(.0,.183,.0));
+    vec3 elbowAxis=normalize(cross(horizontal,radial));
+    destination+=elbowAxis*pinch*.077*cos(gather);
+    normal2=normalize(normal2-elbowAxis*pinch*.725*(cos(gather)-.64*cos(2.*gather+.69)));
     float blend=smoothstep(.035,.64-.45*along,lifting)*(.82+.18*pace);
     blend=mix(blend,smoothstep(.035,.235,lifting),smoothstep(.81,.965,along));
     if(s>.5){
@@ -2077,7 +2103,8 @@ void main(){
   if(propped&&part==3.)stress=vec2(1.,float(lean.z<.035));
   if(part==10.||part==11.)stress.y=float(lean.z<.035&&restCup.w<.988);
 
-  region=vec4(part,s,position.y,part==1.?joint.w:arm);
+  article=vec2(part,s);
+  region=vec2(position.y,part==1.?joint.w:arm);
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`;
 const fragment =
@@ -2092,13 +2119,16 @@ varying vec2 stress;
 varying vec2 cloth;
 varying vec4 card;
 varying vec3 world,n;
-varying vec4 region;
+// Material and seat IDs are discrete. Perspective interpolation can
+// put fragments of a cup in the shirt branch on software drivers.
+flat varying vec2 article;
+varying vec2 region;
 varying float cavity;
 void main(){
   vec3 N=normalize(n);
   vec3 v=normalize(cameraPosition-world);
-  float part=region.x;
-  float s=region.y;
+  float part=article.x;
+  float s=article.y;
   vec3 rgb=texture2D(textile,cloth,.0).rgb;
   if(abs(s)>.5&&(part<.5||part==2.)){
     vec3 fabric=texture2D(elbows,card.xy,-.29).rgb;
@@ -2109,7 +2139,7 @@ void main(){
     vec3 tint=s>.5?vec3(.529,.429,.321):vec3(.040,.051,.088);
     vec3 relative=clamp(tint/(wash+.025),vec3(.65),vec3(1.58));
     fabric*=mix(vec3(1.),relative,s>.5?.44+.231*stressAmount:.38*stressAmount);
-    float amount=part==2.?.932:.86*smoothstep(-4.6,-2.31,region.z);
+    float amount=part==2.?.932:.86*smoothstep(-4.6,-2.31,region.x);
     float face=part==2.?1.:smoothstep(-.38,.56,-s*N.x);
     rgb=mix(rgb,fabric*(s<-.5?.913:.82),amount*(.58+.42*face));
   }
@@ -2190,15 +2220,15 @@ void main(){
     }
     float coverage=1.-smoothstep(.218,.481,min(front.r,min(front.g,front.b)));
     float highCoverage=1.-smoothstep(.33,.48,min(above.r,min(above.g,above.b)));
-    float weight=coverage*smoothstep(-.256,.242,region.w);
+    float weight=coverage*smoothstep(-.256,.242,region.y);
     float high=smoothstep(.196,.55,v.y);
-    float crown=smoothstep(9.1,11.92,region.z);
+    float crown=smoothstep(9.1,11.92,region.x);
     float scalp=1.-smoothstep(.065,.19,base.r);
     float root=1.-smoothstep(.255,.56,min(base.r,min(base.g,base.b)));
     vec3 neck=mix(vec3(.212,.111,.068),vec3(.336,.212,.156),.5+.39*s);
     vec3 fallback=mix(neck,base*vec3(.83,.735,.644),root);
     rgb=mix(fallback,front,weight);
-    float under=1.-smoothstep(7.36,8.18,region.z);
+    float under=1.-smoothstep(7.36,8.18,region.x);
     rgb=mix(rgb,above,highCoverage*max(high,crown*.87*(1.-weight))*max(scalp,crown));
     rgb=mix(rgb,neck,under*.58);
     if(s>.5){
@@ -2224,9 +2254,13 @@ void main(){
     float diffuse=.527+.28*smoothstep(-.64,.94,window);
     float skin=smoothstep(.013,.091,rgb.r-rgb.b);
     float highlight=pow(max(0.,dot(N,normalize(v+normalize(vec3(3.,9.,-11.)-world)))),19.);
+    // Soft fill from the window reflected by the table and clothing
+    // brings the shaded cheek closer to the hands above the cloth.
+    float bounce=.066+.115*max(0.,s)+.04*max(0.,-s);
+    rgb*=1.+skin*bounce*(.83-.17*window);
     rgb+=skin*vec3(.028,.025,.024)*highlight;
     float rim=pow(1.-clamp(dot(N,v),.0,1.),3.);
-    float jaw=smoothstep(6.63,9.21,region.z);
+    float jaw=smoothstep(6.63,9.21,region.x);
     rgb*=cavity*diffuse*(.52+.48*jaw)*vec3(1.,.97,.925);
     rgb+=vec3(.032,.031,.027)*rim*(.28+.72*max(.0,window));
   }else if(part>7.5){
@@ -2234,20 +2268,20 @@ void main(){
     float lock=sin(cloth.x*92.+cloth.y*1.63+sin(cloth.x*34.));
     float arc=sin(cloth.y*5.36+1.96*cloth.x+.3*lock);
     float band=exp(-6.7*(arc-.196)*(arc-.196));
-    float dye=.0031+.0044*region.w+.0023*sheen+.00131*lock+.0041*band*sheen;
-    float strand=.87+.25*sin(cloth.x*333.+region.w*31.+cloth.y*2.);
+    float dye=.0031+.0044*region.y+.0023*sheen+.00131*lock+.0041*band*sheen;
+    float strand=.87+.25*sin(cloth.x*333.+region.y*31.+cloth.y*2.);
     rgb=vec3(1.03,.97,1.)*dye*strand;
     if(part==9.)rgb*=1.+.57*sheen+.21*lock;
-    if(part==8.&&region.w>1.){
-      float nap=sin(cloth.x*312.+41.*cloth.y+region.w*366.);
+    if(part==8.&&region.y>1.){
+      float nap=sin(cloth.x*312.+41.*cloth.y+region.y*366.);
       rgb*=.794+.115*nap+.141*sin(3.61*cloth.y+71.*cloth.x);
     }
   }else if(part>6.5){
-    rgb=vec3(.005,.004,.0045)+vec3(.013,.011,.009)*region.w;
-    if(s<-.5)rgb+=.046*pow(region.w,3.);
+    rgb=vec3(.005,.004,.0045)+vec3(.013,.011,.009)*region.y;
+    if(s<-.5)rgb+=.046*pow(region.y,3.);
     rgb*=.65+.53*cloth.y;
   }else if(part>5.5){
-    float jaw=smoothstep(6.3,8.16,region.z);
+    float jaw=smoothstep(6.3,8.16,region.x);
     float across=s==0.?N.x:N.z;
     float facing=s==0.?N.z:-s*N.x;
     float angle=clamp(.7*across+.63*facing*s,-1.,1.);
@@ -2258,7 +2292,7 @@ void main(){
     float under=jaw*max(0.,facing);
     float tendon=1.-.18*exp(-36.*(angle-.32*s)*(angle-.32*s));
     rgb=tone*tendon*(.26+.29*jaw)*(1.-.72*under);
-    rgb*=.61+.39*smoothstep(6.64,7.32,region.z+.53*facing);
+    rgb*=.61+.39*smoothstep(6.64,7.32,region.x+.53*facing);
     if(s>.5){
       float throat=atan(bind.x,bind.z-.32);
       float line=bind.y-7.12+.57*max(.0,cos(throat));
@@ -2305,7 +2339,7 @@ void main(){
     }
 
   }else if(part<.5){
-    float neck=1.-smoothstep(0.,3.,abs(region.z-6.5));
+    float neck=1.-smoothstep(0.,3.,abs(region.x-6.5));
     rgb*=1.-.28*neck;
     if(s>.5){
       // Remove lighting baked into the photographed yarn. The stitch
@@ -2356,7 +2390,7 @@ void main(){
     rgb=skin*(.51+.49*max(.0,N.y))*(.947+.054*ridges);
     rgb=mix(rgb,vec3(dot(rgb,vec3(.28,.64,.08))),.22);
     rgb*=.88;
-    rgb*=.82+.18*smoothstep(4.33,5.13,region.z);
+    rgb*=.82+.18*smoothstep(4.33,5.13,region.x);
     rgb*=.83+.17*abs(dot(N,v));
     if(stress.x>.5){
       // The hand near the chin is seen in profile. It shares the scan,
@@ -2596,7 +2630,7 @@ void main(){
         brush+=exp(-dist*dist/(stroke*stroke))*sin(3.14159*u);
      }
      pigment=mix(pigment,cobalt,clamp(brush*(.832+.176*speck),0.,.911));
-     float interior=smoothstep(.7,.792,region.w);
+     float interior=smoothstep(.7,.792,region.y);
      // Calibrate penumbra against the wrapped fingertip profiles.
      float angle=atan(-bind.x,bind.z);
      vec3 one,two,three,four;
