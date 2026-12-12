@@ -147,7 +147,7 @@ function relax(positions, normals, holding = false) {
   }
   const smooth = posed.map((p) => p.clone());
   const mean = vec();
-  for (let iter = 0; iter < 8; iter++) {
+  for (let iter = 0; iter < (holding ? 8 : 23); iter++) {
     for (let i = 0; i < posed.length; i++) {
       const p = base[i],
         neighbors = neighbourhood[i];
@@ -157,7 +157,18 @@ function relax(positions, normals, holding = false) {
         blend(-0.39, -0.17, p.y) *
         (1 - blend(0.147, 0.361, p.y));
       const flex = blend(-0.3, 0.087, p.y) * (1 - blend(0.55, 0.75, p.y));
-      const amount = (0.47 * web + 0.047 * flex) * (iter % 2 === 0 ? 1 : 0.57);
+      // Ease the saddle of the thumb into the metacarpal. On a tight
+      // grip its dorsal edge is exposed as the palm rotates. The cup
+      // already has a separate constrained solution.
+      const saddle = holding
+        ? 0
+        : blend(-0.036, 0.211, p.x) *
+          blend(-0.446, -0.168, p.y) *
+          (1 - blend(0.104, 0.331, p.y));
+      const amount =
+        iter < 8
+          ? (0.47 * web + 0.047 * flex) * (iter % 2 === 0 ? 1 : 0.57)
+          : (iter % 2 === 0 ? 0.623 : -0.297) * saddle;
       mean.set(0, 0, 0);
       for (const j of neighbors) mean.add(posed[j]);
       mean.divideScalar(neighbors.length);
@@ -180,12 +191,17 @@ function relax(positions, normals, holding = false) {
     vectors[c].add(normal);
   }
   for (const n of vectors) n.normalize();
-  for (let iter = 0; iter < 2; iter++) {
+  for (let iter = 0; iter < (holding ? 2 : 6); iter++) {
     for (let i = 0; i < vectors.length; i++) {
       const ns = neighbourhood[i];
       mean.set(0, 0, 0);
       for (const j of ns) mean.add(vectors[j]);
-      smooth[i].copy(vectors[i]).lerp(mean.normalize(), 0.42).normalize();
+      const p = base[i];
+      const amount =
+        iter < 2
+          ? 0.42
+          : 0.52 * blend(0.012, 0.21, p.x) * (1 - blend(0.13, 0.334, p.y));
+      smooth[i].copy(vectors[i]).lerp(mean.normalize(), amount).normalize();
     }
     for (let i = 0; i < vectors.length; i++) vectors[i].copy(smooth[i]);
   }

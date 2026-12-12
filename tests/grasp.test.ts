@@ -128,8 +128,8 @@ test("the thumb lifts clear of the preceding upright tile during left- and right
   const tips = Array.from({ length: 10 }, () => new Vector3());
   neighbour.position.set(6.58, 0.594, 8.62);
   neighbour.rotation.set(-0.157, 0, 0);
-  neighbour.updateMatrix();
-  const toLocal = new Matrix4().copy(neighbour.matrix).invert();
+  let movement: Movements;
+  const grip = new Matrix4();
   const hold = (
     pivot: Vector3,
     side: number,
@@ -147,7 +147,9 @@ test("the thumb lifts clear of the preceding upright tile during left- and right
     skin.curl(curl, palm, piece, force, t);
     skin.fingerSegments(palm, tips);
     for (const tip of tips) assert.ok(Number.isFinite(tip.lengthSq()));
-    const grip = toLocal.clone().multiply(palm.matrix);
+    const actual = movement.rackPose("adjacent", neighbour);
+    actual.updateMatrix();
+    grip.copy(actual.matrix).invert().multiply(palm.matrix);
     const { position } = skin.geometry.attributes;
     for (let i = 0; i < position.count; i++) {
       point.fromBufferAttribute(position, i).applyMatrix4(grip);
@@ -162,12 +164,18 @@ test("the thumb lifts clear of the preceding upright tile during left- and right
     [7.22, 4.69, -1.5 * Math.PI],
     [-7.2, 2.6, -0.5 * Math.PI],
   ]) {
-    const queue = new Movements({ hide() {}, hold } as any);
-    const duration = queue.enqueue(
+    movement = new Movements({ hide() {}, hold } as any);
+    const duration = movement.enqueue(
       {
         side: 0,
         draw: true,
         target: "tile",
+        beside: {
+          id: "adjacent",
+          at: neighbour.position,
+          tilt: -0.157,
+          yaw: 0,
+        },
         from: new Vector3(x, 0.72, z),
         to: new Vector3(7.52, 0.594, 8.62),
         startYaw,
@@ -177,7 +185,8 @@ test("the thumb lifts clear of the preceding upright tile during left- and right
       },
       0,
     );
-    for (let i = 0; i <= 40; i++) queue.advance(duration * (0.58 + 0.01 * i));
+    for (let i = 0; i <= 100; i++)
+      movement.advance(duration * (0.58 + 0.004 * i));
   }
 });
 

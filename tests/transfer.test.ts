@@ -121,6 +121,97 @@ function actor() {
   return { queue, visible, move };
 }
 
+test("a seated draw nudges one adjacent tile without changing its hit box or slot", () => {
+  const { queue, visible, move } = actor();
+  const source = new Object3D();
+  source.position.set(
+    6.58,
+    0.058 + 0.512 * Math.cos(0.157) + 0.182 * Math.sin(0.157),
+    8.62,
+  );
+  source.rotation.set(-0.157, 0, 0);
+  source.userData = { kind: "1s", patina: 0.58 };
+  const before = source.position.clone(),
+    target = before.clone();
+  target.x += 0.94;
+  const duration = queue.enqueue(
+    {
+      ...move,
+      side: 0,
+      draw: true,
+      from: new Vector3(7.18, 0.72, 4.71),
+      to: target,
+      startYaw: -1.5 * Math.PI,
+      endYaw: 0,
+      startTilt: Math.PI / 2,
+      endTilt: -0.157,
+      beside: { id: "next", at: before.clone(), yaw: 0, tilt: -0.157 },
+    },
+    0,
+  );
+  const { release } = progress(true, 0, true);
+  let nearest = 1,
+    maxTilt = 0;
+  for (let i = 0; i <= 120; i++) {
+    queue.advance(duration * (release + i * 0.002));
+    const [tile] = visible(),
+      other = queue.rackPose("next", source);
+    assert.equal(other.userData, source.userData);
+    assert.equal(queue.rackPose("unrelated", source), source);
+    const gap = tile.position.x - other.position.x;
+    assert.ok(gap > 0.839 && gap < 1.32);
+    nearest = Math.min(nearest, gap);
+    maxTilt = Math.max(maxTilt, Math.abs(other.rotation.x + 0.157));
+    assert.ok(source.position.equals(before));
+    if (i === 120) {
+      assert.equal(other, source);
+      assert.ok(tile.position.distanceTo(target) < 1e-7);
+    }
+  }
+  assert.ok(nearest < 0.861 && maxTilt > 0.052);
+  queue.advance(duration * (release + 0.08));
+  queue.cancel("next");
+  assert.equal(queue.rackPose("next", source), source);
+  queue.advance(duration * (release + 0.09));
+  assert.equal(queue.rackPose("next", source), source);
+});
+
+test("the far draw squares up before the final nudge and ends at the exact target", () => {
+  const { queue, visible, move } = actor();
+  const target = new Vector3(7.52, 0.57, -8.62);
+  const duration = queue.enqueue(
+    {
+      ...move,
+      side: 2,
+      draw: true,
+      from: new Vector3(7.18, 0.72, 4.71),
+      to: target,
+      startYaw: -1.5 * Math.PI,
+      endYaw: -Math.PI,
+      startTilt: Math.PI / 2,
+      endTilt: 0,
+    },
+    0,
+  );
+  const { release } = progress(true, 0);
+  const gaps: number[] = [];
+  const angles: number[] = [];
+  for (const t of [
+    release,
+    release + 0.068,
+    release + 0.094,
+    release + 0.118,
+  ]) {
+    queue.advance(duration * t);
+    const [piece] = visible();
+    gaps.push(piece.position.distanceTo(target));
+    angles.push(Math.abs(Math.sin(piece.rotation.y)));
+  }
+  assert.ok(gaps[0] > gaps[1] && gaps[1] > gaps[2] && gaps[2] > 0.01);
+  assert.ok(angles[0] > 0.25 && angles[1] < angles[0] * 0.5);
+  assert.ok(gaps[3] < 1e-6 && angles[3] < 1e-6);
+});
+
 test("one physical piece throughout a fast discard → pung, even in a delayed snapshot", () => {
   const { queue, visible, move } = actor();
   const end = queue.enqueue(move, 1000) + 1000;

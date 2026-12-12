@@ -1,3 +1,9 @@
+import {
+  floorHeight,
+  footing,
+  shoeRows,
+  soleContacts,
+} from "../client/footwear.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Vector3, Vector4 } from "three";
@@ -9,6 +15,64 @@ import { collarLeaf } from "../client/garment.js";
 
 const still = new Vector4(-1, 0, 0, 0);
 const finite = (p: Vector4 | Vector3) => p.toArray().every(Number.isFinite);
+
+test("the player follows the visible wall cut and settles without a clock jump", () => {
+  for (const side of [1, 2, 3]) {
+    const pose = new Posture();
+    const arm = new Vector4(side, 1, 1, 1);
+    const gaze = pose.sight[side - 1];
+    const loc = new Vector3(7.2, 0.72, 4.71).applyAxisAngle(
+      new Vector3(0, 1, 0),
+      ((2 - side) * Math.PI) / 2,
+    );
+    for (let i = 0; i <= 20; i++) pose.update(i / 60, arm, loc);
+    assert.ok(gaze.x > 0.25 && gaze.z > 0.79 && gaze.y > 0.26 && gaze.y < 0.64);
+    assert.ok(
+      pose.sight.every((v, i) => finite(v) && (i === side - 1 || v.z < 0.55)),
+    );
+    const previous = gaze.clone();
+    const reverse = loc.clone().negate();
+    pose.update(20 / 60, arm, reverse);
+    assert.deepEqual(gaze, previous);
+    pose.update(21 / 60, arm, reverse);
+    assert.ok(gaze.x > 0 && gaze.x < previous.x && gaze.w < previous.w);
+    for (let i = 22; i <= 40; i++) pose.update(i / 60, arm, reverse);
+    assert.ok(gaze.x < -0.25);
+    for (let i = 41; i <= 94; i++) pose.update(i / 60, still);
+    assert.equal(gaze.lengthSq(), 0);
+    pose.update(1.89, still);
+    assert.ok(pose.sight.every((v) => v.lengthSq() === 0));
+  }
+});
+
+test("long draws bring the shoulder forward only as the wrist extends", () => {
+  const y = new Vector3(0, 1, 0);
+  for (const side of [1, 2, 3])
+    for (const direction of [-1, 1]) {
+      const pose = new Posture();
+      const axis = ((2 - side) * Math.PI) / 2;
+      const far = new Vector3(6.88 * direction, 0.71, 5.1).applyAxisAngle(
+        y,
+        axis,
+      );
+      const near = new Vector3(6.88 * direction, 0.71, -7.98).applyAxisAngle(
+        y,
+        axis,
+      );
+      const lean = new Vector4(side, -direction, 1, 0);
+      const joint = (point: Vector3) => {
+        pose.update(12.57, lean, point);
+        return pose.shoulder(lean).applyAxisAngle(y, -axis);
+      };
+      assert.deepEqual(joint(far), joint(near));
+      lean.w = 1;
+      const short = joint(near),
+        reach = joint(far);
+      assert.ok(finite(reach) && reach.z > short.z + 0.36);
+      assert.ok(reach.y > 1.4 && reach.z < -7.86);
+      assert.ok((reach.x - short.x) * direction > 0.21);
+    }
+});
 
 test("elbow preserves a continuous transported frame at the cuff and inside bend", () => {
   const rig = new Posture();
@@ -110,6 +174,25 @@ test("a reach loads only its own panel, while the hem stays pinned", () => {
   );
 });
 
+test("a turn travels from the collar to the breast, then relaxes with the hem anchored", () => {
+  const pose = Array.from({ length: 3 }, () => new Vector4(0, 0, 0, 0));
+  const prop = new Vector4(1, 1, 0, 0);
+  const neck = new Vector4(0, 0, 0, 0);
+  const shirt = new Drape();
+  for (let i = 0; i < 90; i++) {
+    neck.z = i > 0 && i < 19 ? 1 : 0;
+    shirt.step(i / 30, pose, pose, prop, still, neck);
+    const [hem, breast, shoulder] = [54, 64, 74].map((k) => shirt.field[k]);
+    assert.equal(hem.x ** 2 + hem.y ** 2 + hem.z ** 2, 0);
+    assert.ok(shirt.field.slice(0, 50).every((p) => p.lengthSq() === 0));
+    if (i === 3) assert.ok(Math.abs(shoulder.y) > 2 * Math.abs(breast.y));
+    if (i === 15)
+      assert.ok(breast.w > 0.15, "compression should gather across the torso");
+    if (i === 21) assert.ok(Math.abs(breast.y) > 2 * Math.abs(shoulder.y));
+  }
+  assert.ok(shirt.field.every((p) => p.length() < 0.001));
+});
+
 test("collar leaves have continuous triangles on both sides", () => {
   for (const sign of [-1, 1]) {
     const points: Vector3[] = [],
@@ -208,5 +291,46 @@ test("the forearm follows the grip through the sip and the later weight shifts",
       direction.dot(palm) > Math.cos(Math.PI / 4),
       "crease at frame " + i,
     );
+  }
+});
+
+test("each seated guest plants both soles, with clearance for the other feet", () => {
+  const footprints = soleContacts();
+  assert.equal(footprints.length, 24);
+  const earlier: Vector3[][] = [];
+  for (const side of [-1, 0, 1] as const) {
+    for (const sign of [-1, 1]) {
+      const shoe = footing(side, sign);
+      const outline: Vector3[] = [];
+      let planted = 0;
+      for (const [row] of shoeRows.entries()) {
+        for (let j = 0; j < 20; j++) {
+          const [x, y, z] = shoe.section(row, (j * Math.PI) / 10);
+          const p = new Vector3(x, y, z).applyAxisAngle(
+            new Vector3(0, 1, 0),
+            (-side * Math.PI) / 2,
+          );
+          p.x += side * 14.93;
+          if (!side) p.z -= 15.92;
+          assert.ok(finite(p) && y >= floorHeight);
+          if (y === floorHeight) planted++;
+          if (row === 1) outline.push(p);
+        }
+      }
+      assert.ok(planted >= 12);
+      const offset = 4 * earlier.length;
+      for (const end of [0, 2]) {
+        const point = new Vector3(
+          footprints[offset + end],
+          floorHeight,
+          footprints[offset + end + 1],
+        );
+        assert.ok(outline.some((v) => v.distanceTo(point) < 1.22));
+      }
+      for (const other of earlier)
+        for (const p of other)
+          assert.ok(outline.every((q) => q.distanceTo(p) > 0.28));
+      earlier.push(outline);
+    }
   }
 });

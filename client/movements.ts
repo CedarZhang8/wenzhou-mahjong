@@ -20,6 +20,7 @@ export type Transfer = {
   endTone?: number;
   slide?: Pose;
   neighbors?: readonly Pose[];
+  beside?: { id: string; at: T.Vector3; tilt: number; yaw: number };
 };
 type Take = Transfer & { start: number; end: number; piece: T.Object3D };
 
@@ -28,12 +29,36 @@ const smooth = (t: number, a = 0, b = 1) => T.MathUtils.smoothstep(t, a, b);
 const shortest = (start: number, end: number) =>
   start + Math.atan2(Math.sin(end - start), Math.cos(end - start));
 
+// Project a rounded tile onto the row axis, including its tilt. Only
+// the rendering pose reacts to the arriving edge. Hand order and the
+// pointer hit mesh always stay on the authoritative rack.
+function halfSpan(q: T.Quaternion) {
+  const { x, y, z, w } = q;
+  return (
+    0.058 +
+    0.362 * Math.abs(1 - 2 * (y * y + z * z)) +
+    0.512 * Math.abs(2 * (x * y - z * w)) +
+    0.182 * Math.abs(2 * (x * z + y * w))
+  );
+}
 // A discard and the next draw can arrive in ONE snapshot. Keep a physical
 // timeline for them without delaying the network, controls or acknowledgments.
 export class Movements {
   private queue: Take[] = [];
+  private neighbour = new T.Object3D();
+  private touched?: Transfer["beside"];
+  rackPose(id: string, mesh: T.Object3D) {
+    if (
+      this.touched?.id !== id ||
+      this.touched.at.distanceToSquared(mesh.position) > 0.0036
+    )
+      return mesh;
+    this.neighbour.userData = mesh.userData;
+    return this.neighbour;
+  }
   constructor(private actor: Hands) {}
   clear() {
+    this.touched = undefined;
     this.queue = [];
     this.actor.hide();
   }
@@ -44,6 +69,9 @@ export class Movements {
     return this.queue.length > 0;
   }
   cancel(id: string) {
+    this.touched = undefined;
+    for (const op of this.queue)
+      if (op.beside?.id === id) op.beside = undefined;
     this.queue = this.queue.filter((x) => x.target !== id);
   }
   reconcile(visible: ReadonlySet<string>) {
@@ -66,6 +94,7 @@ export class Movements {
     return end - now;
   }
   advance(now: number) {
+    this.touched = undefined;
     this.actor.hide();
     let changed = false;
     while (this.queue[0] && this.queue[0].end <= now) {
@@ -160,8 +189,10 @@ export class Movements {
         0.81 * smooth(landing, 0.061, 0.704) -
         0.19 * smooth(landing, 0.69, 1)
       : 1 -
-        0.855 * smooth(landing, 0.052, 0.749) -
-        0.145 * smooth(landing, 0.73, 0.98);
+        (side === 2 ? 0.589 : 0.855) *
+          smooth(landing, 0.052, side === 2 ? 0.599 : 0.749) -
+        (side === 2 ? 0.411 : 0.145) *
+          smooth(landing, side === 2 ? 0.612 : 0.73, side === 2 ? 0.998 : 0.98);
     const stop = draw ? settle : (1 - landing) ** 2;
     const bounce = Math.sin(landing * Math.PI * 2.4) * stop;
     if (op.claim) {
@@ -182,6 +213,16 @@ export class Movements {
         (s * gap + c * (0.311 - 0.067 * guide) * align) * into;
       piece.position.z +=
         (c * gap - s * (0.311 - 0.067 * guide) * align) * into;
+      // The far player sees the end of the row very obliquely.
+      // Tip the piece in on its leading edge, rotate it square, then
+      // make the last lateral correction with the index finger.
+      const far = side === 2 ? smooth(u, 0.68, 0.97) : 0;
+      if (far) {
+        const push = far * (1 - smooth(landing, 0.41, 0.97));
+        piece.position.x += c * align * 0.124 * push;
+        piece.position.z -= s * align * 0.124 * push;
+        yaw += align * 0.142 * far * (1 - smooth(landing, 0.11, 0.616));
+      }
       yaw += align * (0.229 - 0.06 * guide) * into;
       tilt += (0.136 - 0.078 * guide) * into + 0.046 * bounce;
       piece.position.y += 0.034 * Math.abs(bounce) + 0.013 * into;
@@ -196,6 +237,29 @@ export class Movements {
     }
     piece.rotation.set(tilt, yaw, -0.119 * lift - 0.059 * bounce, "YXZ");
     if (t < 0) return;
+    if (near && op.beside && t > release && t < release + 0.191) {
+      // The thumb squares up the tile, then lets go. The next tile
+      // rocks a fraction on the felt, with a short lag before it settles.
+      const dt = t - release;
+      const pressure =
+        smooth(dt, 0.013, 0.067) * (1 - smooth(dt, 0.076, 0.143));
+      const sway = smooth(dt, 0.05, 0.082) * (1 - smooth(dt, 0.089, 0.191));
+      const { at, tilt: rest, yaw: angle } = op.beside;
+      const rock = rest - 0.066 * sway;
+      const n = this.neighbour;
+      n.rotation.set(rock, angle + 0.012 * sway, 0, "YXZ");
+      n.position.copy(at);
+      n.position.x -= 0.016 * sway;
+      n.position.z -= 0.046 * sway;
+      n.position.y = 0.058 + 0.512 * Math.cos(rock) - 0.182 * Math.sin(rock);
+      const contactX =
+        n.position.x +
+        halfSpan(n.quaternion) +
+        halfSpan(piece.quaternion) +
+        0.003;
+      piece.position.x = T.MathUtils.lerp(piece.position.x, contactX, pressure);
+      this.touched = op.beside;
+    }
     // The fingers begin closing before contact. Release precedes the
     // withdrawal, so no piece follows the wrist back into the air.
     const grasp = op.slide

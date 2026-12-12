@@ -543,12 +543,21 @@ export class TableScene {
           );
           if (!src || !dst) continue;
           const near = side === 0;
+          const beside = near
+            ? next.find(
+                (t) =>
+                  t.type === "hand" && Math.abs(dst.x - t.x - 0.94) < 0.001,
+              )
+            : undefined;
           const delay = this.movements.enqueue(
             {
               side,
               draw: true,
               target: dst.id,
               kind: dst.kind,
+              beside: beside
+                ? { id: beside.id, ...this.placement(beside) }
+                : undefined,
               ...this.route(src, dst),
             },
             now,
@@ -989,7 +998,9 @@ export class TableScene {
     for (const [id, mesh] of this.meshes)
       if (!this.movements.has(id))
         this.factory.add(
-          mesh,
+          dragging.has(id) || id === this.selected || this.flights.has(id)
+            ? mesh
+            : this.movements.rackPose(id, mesh),
           id === this.drawn ||
             id === this.selected ||
             (this.lastDiscard?.id === id && now - this.lastDiscard.at < 900),
@@ -1012,6 +1023,7 @@ export class TableScene {
       this.actor.grip,
       this.actor.lean,
       this.reduced.matches,
+      this.actor.target,
     );
     this.actor.fitSleeve(posture);
     this.optics.render(

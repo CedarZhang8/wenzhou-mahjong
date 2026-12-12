@@ -119,7 +119,7 @@ void main(){
  float line=p.y-.826*(p.x-.216)+.164*sin(p.x*6.3)-.109+
          .052*foldIn-.021*articulation.y;
  float rise=exp(-sq(23.*line))-.61*exp(-sq(29.*(line+.042)));
- float webFold=web*rise*(.48+.58*foldIn);
+ float webFold=web*rise*(.28+.46*foldIn);
  albedo*=1.-.247*webFold;
  N=normalize(N+webFold*(.289*N.zxy-.164*N.yzx));
  float flex=thumbJoint*.71+thumbBase*(.29+.47*foldIn);
@@ -151,6 +151,12 @@ void main(){
  vec3 power=illumination(w,N,mix(ao,1.,.44),mix(window,1.,.35));
  // Scatter the soft window light through the web of the thumb and
  // across the metacarpals, preserving the small enamel reflections.
+ // Diffuse light under the web softens the line between the
+ // opposed thumb and the palm as the hand turns toward the window.
+ float thenar=exp(-sq((p.x-.211-.185*p.y)*6.14)-sq((p.y+.037)*4.72));
+ float jointFill=thenar*(.41+.18*foldIn);
+ vec3 fill=illumination(w,normalize(N+.67*v+.27*incoming(w)),mix(ao,1.,.79),mix(window,1.,.69));
+ power=mix(power,fill,jointFill);
  float through=1.-smoothstep(-.21,.74,dot(N,incoming(w)));
  power+=through*vec3(.071,.059,.052)*(.72+.28*ao);
  float blood=1.-abs(dot(N,incoming(w)));
@@ -166,6 +172,13 @@ void main(){
  float gap=length(max(abs(tileSpace)-vec3(.36,.51,.18),vec3(0.)))-.06;
  float contact=pressure*(1.-smoothstep(-.014,.173,gap));
  rgb*=mix(vec3(1.),vec3(.51,.41,.36),contact);
+ // Shade the skin beneath the cuff, preserving the two shallow wrist
+ // creases as the radius turns. This stays in the hand's own frame.
+ float sleeve=p.y+.023*projectedNormal.y+.018*articulation.y;
+ float wristBand=1.-smoothstep(-.463,-.333,sleeve);
+ float tendon=p.y+.038*sin(13.*p.x-.46*articulation.y)+.011*warmth;
+ float wristLine=exp(-sq((tendon+.276)*72.))+.63*exp(-sq((tendon+.314)*98.));
+ rgb*=(1.-.465*wristBand)*(1.-.118*wristLine*(1.-.79*dorsal));
  gl_FragColor=vec4(photograph(rgb,w).rgb,movingFocus(w));
 }`;
 const clothShader =
@@ -318,6 +331,7 @@ export class Hands {
     }
   }
   readonly grip = vector();
+  readonly target = vector();
   readonly lean = new T.Vector4();
   side = -1;
   private active = 0;
@@ -343,6 +357,7 @@ export class Hands {
   ) {
     if (!this.fingers) return;
     this.grip.copy(pivot);
+    this.target.copy(piece?.position ?? pivot);
     this.side = side;
 
     const m = this.mesh;

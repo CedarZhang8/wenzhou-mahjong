@@ -9,11 +9,11 @@ const capacity = 192;
 const slots = new Map(TILE_KINDS.map((k, i) => [k, i]));
 // One indexed shell, including the lacquer backing. The rings describe the
 // profile from the jade reverse to the print face, in actual table units.
-function shell() {
+function shell(shadow = false) {
   const xyz: number[] = [],
     normals: number[] = [],
     triangles: number[] = [];
-  const profile = [
+  const rings = [
     [-0.24, 0.057, -1, 0],
     [-0.235, 0.029, -0.88, 0.48],
     [-0.218, 0.011, -0.57, 0.82],
@@ -23,7 +23,11 @@ function shell() {
     [0.234, 0.03, 0.88, 0.48],
     [0.24, 0.065, 1, 0],
   ];
-  const steps = 3,
+  // Both height fields resolve sub-pixel curvature through filtering.
+  // Keep the four support planes and the rounded silhouette, skipping
+  // just the two intermediate lip rings close to the print and back.
+  const profile = shadow ? rings.filter((_, i) => i !== 1 && i !== 6) : rings;
+  const steps = shadow ? 2 : 3,
     N = 4 * (steps + 1);
   for (const [j, [z, inset, nz, nxy]] of profile.entries()) {
     for (let corner = 0; corner < 4; corner++) {
@@ -89,7 +93,7 @@ void main(){
      tile.z=mix(original,face.z,transition.y);
   }
   float localWear=.14*(tool.x-.5)*normal.x+.13*(tool.y-.5)*normal.y;
-  float change=.035*(polish-.5+localWear);
+  float change=.046*(polish-.5+localWear);
   vec3 local=position;
   local.xy-=sign(position.xy)*abs(normal.z)*change;
   local.z-=sign(position.z)*(1.-abs(normal.z))*change;
@@ -221,6 +225,14 @@ void main(){
   n=normalize(n+crown*(across*bow+acrossFace*form));
   float rough=.226+glaze*.177+.115*green+(wear-.5)*.041+stain*.119+green*(cloud*.117-.063*edge);
   rough+=.098*lipWear+.083*bevel*dust+.081*scuff*crown;
+  // The corners that are rubbed by the thumb polish unevenly.
+  // In grazing light a worn corner loses the long strip of white
+  // specular reflection, but the support plane remains unchanged.
+  float rim=bevel*smoothstep(.26,.92,abs(dot(n,along)));
+  float handling=clamp(.43*amber+.51*polish+.31*p.x+.123*oil,.0,1.);
+  float buff=handling*(.36+.64*smoothstep(-.37,.39,p.x*(2.*offset-1.)+.71*glaze-.31));
+  n=normalize(n+rim*(.257*(buff-.27)*acrossFace+.124*(amber-.5)*across));
+  rough+=rim*(.197*buff-.034*polish);
   float recess=0.;
   // Seat-space gradients are independent of pixel size and viewing angle.
   // Opposite walls of the same groove catch the window and felt differently.
@@ -248,11 +260,14 @@ void main(){
   float join=1.-smoothstep(.0,.015,abs(p.z+.15));
   col*=1.-.24*join;
   col*=.988+.024*dust;
-  float base=1.-smoothstep(.005,.29,w.y);
+  // A tilted foot exposes the felt on one side. Draw the reflected
+  // green light over a shorter distance on that side of the bevel.
+  float reach=.112+.19*offset+.169*stain+.078*(batch-.51)*radial.x;
+  float base=1.-smoothstep(.005,reach,w.y);
   vec3 diffuse=col*illumination(w,n,ao,shadow);
   // Light reflected by the felt darkens the ivory toe and tints the
   // translucent lower band. Keep it legible against the contact shadow.
-  diffuse=mix(diffuse,diffuse*vec3(.67,.77,.68),base);
+  diffuse=mix(diffuse,diffuse*vec3(.67,.77,.68)*(.861+.336*batch),base);
   diffuse+=green*vec3(.004,.011,.008)*(.84+.15*n.y)*(.35+.65*smoothstep(0.,.052,w.y));
   float seam=stacked*(1.-smoothstep(.482,.581,w.y));
   diffuse*=1.-.46*seam;
@@ -271,6 +286,8 @@ void main(){
      spec*=.12+.192*glaze+.132*oil;
      spec+=image*visibility*film*(1.-rough*.84)*coated;
   }
+  spec*=1.-.641*buff*rim;
+  diffuse*=1.-.138*handling*rim;
   vec3 total=diffuse+spec*(1.+.44*recess);
   total+=max(.0,tile.y)*vec3(.046,.032,.011);
   gl_FragColor=photograph(total,w);
@@ -286,6 +303,7 @@ export class TileBatch {
     2,
   ).setUsage(T.DynamicDrawUsage);
   private tiles: T.InstancedMesh<T.BufferGeometry, T.ShaderMaterial>;
+  private caster: T.InstancedMesh<T.BufferGeometry, T.ShaderMaterial>;
   private prints: T.Texture;
   private resin: T.Texture;
   private hitGeometry = new T.BoxGeometry(0.86, 1.15, 0.48);
@@ -304,7 +322,8 @@ export class TileBatch {
     const geo = shell();
     geo.setAttribute("face", this.face);
     geo.setAttribute("transition", this.transition);
-    geo.setAttribute(
+    const proxy = shell(true);
+    proxy.setAttribute(
       "extent",
       new T.InstancedBufferAttribute(
         new Float32Array([0.42, 0.57, 0.24]),
@@ -326,12 +345,19 @@ export class TileBatch {
       }),
       capacity,
     );
-    this.tiles.layers.enable(1);
+    // Two render layers share one upload of the instance matrices.
+    // The lit layer keeps the full profile. Daylight supplies the shader
+    // when rendering just layer 1 into the two height fields.
+    this.caster = new T.InstancedMesh(proxy, this.tiles.material, capacity);
+    this.caster.instanceMatrix = this.tiles.instanceMatrix;
+    this.caster.layers.set(1);
+    this.caster.count = 0;
+    this.caster.frustumCulled = false;
     this.tiles.frustumCulled = false;
     this.tiles.count = 0;
     this.tiles.instanceMatrix.setUsage(T.DynamicDrawUsage);
     this.face.setUsage(T.DynamicDrawUsage);
-    scene.add(this.tiles);
+    scene.add(this.tiles, this.caster);
   }
   // The pick proxies never enter the scene or issue a draw call.
   make(kind?: string) {
@@ -388,7 +414,7 @@ export class TileBatch {
   }
   flush() {
     const shadows = this.tiles.count !== this.count || this.matricesChanged;
-    this.tiles.count = this.count;
+    this.tiles.count = this.caster.count = this.count;
     if (this.matricesChanged) this.tiles.instanceMatrix.needsUpdate = true;
     if (this.facesChanged)
       this.face.needsUpdate = this.transition.needsUpdate = true;
@@ -396,6 +422,8 @@ export class TileBatch {
     return shadows;
   }
   dispose() {
+    this.caster.geometry.dispose();
+    this.caster.dispose();
     this.tiles.geometry.dispose();
     this.tiles.material.dispose();
     this.tiles.dispose();

@@ -68,6 +68,7 @@ export class Fingers {
   private finger: Uint8Array;
   private weight: Float32Array;
   private pressed: Float32Array;
+  private thenar: Float32Array;
   private centers = Array.from({ length: 5 }, () => [v(), v()]);
   private pads = Array.from({ length: 5 }, () => v());
   // The distal segment of each finger casts a short contact shadow on
@@ -108,6 +109,7 @@ export class Fingers {
     this.finger = new Uint8Array(n);
     this.weight = new Float32Array(n);
     this.pressed = new Float32Array(n);
+    this.thenar = new Float32Array(n);
     const count = [0, 0, 0, 0, 0];
     const point = v();
     for (let i = 0; i < n; i++) {
@@ -123,6 +125,15 @@ export class Fingers {
               : x > -0.301
                 ? 2
                 : 3;
+      // Soft tissue at the base of the thumb thickens across the
+      // palm as it comes into opposition. Keep the fingertip and
+      // wrist outside the patch, including the duplicated UV seams.
+      const u = (x - 0.211 - 0.185 * y) * 7.79;
+      const h = (y + 0.061) * 4.91;
+      this.thenar[i] =
+        Math.exp(-u * u - h * h) *
+        (1 - T.MathUtils.smoothstep(y, 0.136, 0.302)) *
+        T.MathUtils.smoothstep(x, 0.013, 0.159);
       this.finger[i] = digit;
       this.weight[i] = T.MathUtils.smoothstep(y, roots[digit], pads[digit]);
       if (Math.abs(y - (pads[digit] - 0.128)) < 0.034)
@@ -243,6 +254,17 @@ export class Fingers {
             0.46 * phase(0.629, 0.69, 0.731, 0.821),
           0,
         ];
+    if (drop === 1) {
+      // Relax the two free fingers as the weight of a turning
+      // discard transfers from the thumb to the index finger.
+      const rotate = phase(0.298, 0.424, 0.456, 0.54);
+      const trail = phase(0.413, 0.515, 0.573, 0.666);
+      curl[2] -= 0.279 * rotate;
+      curl[3] -= 0.334 * trail;
+      curl[4] += 0.08 * rotate - 0.143 * trail;
+      shape[2] = 0.44 * lift - 0.54 * rotate + 0.39 * trail - 0.174 * free;
+      shape[3] = 0.59 * lift - 0.534 * trail + 0.43 * free;
+    }
     if (drop === 3) {
       // From the player's left hand the back of the little finger
       // faces the viewer. Open it before the wrist starts to roll
@@ -260,6 +282,16 @@ export class Fingers {
       curl[4] -= 0.151 * phase(0.641, 0.693, 0.764, 0.81);
       shape[0] -= 0.21 * phase(0.677, 0.756, 0.793, 0.857);
       shape[1] -= 0.43 * phase(0.64, 0.736, 0.775, 0.86);
+      // The ring finger and pinky peel away in succession as the
+      // index steers the last fraction of the slide.
+      const clear = phase(0.432, 0.544, 0.598, 0.698);
+      const flick = phase(0.539, 0.616, 0.664, 0.756);
+      curl[1] -= 0.146 * flick;
+      curl[0] += 0.083 * clear;
+      shape[2] -= 0.412 * clear;
+      shape[3] += 0.257 * clear - 0.381 * flick;
+      curl[2] -= 0.26 * clear;
+      curl[3] += 0.104 * clear - 0.361 * flick;
     }
     const inspect = piece?.userData.inspect;
     const pivot = inspect ? phase(0.392, 0.507, 0.556, 0.659) : 0;
@@ -268,6 +300,11 @@ export class Fingers {
     const guide = inspect ? phase(0.714, 0.789, 0.827, 0.903) : 0;
     if (inspect) {
       curl[0] += 0.19 * roll - 0.23 * place;
+      const pivotOut = phase(0.496, 0.568, 0.612, 0.687);
+      curl[4] -= 0.133 * pivotOut;
+      curl[1] -= 0.192 * pivotOut;
+      shape[1] += 0.284 * phase(0.68, 0.754, 0.81, 0.852);
+      curl[3] -= 0.214 * phase(0.459, 0.55, 0.602, 0.659);
       curl[1] -= 0.35 * pivot + 0.091 * guide;
       curl[2] -= 0.39 * roll + 0.26 * place;
       curl[3] += 0.18 * roll - 0.41 * place;
@@ -333,6 +370,29 @@ export class Fingers {
           .addScaledVector(raise, height + offset + padOffset);
         const lift = piece.userData.guide ?? 0;
         start.y += lift * (i === 0 ? 0.444 : i === 1 ? 0.329 : 0.0);
+        if (drop === 1) {
+          const pressureShift = phase(0.354, 0.448, 0.482, 0.587);
+          start.y +=
+            (i === 4 ? -0.077 : i === 0 ? 0.073 : -0.054) * pressureShift;
+          start.addScaledVector(
+            across,
+            (i === 4 ? 0.042 : -0.042) * pressureShift,
+          );
+        }
+        if (drop === 3) {
+          const turnOver = phase(0.394, 0.517, 0.573, 0.656);
+          const steer = phase(0.525, 0.583, 0.639, 0.718);
+          start.y +=
+            i === 0
+              ? 0.049 * turnOver - 0.068 * steer
+              : i === 1
+                ? 0.151 * steer
+                : -0.062 * turnOver;
+          start.addScaledVector(
+            across,
+            (i === 1 ? 0.093 : i === 4 ? -0.137 : -0.079) * turnOver,
+          );
+        }
         if (turn) {
           // Shift the load from the middle finger to the index as the
           // palm turns. Keep the thumb on the corner until the tile seats.
@@ -355,8 +415,11 @@ export class Fingers {
         if (inspect) {
           // Roll the thumb around the face as the middle finger
           // unweights. The index pivots on the opposite edge.
-          if (i === 4) start.y += 0.12 * pivot - 0.159 * roll + 0.128 * place;
-          else if (i === 0) {
+          if (i === 4) {
+            const edge = phase(0.492, 0.575, 0.624, 0.708);
+            start.y += 0.132 * pivot - 0.165 * roll + 0.143 * place;
+            start.addScaledVector(across, -0.128 * edge + 0.085 * guide);
+          } else if (i === 0) {
             start.y += 0.089 * pivot - 0.145 * roll + 0.021 * place;
             start.x +=
               Math.sign(hand.scale.x) * (0.092 * place + 0.117 * guide);
@@ -431,6 +494,10 @@ export class Fingers {
     }
     const a = this.position.array,
       b = this.normal.array;
+    const oppose =
+      ((0.003 + 0.017 * curl[4] + 0.009 * pivot - 0.007 * roll + 0.005 * flex) *
+        32767) /
+      127;
     for (let j = 0; j < this.finger.length; j++) {
       const i = j * 3,
         d = this.finger[j],
@@ -450,6 +517,12 @@ export class Fingers {
         a[l] = x + (flexPosition[l] - x) * bend;
         b[l] = T.MathUtils.clamp(n + (flexNormal[l] - n) * bend, -127, 127);
       }
+      if (this.thenar[j] > 0.001) {
+        const tissue = oppose * this.thenar[j];
+        a[i] += b[i] * tissue;
+        a[i + 1] += b[i + 1] * tissue;
+        a[i + 2] += b[i + 2] * tissue;
+      }
       const length = 32767 * weight * (1 - bend);
       a[i] += length * v.x;
       a[i + 1] += length * v.y;
@@ -458,7 +531,11 @@ export class Fingers {
     if (piece && ease > 0)
       this.contact(
         ease,
-        inspect ? 0.012 + 0.035 * phase(0.683, 0.749, 0.785, 0.831) : 0.019,
+        inspect
+          ? 0.012 + 0.035 * phase(0.683, 0.749, 0.785, 0.831)
+          : turn
+            ? 0.017 + 0.019 * phase(0.321, 0.398, 0.593, 0.747)
+            : 0.019,
       );
     if (
       drop &&

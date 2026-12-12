@@ -170,7 +170,10 @@ export class Tea {
       this.q.setFromEuler(this.angles.set(0.93, 0.508, 0.46, "ZYX")),
       lap,
     );
-    const roll = Math.sin(away * Math.PI) * 0.273 + 0.715 * away * (1 - lower);
+    const roll =
+      Math.sin(away * Math.PI) * 0.394 +
+      0.733 * away * (1 - lower) -
+      0.202 * Math.sin(lower * Math.PI);
     this.hand.multiply(this.q.setFromAxisAngle(x, -roll));
     this.hip.invert();
     this.handWorld.copy(this.wrist);

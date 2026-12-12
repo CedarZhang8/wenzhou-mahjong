@@ -5,6 +5,7 @@ import { Daylight, focus } from "./daylight";
 import empty from "./art/interior.webp";
 import street from "./art/street.webp";
 import { apartment } from "./apartment";
+import { soleContacts } from "./footwear";
 import { makeGuests } from "./guests";
 import terrazzo from "./art/terrazzo.webp";
 
@@ -23,6 +24,8 @@ const roomFS =
   apartment +
   `
 uniform sampler2D floorMap;
+uniform vec3 occupied;
+uniform vec4 contacts[6];
 varying vec3 ray;
 void main(){
   vec3 r=normalize(ray),o=cameraPosition;
@@ -44,6 +47,17 @@ void main(){
   floorCol*=.26+.74*smoothstep(.0,.8,distance);
   floorCol*=.21+.79*smoothstep(.0,10.,under);
   floorCol*=.45+.55*smoothstep(.0,3.5,distance);
+  if(wall.y< -13.4 && under<14.){
+    float shoe=64.;
+    for(int i=0;i<6;i++){
+      if(occupied[i/2]<.5)continue;
+      vec2 r=ground.xz-contacts[i].xy;
+      vec2 d=contacts[i].zw-contacts[i].xy;
+      vec2 delta=r-d*clamp(dot(r,d)/dot(d,d),.0,1.);
+      shoe=min(shoe,dot(delta,delta));
+    }
+    floorCol*=(.23+.77*smoothstep(.64,2.37,shoe))*(.46+.54*smoothstep(.51,12.9,shoe));
+  }
   vec3 color=mix(floorCol,room,smoothstep(-18.,-13.4,wall.y));
   gl_FragColor=vec4(pow(max(color,vec3(.0001)),vec3(.4545)),defocus(o+min(floorT,wallT)*r));
 }`;
@@ -171,6 +185,8 @@ export class Optics {
         uniforms: {
           ...this.light.uniforms,
           floorMap: { value: this.textures[1] },
+          occupied: this.guests.uniforms.present,
+          contacts: { value: soleContacts() },
         },
         vertexShader: roomVS,
         fragmentShader: roomFS,
@@ -225,6 +241,7 @@ export class Optics {
     point: T.Vector3,
     lean: T.Vector4,
     freeze: boolean,
+    tile?: T.Vector3,
   ) {
     this.guests.uniforms.lean.value.copy(lean);
     if (!freeze)
@@ -249,7 +266,11 @@ export class Optics {
       }
       this.prevPoint.copy(pt);
     }
-    this.guests.rig.update(this.sceneTime, lean);
+    this.guests.rig.update(
+      this.sceneTime,
+      lean,
+      side < 0 || freeze ? undefined : tile,
+    );
     if (!freeze && this.guests.uniforms.present.value.x > 0.5) {
       const hand = this.guests.rig.palm.clone().project(camera);
       if (side < 0 && this.lastSide < 0 && dt > 0 && dt < 110) {

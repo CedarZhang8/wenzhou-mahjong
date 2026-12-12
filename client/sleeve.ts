@@ -41,7 +41,7 @@ export class Sleeve {
     axis.normalize();
     const pole = out.clone().addScaledVector(axis, -out.dot(axis)).normalize();
     const inFrame = seat !== 0;
-    const span = inFrame ? 6.39 : 7.05;
+    const span = inFrame ? (seat === 3 ? 5.975 : 6.39) : 7.05;
     const flex = Math.sqrt(Math.max(0.04, span ** 2 - (distance * 0.5) ** 2));
     const elbow = wrist
       .clone()
@@ -75,7 +75,7 @@ export class Sleeve {
       // hand lowers, so the wrist need not kink around that rack.
       const clearance = 1 - T.MathUtils.smoothstep(behind, 7.71, 11.87);
       const over = clearance * T.MathUtils.smoothstep(wrist.y, -0.13, 1.7);
-      elbow.addScaledVector(lateral, (seat === 2 ? 0.92 : 1.48) * over);
+      elbow.addScaledVector(lateral, (seat === 2 ? 0.92 : 1.055) * over);
       const edge = elbow.dot(away);
       const above = 1 - T.MathUtils.smoothstep(edge, 10.92, 13.22);
       const height = T.MathUtils.smoothstep(wrist.y, 0.37, 1.98);

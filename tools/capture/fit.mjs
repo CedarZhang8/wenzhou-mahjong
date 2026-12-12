@@ -98,6 +98,24 @@ export function measureSupport(scene, contact = false) {
     if (part === 0 || part === 5) cloth.push([ix[i], ix[i + 1], ix[i + 2]]);
     if (part === 1 || part === 6) jaw.push([ix[i], ix[i + 1], ix[i + 2]]);
   }
+  // Sample the actual sleeve rather than assuming a fixed cuff
+  // radius. The inside edge follows the wrist during both the
+  // release and the later return to the cup.
+  const cuff = new Map();
+  for (let i = 0; i < A.position.count; i++) {
+    if (
+      A.joint.getX(i) !== -1 ||
+      A.joint.getY(i) !== 2 ||
+      A.joint.getZ(i) !== 1
+    )
+      continue;
+    const u = A.joint.getW(i);
+    if (u < 0.845) continue;
+    if (!cuff.has(u)) cuff.set(u, []);
+    cuff.get(u).push(i);
+  }
+  const sections = Array.from(cuff.values()).reverse();
+  const wrist = hand.filter(([, , v]) => v < -0.55);
   const history = [];
   const fmt = (n) => +n.toFixed(3);
   const size = 436,
@@ -123,6 +141,8 @@ export function measureSupport(scene, contact = false) {
     for (const key of [
       "expression",
       "attention",
+      "nape",
+      "sight",
       "ribs",
       "spine",
       "relaxed",
@@ -149,6 +169,46 @@ export function measureSupport(scene, contact = false) {
     gl.endTransformFeedback();
     gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, verts);
     if (gl.getError()) throw Error("Failed to read the pose");
+    // Resolve the wrist along the centreline. Estimate the outer
+    // surface in the direction of the skin from the matching ring.
+    const centers = sections.map((loop) =>
+      [vx, vy, vz].map((f) => loop.reduce((n, k) => n + f(k), 0) / loop.length),
+    );
+    let allowance = Infinity,
+      inside = 0;
+    for (const [p] of wrist) {
+      const u = vx(p),
+        v = vy(p),
+        w = vz(p);
+      for (let j = 1; j < sections.length; j++) {
+        const [x, y, z] = centers[j - 1],
+          b = centers[j];
+        const a = b[0] - x,
+          c = b[1] - y,
+          d = b[2] - z;
+        const t =
+          ((u - x) * a + (v - y) * c + (w - z) * d) / (a * a + c * c + d * d);
+        if (t < 0 || t > 1) continue;
+        const px = x + t * a,
+          py = y + t * c,
+          pz = z + t * d;
+        const i = u - px,
+          k = v - py,
+          l = w - pz,
+          span = Math.hypot(i, k, l);
+        let support = -Infinity;
+        for (const q of sections[j]) {
+          support = Math.max(
+            support,
+            (vx(q) - b[0]) * i + (vy(q) - b[1]) * k + (vz(q) - b[2]) * l,
+          );
+        }
+        if (span > 0.001)
+          allowance = Math.min(allowance, support / span - span);
+        inside++;
+        break;
+      }
+    }
     const x = (i) => (vx(i) + 8) * pixels;
     const y = (i) => (vy(i) + 5) * pixels;
     function clearance(triangles, points = hand) {
@@ -278,6 +338,7 @@ export function measureSupport(scene, contact = false) {
     }
     history.push({
       t: fmt(t),
+      wrist: { allowance: fmt(allowance), samples: inside },
       gaps: distances.map(fmt),
       closest: closest.map((p) => p.map(fmt)),
       tips,

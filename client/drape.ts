@@ -25,6 +25,7 @@ export class Drape {
     ribs: readonly Vector4[],
     support: Vector4,
     lean: Vector4,
+    neck?: Vector4,
   ) {
     const dt = t - this.time;
     if (dt === 0) return;
@@ -46,6 +47,14 @@ export class Drape {
           0.34 * higher +
           0.66 * raising +
           0.64 * prop;
+        // The collar is pinned to the clavicle. Its pull is opposed
+        // by the resting elbow and the waistband. Use the pose for
+        // these anchors so a paused or interrupted gesture stays put.
+        const turn = s === 2 && neck ? neck.x - neck.z : 0;
+        const near = s === 2 ? Math.max(0, x) : s === 0 ? Math.max(0, -x) : 0;
+        const returning =
+          s === 0 ? support.x - support.y - 0.46 * support.z : 0;
+        const reach = s === 2 && neck ? neck.z : 0;
         const pull =
           0.41 * weight * x + 0.61 * raising + 0.32 * prop - 0.23 * shift * x;
         for (let j = 0; j < grid; j++) {
@@ -69,6 +78,26 @@ export class Drape {
                 (0.29 * pull + 0.11 * hitch) * pinned,
             )
             .multiplyScalar(looseness);
+          if (s !== 1 && pinned > 0) {
+            const lift = reach * (0.231 - 0.33 * x) + turn * 0.279;
+            // Pass the diagonal strain down to the breast before the
+            // slack collects at the side seam. The intervening rings
+            // are free to lag behind these kinematic anchors.
+            const sleeve =
+              near * (returning * 0.52 + reach * 0.228 - 0.29 * shift);
+            const yoke = h * h;
+            target.x +=
+              pinned * (0.196 * turn + 0.187 * sleeve - 0.115 * reach * x);
+            target.y +=
+              pinned *
+              (yoke * (lift + 0.38 * sleeve) -
+                0.19 * reach * chest +
+                0.61 * returning * x);
+            target.z +=
+              pinned *
+              (yoke * (0.231 * turn - 0.447 * sleeve) +
+                chest * (0.223 * reach + 0.286 * returning * x));
+          }
           if (reset) {
             this.previous[q].copy(target);
             this.current[q].copy(target);
@@ -136,9 +165,19 @@ export class Drape {
         right = i === grid - 1 ? q : q + 1;
       // Negative strain slackens a fabric strip. One end is attached to
       // the moving shoulder and the other is held under the waist.
-      const strain =
-        (this.current[low].y - this.current[high].y) * 1.93 +
-        (this.current[left].x - this.current[right].x) * 2.47;
+      // In-plane compression along the most compressed direction.
+      // Include shear: a pulled shoulder can form a diagonal fold
+      // even when horizontal and vertical stretches cancel.
+      const ax = this.current[left],
+        bx = this.current[right];
+      const ay = this.current[low],
+        by = this.current[high];
+      const xx = (ax.x - bx.x) * (i === 0 || i === grid - 1 ? 0.4762 : 0.2381);
+      const yy = (ay.y - by.y) * (j === 0 || j === grid - 1 ? 0.4608 : 0.2304);
+      const xy = ((ax.y - bx.y) * 0.2381 + (ay.x - by.x) * 0.2304) * 0.5;
+      const trace = 0.5 * (xx + yy);
+      const principal = trace + Math.sqrt((xx - yy) ** 2 * 0.25 + xy * xy);
+      const strain = 5.16 * trace + 4.29 * principal;
       this.field[q].set(p.x, p.y, p.z, MathUtils.clamp(strain, -1, 1));
     }
   }

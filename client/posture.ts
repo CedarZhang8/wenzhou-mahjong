@@ -31,7 +31,63 @@ export class Posture {
   readonly expression = [new Vector4(), new Vector4(), new Vector4()];
   readonly ribs = [new Vector4(), new Vector4(), new Vector4()];
   readonly spine = [new Vector4(), new Vector4(), new Vector4()];
-  update(tick: number, lean: Vector4) {
+  // Yaw, pitch and engagement at each seat. The fourth channel
+  // carries the residual eye movement ahead of the head. Only a
+  // visible tile centre is needed. No kind or private slot enters here.
+  readonly sight = [
+    new Vector4(0, 0, 0, 0),
+    new Vector4(0, 0, 0, 0),
+    new Vector4(0, 0, 0, 0),
+  ];
+  private lastLook = -1;
+  private followPiece(tick: number, lean: Vector4, tile?: Vector3) {
+    const dt = tick - this.lastLook;
+    if (dt === 0) return;
+    this.lastLook = tick;
+    for (let i = 0; i < 3; i++) {
+      const sight = this.sight[i];
+      if (dt < 0 || dt > 0.275) sight.set(0, 0, 0, 0);
+      const idle = !tile || lean.z < 0.035;
+      const active = lean.x === i + 1;
+      const d = MathUtils.clamp(dt, 0, 0.067);
+      const fade = 1 - Math.exp(-d * (active ? 16 : 8 + i * 0.97));
+      if (idle) {
+        sight.z *= Math.exp(-d * 9.5);
+        sight.w *= Math.exp(-d * 14);
+        if (sight.z < 0.003) sight.set(0, 0, 0, 0);
+        continue;
+      }
+      // The local +z axis at each seat faces the centre of the table.
+      const s = i - 1;
+      const across = s === 0 ? tile.x : s * tile.z;
+      const depth = s === 0 ? 15.92 + tile.z : 14.93 - s * tile.x;
+      const near = Math.max(0.42, depth - (active ? 2.31 : 1.28));
+      const y = (s > 0 ? 8.41 : 9.57) - tile.y;
+      const yaw = Math.atan2(across, near);
+      const pitch = Math.atan2(y, Math.hypot(across, near));
+      const look = MathUtils.smoothstep(lean.z, 0.17, 0.92);
+      // Follow from a distance. A player reads their own discard more
+      // directly than the people on either side of them.
+      const ease = (active ? 0.87 : 0.427 + 0.047 * i) * look;
+      const angle = MathUtils.clamp(
+        yaw * (active ? 0.87 : 0.667),
+        -0.563,
+        0.563,
+      );
+      const inclination = MathUtils.clamp(pitch, 0.19, 0.867);
+      const k = sight.z < 0.003 ? 1 : fade;
+      sight.x = MathUtils.lerp(sight.x, angle, k);
+      sight.y = MathUtils.lerp(sight.y, inclination, k);
+      sight.z = MathUtils.lerp(sight.z, ease, fade);
+      sight.w = MathUtils.lerp(
+        sight.w,
+        Math.tanh(2.6 * yaw - 1.88 * sight.x),
+        1 - Math.exp(-d * 27),
+      );
+    }
+  }
+  update(tick: number, lean: Vector4, tile?: Vector3) {
+    this.followPiece(tick, lean, tile);
     const clock = tick % 19.8;
     for (let i = 0; i < 3; i++) {
       const s = i - 1;
@@ -53,7 +109,13 @@ export class Posture {
       const chin =
         gesture(blinkTime, 1.483, 1.76, 1.85, 2.093) +
         0.63 * gesture(blinkTime, 4.8, 5.19, 5.46, 5.82);
-      this.expression[i].set(lids, glance, chin, lifting);
+      const sight = this.sight[i];
+      this.expression[i].set(
+        lids,
+        MathUtils.lerp(glance, sight.w, sight.z),
+        chin,
+        lifting,
+      );
       // Saccade first, then the head turns, then the cheek lifts.
       // Avoid repeating in unison even over several turns.
       const phase = (tick * (1.0 - 0.065 * s) + [0.58, 4.96, 10.34][i]) % 23.71;
@@ -166,6 +228,22 @@ export class Posture {
           0.23 * load +
           (i === 1 ? -0.63 + 0.4 * readjust : 0),
       );
+      if (tile && lifting > 0) {
+        // A reach over the middle of the table starts at the hips.
+        // Weight it by the actual wrist extension so a distant tile
+        // cannot pull a player forward before they raise their arm.
+        const depth = s === 0 ? 15.92 + tile.z : 14.93 - s * tile.x;
+        const across = s === 0 ? tile.x : s * tile.z;
+        const transfer =
+          lifting *
+          MathUtils.smoothstep(lean.w, 0.03, 0.897) *
+          MathUtils.smoothstep(Math.hypot(depth, across * 0.625), 10, 21);
+        const back = this.spine[i];
+        back.x += Math.min(0.158, Math.max(0, 0.514 - back.x)) * transfer;
+        back.y += lean.y * 0.099 * transfer;
+        back.z += lean.y * 0.026 * transfer;
+        back.w += 0.184 * MathUtils.clamp(across, -6, 6) * transfer;
+      }
       if (s < 0) {
         // A player with a drink at the lips stays more upright. Release
         // that constraint as the supporting hand returns to the lap.
@@ -179,6 +257,10 @@ export class Posture {
         );
         back.y = MathUtils.lerp(back.y, Math.min(back.y, 0.055), hold);
         back.w *= 1 - 0.64 * hold;
+        const armDown =
+          gesture(tick % 37.41, 1.72, 2.46, 3.96, 5.48) * (1 - lifting);
+        back.x -= 0.026 * armDown;
+        back.z -= 0.019 * armDown;
       }
       if (s > 0) {
         // Eyes lead. Transfer the turn to the lower neck and
@@ -226,6 +308,14 @@ export class Posture {
           response(0.347),
           nodBack,
         );
+        // Keep the centre of gravity on the chair while the eyes
+        // follow a discard. The collar and projected arm will move
+        // farther than the spine itself.
+        const seated = this.spine[i];
+        const quiet = 1 - lifting;
+        seated.x = MathUtils.lerp(seated.x, 0.048, 0.63 * quiet);
+        seated.w *= 1 - 0.59 * quiet;
+        seated.y *= 1 - 0.44 * quiet;
         const aim =
           -0.117 * Math.cos(1.52 * tick + 2) +
           0.158 * gesture(t, 0.77, 1.17, 1.97, 2.35) -
@@ -239,7 +329,13 @@ export class Posture {
           0.086 * look -
           0.044 * this.neck.x +
           0.034 * nodBack;
-        this.hair.step(tick, nod, aim + this.spine[i].y, tilt, this.spine[i].z);
+        this.hair.step(
+          tick,
+          MathUtils.lerp(nod, sight.y - seated.x, sight.z),
+          MathUtils.lerp(aim + seated.y, sight.x, sight.z),
+          seated.x,
+          seated.z,
+        );
       }
     }
     const fall = this.tea.pose(tick, this.spine[0], this.ribs[0].x);
@@ -258,7 +354,7 @@ export class Posture {
       this.tea.hand,
     );
     this.palm.copy(this.tea.handWorld);
-    this.cloth.step(tick, this.spine, this.ribs, this.support, lean);
+    this.cloth.step(tick, this.spine, this.ribs, this.support, lean, this.neck);
   }
   shoulder(lean: Vector4) {
     const i = lean.x - 1,
@@ -269,14 +365,14 @@ export class Posture {
     // Coordinates of the armhole inside the jacket. Apply the very
     // same rotations about the hip, in their shader order.
     const pivot = new Vector3(
-      arm * 3.45,
+      arm * (3.45 - 0.203 * lean.z),
       4.89 +
         0.08 * breath +
         0.4 * settle * arm +
-        0.4 * lean.z +
+        (s > 0 ? 0.865 : 0.677) * lean.z +
         0.36 * Math.max(0, weight * arm) +
         4.7,
-      0.23 + 0.24 * lean.z,
+      0.23 + 0.48 * lean.z,
     );
     pivot
       .applyAxisAngle(x, tilt)
