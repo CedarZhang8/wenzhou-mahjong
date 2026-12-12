@@ -1,0 +1,323 @@
+import * as T from "three";
+import type { Hands } from "./hands";
+import { frameTable, HandShutter } from "./camera";
+import { Daylight, focus } from "./daylight";
+import empty from "./art/interior.webp";
+import street from "./art/street.webp";
+import { apartment } from "./apartment";
+import { soleContacts } from "./footwear";
+import { makeGuests } from "./guests";
+import terrazzo from "./art/terrazzo.webp";
+
+const roomVS = `
+varying vec3 ray;
+void main(){
+  vec4 v=inverse(projectionMatrix)*vec4(position.xy,0.,1.);
+  ray=transpose(mat3(viewMatrix))*v.xyz;
+  gl_Position=vec4(position.xy,.999999,1.);
+}`;
+
+// A finite, camera-projected set. The back wall, seat backs and floor sit at
+// different distances. The floor extends underneath and beyond the plate.
+const roomFS =
+  focus +
+  apartment +
+  `
+uniform sampler2D floorMap;
+uniform vec3 occupied;
+uniform vec4 contacts[6];
+varying vec3 ray;
+void main(){
+  vec3 r=normalize(ray),o=cameraPosition;
+  float floorT=(o.y+17.)/max(-r.y,.00001);
+  vec3 ground=o+floorT*r;
+  float wallT=(o.z+22.5)/max(.0001,-r.z);
+  vec3 wall=o+wallT*r;
+  vec2 uv=projectSet(wall);
+  vec3 room=outside(wall,r,uv,texture2D(reflectedSet,uv,.74).rgb,.97);
+  vec3 floorCol=texture2D(floorMap,ground.xz/51.,1.3).rgb;
+  floorCol*=.49+.27*smoothstep(-25.,25.,ground.x)-.28*(1.-smoothstep(5.,16.,length(ground.xz)));
+  // Broad furniture shadows and the much shorter occlusion close to a foot.
+  vec2 foot=abs(ground.xz)-8.82;
+  vec2 chair=abs(ground.xz)-vec2(15.12,0.);
+  vec2 back=ground.xz+vec2(0.,15.96);
+  float limb=min(length(abs(chair)-vec2(4.15,4.67)),length(abs(back)-vec2(4.67,4.15)));
+  float distance=min(limb,length(foot));
+  float under=min(length(chair),length(back));
+  floorCol*=.26+.74*smoothstep(.0,.8,distance);
+  floorCol*=.21+.79*smoothstep(.0,10.,under);
+  floorCol*=.45+.55*smoothstep(.0,3.5,distance);
+  if(wall.y< -13.4 && under<14.){
+    float shoe=64.;
+    for(int i=0;i<6;i++){
+      if(occupied[i/2]<.5)continue;
+      vec2 r=ground.xz-contacts[i].xy;
+      vec2 d=contacts[i].zw-contacts[i].xy;
+      vec2 delta=r-d*clamp(dot(r,d)/dot(d,d),.0,1.);
+      shoe=min(shoe,dot(delta,delta));
+    }
+    floorCol*=(.23+.77*smoothstep(.64,2.37,shoe))*(.46+.54*smoothstep(.51,12.9,shoe));
+  }
+  vec3 color=mix(floorCol,room,smoothstep(-18.,-13.4,wall.y));
+  gl_FragColor=vec4(pow(max(color,vec3(.0001)),vec3(.4545)),defocus(o+min(floorT,wallT)*r));
+}`;
+
+const lensVS = `varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}`;
+const lensFS = `
+uniform sampler2D exposure;
+uniform vec2 px;
+uniform vec4 swipe;
+uniform float exposureTime;
+uniform bool economy;
+uniform float noiseSeed;
+varying vec2 v;
+float grain(vec2 p){
+  vec3 p3=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
+  p3+=dot(p3,p3.yxz+33.33+noiseSeed);
+  return fract((p3.x+p3.y)*p3.z);
+}
+float blurRadius(float encoded){
+   return encoded>.73?max(.0,(encoded-.747)/.37):encoded;
+}
+void main(){
+ vec2 c=v-.5;
+ float d2=dot(c,c);
+ vec4 center=texture2D(exposure,v);
+ float coc=blurRadius(center.a);
+ vec2 radius=(.32+3.21*coc)*px;
+ // The centre stays at native sampling density. Distant objects lose
+ // contrast gradually, without a halo on the sharp edge of a printed tile.
+ vec3 col=center.rgb*3.;
+ float weight=3.;
+ // Sample every other ray on battery. Keep the same focal plane.
+ for(int i=0;i<8;i++){
+  if(economy && i>=4)break;
+  float phi=(economy?1.570796:.785398)*float(i);
+  vec2 dir=vec2(cos(phi),sin(phi));
+  vec4 sampleColor=texture2D(exposure,v+radius*dir);
+  float w=1.-smoothstep(.0,.35,abs(blurRadius(sampleColor.a)-coc))*.80;
+  col+=sampleColor.rgb*w;
+  weight+=w;
+ }
+ col/=weight;
+ // Integrate short shutter streaks along the moving hand. An alpha marker
+ // keeps the static hand rack and the rest of the view at full resolution.
+ if(exposureTime>.0){
+   vec2 d=v-swipe.zw;
+   vec2 path=swipe.xy;
+   float factor=clamp(1.-dot(d,path)/max(dot(path,path),.000001)*.003,.0,1.);
+   path*=factor;
+   vec3 scan=vec3(0.);
+   float covered=.0;
+   float aperture=0.;
+   float inside=step(.73,center.a);
+   // Distribute each shutter sample across the same pupil as the still
+   // exposure. Sampling the raw image along the motion alone removes
+   // all depth of field as soon as an object starts to move.
+   float jitter=grain(gl_FragCoord.xy);
+   vec2 pupil=vec2(.827,.562);
+   const mat2 spin=mat2(-.737369,.67549,-.67549,-.737369);
+   for(int i=0;i<16;i++){
+      if(economy && i>=6)break;
+      float f=(float(i)+jitter)/(economy?6.:16.)-.5;
+      float ring=fract(.226+float(i)*.57142857);
+      vec2 aperturePoint=pupil*sqrt(1.45*ring+.046);
+      pupil=spin*pupil;
+      vec4 tap=texture2D(exposure,v+path*f+aperturePoint*radius);
+      float visible=step(.73,tap.a);
+      float w=1.-f*f*.85;
+      scan+=mix(col,tap.rgb,max(inside,visible))*w;
+      covered+=visible*w;
+      aperture+=w;
+   }
+   col=mix(col,scan/aperture,min(1.,covered));
+ }
+ col*=1.-.34*d2;
+ float n=grain(gl_FragCoord.xy)+grain(gl_FragCoord.yx+37.)-1.;
+ col+=n*.022;
+ gl_FragColor=vec4(col,1.);
+}`;
+
+export class Optics {
+  readonly light: Daylight;
+  private buffer: T.WebGLRenderTarget;
+  private readonly standardSamples: number;
+  private room: T.Mesh<T.PlaneGeometry, T.ShaderMaterial>;
+  private output: T.Mesh<T.PlaneGeometry, T.ShaderMaterial>;
+  private width = 0;
+  private height = 0;
+  private readonly path = new HandShutter();
+  private prevAt = 0;
+  private shadowsInvalid = true;
+  private sceneTime = 0;
+  private guests: ReturnType<typeof makeGuests>;
+  private textures: T.Texture[];
+  constructor(
+    scene: T.Scene,
+    loaded: () => void,
+    private readonly software = false,
+  ) {
+    const small = matchMedia("(pointer:coarse)").matches;
+    this.light = new Daylight(software ? 384 : small ? 768 : 1024);
+    this.standardSamples = software ? 0 : small ? 2 : 4;
+    this.buffer = new T.WebGLRenderTarget(1, 1, {
+      samples: this.standardSamples,
+    });
+    const rc = new T.PerspectiveCamera(42, 16 / 9, 0.1, 150);
+    frameTable(rc, 1280, 720, 33, 98, 0, 0);
+    const reference = new T.Matrix4().multiplyMatrices(
+      rc.projectionMatrix,
+      rc.matrixWorldInverse,
+    );
+    const loader = new T.TextureLoader();
+    this.textures = [empty, terrazzo, street].map((url) => {
+      const t = loader.load(url, loaded);
+      t.colorSpace = T.SRGBColorSpace;
+      return t;
+    });
+    this.guests = makeGuests(scene, loaded);
+    this.light.uniforms.reflectedSet.value = this.textures[0];
+    this.light.uniforms.neighborhood.value = this.textures[2];
+    this.light.uniforms.roomProjection.value.copy(reference);
+    this.textures[1].wrapS = this.textures[1].wrapT = T.RepeatWrapping;
+    const geometry = new T.PlaneGeometry(2, 2);
+    this.room = new T.Mesh(
+      geometry,
+      new T.ShaderMaterial({
+        uniforms: {
+          ...this.light.uniforms,
+          floorMap: { value: this.textures[1] },
+          occupied: this.guests.uniforms.present,
+          contacts: { value: soleContacts() },
+        },
+        vertexShader: roomVS,
+        fragmentShader: roomFS,
+        depthWrite: false,
+      }),
+    );
+    this.room.renderOrder = 99;
+    this.room.frustumCulled = false;
+    scene.add(this.room);
+    this.output = new T.Mesh(
+      geometry,
+      new T.ShaderMaterial({
+        uniforms: {
+          exposure: { value: this.buffer.texture },
+          px: { value: new T.Vector2(1, 1) },
+          noiseSeed: { value: 0 },
+          swipe: { value: new T.Vector4() },
+          exposureTime: { value: 0 },
+          economy: { value: software },
+        },
+        vertexShader: lensVS,
+        fragmentShader: lensFS,
+        depthWrite: false,
+        depthTest: false,
+      }),
+    );
+    this.output.frustumCulled = false;
+  }
+  setEconomy(enabled: boolean) {
+    this.output.material.uniforms.economy.value = enabled || this.software;
+    const samples = enabled ? 0 : this.standardSamples;
+    if (this.buffer.samples !== samples) {
+      // Changing the MSAA attachment requires a new framebuffer, even
+      // when the screen already fits within the smaller pixel budget.
+      this.buffer.dispose();
+      this.buffer.samples = samples;
+    }
+  }
+  loadGuests(hand: Promise<ArrayBuffer>) {
+    return this.guests.load(hand);
+  }
+  setSkin(skin: T.Texture) {
+    this.guests.uniforms.palmColor.value = skin;
+  }
+  setSeats(left: boolean, far: boolean, right: boolean) {
+    this.guests.uniforms.present.value.set(+left, +far, +right);
+  }
+  shutter(
+    camera: T.PerspectiveCamera,
+    now: number,
+    side: number,
+    point: T.Vector3,
+    lean: T.Vector4,
+    freeze: boolean,
+    tile?: T.Vector3,
+  ) {
+    this.guests.uniforms.lean.value.copy(lean);
+    if (!freeze)
+      this.sceneTime += Math.max(0, Math.min(65, now - this.prevAt)) * 0.001;
+    this.guests.uniforms.tick.value = this.sceneTime;
+    const dt = now - this.prevAt;
+    const u = this.output.material.uniforms;
+    this.guests.rig.update(
+      this.sceneTime,
+      lean,
+      side < 0 || freeze ? undefined : tile,
+    );
+    const subject =
+      side >= 0
+        ? point
+        : this.guests.uniforms.present.value.x > 0.5
+          ? this.guests.rig.palm
+          : undefined;
+    u.exposureTime.value = this.path.track(
+      camera,
+      side,
+      freeze ? undefined : subject,
+      dt,
+      u.swipe.value,
+    )
+      ? 1
+      : 0;
+    this.prevAt = now;
+    return this.guests.rig;
+  }
+  restore() {
+    this.shadowsInvalid = true;
+    this.prevAt = 0;
+  }
+  render(
+    renderer: T.WebGLRenderer,
+    scene: T.Scene,
+    camera: T.PerspectiveCamera,
+    now: number,
+    refresh: boolean,
+    dynamic: boolean,
+    actor: Hands,
+  ) {
+    const { width, height } = renderer.domElement;
+    if (this.width !== width || this.height !== height) {
+      this.width = width;
+      this.height = height;
+      this.buffer.setSize(width, height);
+      const density = renderer.getPixelRatio();
+      this.output.material.uniforms.px.value.set(
+        density / width,
+        density / height,
+      );
+    }
+    this.output.material.uniforms.noiseSeed.value = (now * 0.001) % 7;
+    renderer.info.autoReset = false;
+    renderer.info.reset();
+    if (refresh || dynamic || this.shadowsInvalid)
+      this.light.render(renderer, scene, camera);
+    // One last pass removes a hand or a pair of dice after it leaves the frame.
+    this.shadowsInvalid = dynamic;
+    renderer.setRenderTarget(this.buffer);
+    actor.prepare(renderer, camera);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    renderer.render(this.output, camera);
+  }
+  dispose() {
+    for (const t of this.textures) t.dispose();
+    this.guests.dispose();
+    this.light.dispose();
+    this.buffer.dispose();
+    this.room.geometry.dispose();
+    this.room.material.dispose();
+    this.output.material.dispose();
+  }
+}

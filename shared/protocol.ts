@@ -1,3 +1,4 @@
+import type { GameAction, GameView } from "./game.js";
 import { z } from "zod";
 export type Capacity = 3 | 4;
 export type Tile = { id: string; kind: string };
@@ -9,20 +10,23 @@ export type DrawEvent = {
   position: number;
   tileId: string;
   seat: number;
-  type: "deal" | "draw";
+  type: "deal" | "draw" | "replacement";
 };
 export type Manifest = {
-  version: 1;
+  version: 1 | 2;
   roundId: string;
-  rules: "foundation-128-v1";
+  rules: "foundation-128-v1" | "wenzhou-128-v2";
   seats: string[];
-  dealerSeat: 0;
+  dealerSeat: number;
+  luckyDice?: [number, number];
+  base?: number;
   wall: Tile[];
   dice: [number, number];
   salt: string;
 };
 export type Audit = {
-  status: "exhausted" | "abandoned";
+  status: "exhausted" | "abandoned" | "won";
+  actions?: { seat: number; action: GameAction }[];
   manifest: Manifest;
   commitment: string;
   cut: number;
@@ -64,6 +68,7 @@ export type Snapshot = {
   allOfflineSince: number | null;
   roundNumber: number;
   audit: Audit | null;
+  game?: GameView;
 };
 const requestId = z.string().min(1).max(80);
 const base = { requestId, roundId: z.string().max(80).nullable() };
@@ -76,6 +81,14 @@ const angle = z
   .max(Math.PI * 4);
 const pose = { tileId, x: coord, z: coord, angle };
 export const commandSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      ...base,
+      type: z.literal("choose"),
+      revision: z.number().int().nonnegative(),
+      optionId: z.string().max(400),
+    })
+    .strict(),
   z.object({ ...base, type: z.literal("ready") }).strict(),
   z.object({ ...base, type: z.literal("seatRoll") }).strict(),
   z
@@ -106,6 +119,7 @@ export const authSchema = z.discriminatedUnion("type", [
       token: z.string().regex(/^[0-9a-f]{64}$/),
       name: z.string().trim().min(1).max(14),
       capacity: z.union([z.literal(3), z.literal(4)]),
+      mode: z.enum(["foundation", "wenzhou"]).optional(),
     })
     .strict(),
   z
@@ -138,16 +152,7 @@ export type ServerMessage =
       code?: "RESUME_REJECTED";
     }
   | { type: "expired" };
-export const TILE_KINDS = [
-  ...["m", "p", "s"].flatMap((s) =>
-    Array.from({ length: 9 }, (_, i) => `${s}${i + 1}`),
-  ),
-  "z1",
-  "z2",
-  "z3",
-  "z4",
-  "z7",
-];
+export { TILE_KINDS } from "./tile-kinds.js";
 export function canonicalManifest(m: Manifest) {
   return JSON.stringify({
     version: m.version,
@@ -158,6 +163,7 @@ export function canonicalManifest(m: Manifest) {
     wall: m.wall.map((t) => ({ id: t.id, kind: t.kind })),
     dice: m.dice,
     salt: m.salt,
+    ...(m.version === 2 ? { luckyDice: m.luckyDice, base: m.base } : {}),
   });
 }
 export function wallCut(dice: readonly number[], seat: number, count: number) {

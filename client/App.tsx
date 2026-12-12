@@ -1,15 +1,62 @@
-import { useEffect, useState } from "react";
+import {
+  ActionFeed,
+  GameControls,
+  GameStatus,
+} from "./components/GameControls";
+import { useEffect, useState, lazy, Suspense } from "react";
 import { useRoom } from "./useRoom";
-import { TableView } from "./TableView";
+import { Seat } from "./components/Seat";
 import { Lobby } from "./components/Lobby";
-import { AuditPanel } from "./components/AuditPanel";
 import { Icon } from "./components/Icon";
-import { tileAsset, tileName } from "./tiles";
+import { tileAsset, tileName } from "./tile-names";
+import { preload } from "react-dom";
+import faces from "./art/faces.webp";
+import resin from "./art/resin.webp";
+import felt from "./art/baize.webp";
+import interior from "./art/interior.webp";
+
+const loadTable = () => import("./TableView");
+const TableView = lazy(loadTable);
+const AuditPanel = lazy(() => import("./components/AuditPanel"));
 export default function App() {
   const room = useRoom();
   const s = room.snapshot;
+  useEffect(() => {
+    // Overlap the server handshake with downloading the table. Match
+    // ImageLoader's CORS mode so each image is transferred only once.
+    if (room.status !== "connecting") return;
+    for (const url of [faces, resin, felt, interior])
+      preload(url, {
+        as: "image",
+        crossOrigin: "anonymous",
+        fetchPriority: url === faces || url === resin ? "high" : "auto",
+      });
+    void loadTable().catch(() => {
+      // A failed connection may never mount the table.
+    });
+  }, [room.status]);
   const [selected, setSelected] = useState<string | null>(null),
-    [overhead, setOverhead] = useState(false),
+    [viewOpen, setViewOpen] = useState(false),
+    [immersive, setImmersive] = useState(false),
+    [economy, setEconomy] = useState(
+      () => localStorage.getItem("oujian.economy") === "1",
+    ),
+    [yaw, setYaw] = useState(() =>
+      Math.min(
+        9,
+        Math.max(-9, Number(localStorage.getItem("oujian.yaw")) || 0),
+      ),
+    ),
+    [pitch, setPitch] = useState(() => {
+      const n = Number(localStorage.getItem("oujian.pitch") ?? 33);
+      return Number.isFinite(n) ? Math.max(25, Math.min(80, n)) : 33;
+    }),
+    [zoom, setZoom] = useState(() =>
+      Math.min(
+        100,
+        Math.max(75, Number(localStorage.getItem("oujian.zoom")) || 98),
+      ),
+    ),
     [audit, setAudit] = useState(false),
     [invite, setInvite] = useState(false),
     [copied, setCopied] = useState(false),
@@ -19,24 +66,57 @@ export default function App() {
     s?.hand.find((t) => t.id === selected) ??
     s?.publicTiles.find((t) => t.id === selected);
   const isHand = s?.hand.some((t) => t.id === selected);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    const changed = () => setExpanded(!!document.fullscreenElement);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setTray(false);
+        setViewOpen(false);
+        setInvite(false);
+        setAudit(false);
+        setImmersive(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", changed);
+    window.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("fullscreenchange", changed);
+      window.removeEventListener("keydown", key);
+    };
+  }, []);
+  useEffect(() => {
+    setSelected(null);
+    setTray(false);
+    setViewOpen(false);
+    setAudit(false);
+    setInvite(false);
+    setImmersive(false);
+  }, [s?.roundId, s?.roomId]);
+  useEffect(() => {
+    if (s?.phase !== "playing" || s.game?.phase === "response") {
+      setTray(false);
+      setViewOpen(false);
+    }
+  }, [s?.phase, s?.game?.phase]);
   const canAct = room.status === "online";
   const rotate = () => {
-    if (!tile) return;
+    if (!tile || isHand) return;
     room.send({
-      type: isHand ? "moveHand" : "movePublic",
+      type: "movePublic",
       tileId: tile.id,
       x: tile.x,
       z: tile.z,
       angle: tile.angle + Math.PI / 12,
     });
   };
-  const move = (dx: number, dz: number) => {
+  const move = (dx: number) => {
     if (!tile || !isHand) return;
     room.send({
       type: "moveHand",
       tileId: tile.id,
       x: Math.max(-8.2, Math.min(8.2, tile.x + dx)),
-      z: Math.max(6.1, Math.min(8.1, tile.z + dz)),
+      z: tile.z,
       angle: tile.angle,
     });
   };
@@ -45,15 +125,9 @@ export default function App() {
       if ((e.target as HTMLElement).matches("input,textarea")) return;
       if (e.key.toLowerCase() === "r") rotate();
       if (tray && selected) {
-        const d: Record<string, number[]> = {
-          ArrowLeft: [-0.3, 0],
-          ArrowRight: [0.3, 0],
-          ArrowUp: [0, -0.2],
-          ArrowDown: [0, 0.2],
-        };
-        if (d[e.key]) {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
           e.preventDefault();
-          move(...(d[e.key] as [number, number]));
+          move(e.key === "ArrowLeft" ? -0.94 : 0.94);
         }
       }
     };
@@ -84,215 +158,194 @@ export default function App() {
       title = "正在准备牌墙";
       detail = "本局牌序只生成一次";
     } else if (s.phase === "committed") {
-      title = me?.seat === 0 ? "轮到你掷骰开牌" : "等庄家掷骰开牌";
+      title =
+        me?.seat === (s.game?.dealer ?? 0)
+          ? "轮到你掷骰开牌"
+          : "等庄家掷骰开牌";
       detail = "牌墙已固定，骰子决定从哪里拿起";
-    } else if (s.phase === "exhausted") {
-      title = "这一手，慢慢收好";
-      detail = "余牌 8 张 · 本次理牌体验结束";
+    } else if (s.phase === "exhausted" && !s.game?.settlement) {
+      title = s.game?.matchEnded
+        ? "三圈结束，谢谢同桌"
+        : s.game
+          ? "本局已结算"
+          : "这一手，慢慢收好";
+      detail = s.game ? "核对账单，准备下一局" : "余牌 8 张 · 本次理牌体验结束";
     } else if (s.paused) {
-      title = `等${current?.name ?? "朋友"}回来`;
-      detail = "牌桌已暂停，手牌和牌墙都保留着";
+      title = `等${
+        s.game?.response
+          ? s.players
+              .filter((p) => !p.online)
+              .map((p) => p.name)
+              .join("、")
+          : (current?.name ?? "朋友")
+      }回来`;
+    } else if (s.game?.phase === "response") {
+      title = "等待吃碰杠胡响应";
     } else {
       title =
         s.turnId === s.myId
           ? "轮到你出牌"
           : `${current?.name ?? "朋友"}正在出牌`;
-      detail = "手动理牌 · 将手牌拖到桌心放下";
     }
   }
   return (
-    <main className="app-shell">
-      <header className="topbar">
-        <a
-          href="/"
-          className="brand"
-          onClick={(e) => {
-            if (s) e.preventDefault();
-          }}
-          aria-label="瓯间温州麻将"
-        >
-          <span className="brand-mark">瓯</span>
-          <strong>瓯间</strong>
-          <i />
-          <span className="brand-subtitle">温州麻将</span>
-        </a>
-        <div className="header-actions">
-          {s ? (
-            <>
-              <span className="room-label">
-                房间 <b data-testid="room-code">{s.code}</b>
-              </span>
-              <span
-                className={`connection ${canAct ? "connected" : ""}`}
-                title={
-                  canAct
-                    ? "已连接"
-                    : room.status === "replaced"
-                      ? "在另一页面打开"
-                      : "正在重连"
-                }
-              />
-              <button
-                className="outline invite"
-                onClick={() => {
-                  setInvite(true);
-                }}
-              >
-                <Icon name="invite" />
-                邀请好友
-              </button>
-              <button
-                className="icon-button"
-                aria-label="离开桌面"
-                title="离开桌面，房间与座位会保留"
-                onClick={() => {
-                  room.reset();
-                  setSelected(null);
-                  setTray(false);
-                }}
-              >
-                <Icon name="close" />
-              </button>
-            </>
+    <main
+      className={`app-shell${immersive && s?.phase === "playing" && !s.paused && canAct && !s.game?.options.length ? " immersive" : ""}`}
+    >
+      {s && (
+        <header className="topbar">
+          <div className="room-brand">
+            <span className="brand-mark" aria-hidden>
+              温州
+              <br />
+              麻将
+            </span>
+            <strong>瓯间</strong>
+            <button
+              className="room-label"
+              aria-label="查看房间邀请"
+              onClick={() => setInvite(true)}
+            >
+              房间 <b data-testid="room-code">{s.code}</b>
+              <i className={canAct ? "online" : ""} />
+            </button>
+          </div>
+          {s.game ? (
+            <GameStatus s={s} />
           ) : (
-            <span className="quiet-label">自在理牌，围坐相聚</span>
+            <div className="match-status">
+              {s.capacity} 人桌 · 余牌 {s.remaining}
+            </div>
           )}
-        </div>
-      </header>
-      <div className="table-stage">
-        <TableView
-          snapshot={s}
-          active={canAct}
-          send={(c) => {
-            if (canAct) room.send(c);
-          }}
-          selected={selected}
-          onSelect={setSelected}
-          overhead={overhead}
-        />
+          <div className="header-actions">
+            <button
+              title="邀请好友"
+              aria-label="邀请好友"
+              onClick={() => setInvite(true)}
+            >
+              <Icon name="invite" size={25} />
+            </button>
+            {document.fullscreenEnabled && (
+              <button
+                title={expanded ? "退出全屏" : "全屏"}
+                aria-label={expanded ? "退出全屏" : "全屏"}
+                onClick={() => {
+                  void (
+                    document.fullscreenElement
+                      ? document.exitFullscreen()
+                      : document.documentElement.requestFullscreen()
+                  ).catch(() => room.setError("浏览器暂不支持全屏"));
+                }}
+              >
+                <Icon name="full" size={21} />
+              </button>
+            )}
+            <button
+              aria-label="离开桌面"
+              title="离开桌面，保留座位"
+              onClick={() => {
+                room.reset();
+                setSelected(null);
+                setTray(false);
+              }}
+            >
+              <Icon name="exit" size={24} />
+            </button>
+          </div>
+        </header>
+      )}
+      <div
+        onPointerDown={viewOpen ? () => setViewOpen(false) : undefined}
+        className={`table-stage ${s ? "has-room" : ""}`}
+      >
         {s && (
           <>
-            <div className="table-meta">
-              <span>
-                {s.capacity === 3 ? "三人桌" : "四人桌"}
-                <em>·</em>理牌体验
-              </span>
-              <span>
-                {s.roundNumber ? `第 ${s.roundNumber} 局` : "等待开桌"}
-                {s.phase === "playing" || s.phase === "exhausted"
-                  ? ` · 余牌 ${s.remaining}`
-                  : ""}
-              </span>
-            </div>
-            <div className="seats">
-              {Array.from({ length: s.capacity }, (_, i) => {
-                const player = s.players.find((p) => p.seat === i);
-                const relative = (i - (me?.seat ?? 0) + 4) % 4;
-                return (
-                  <div
-                    key={i}
-                    className={`seat seat-${relative} ${player?.id === s.turnId ? "active" : ""}`}
-                  >
-                    <span
-                      className={`seat-light ${player?.online ? "on" : ""}`}
-                    />
-                    <span>
-                      {player
-                        ? player.id === s.myId
-                          ? `${player.name} · 我`
-                          : player.name
-                        : "等待入座"}
-                    </span>
-                    {player?.seat === 0 &&
-                      s.phase !== "lobby" &&
-                      s.phase !== "seating" && <small>庄</small>}
-                    {player && s.phase === "lobby" && player.ready && (
-                      <small>已准备</small>
-                    )}
-                    {player &&
-                      s.phase === "seating" &&
-                      player.rolls.length > 0 && (
-                        <small>
-                          {player.rolls.map((r) => r.join("+")).join(" / ")}
-                        </small>
-                      )}
-                    {player && !player.online && <small>离线</small>}
-                  </div>
-                );
+            <Suspense fallback={<div className="loading-table">正在铺桌…</div>}>
+              <TableView
+                snapshot={s}
+                active={canAct}
+                send={room.send}
+                selected={selected}
+                onSelect={setSelected}
+                pitch={pitch}
+                zoom={zoom}
+                yaw={yaw}
+                economy={economy}
+              />
+            </Suspense>
+            {immersive && (
+              <button
+                className="show-interface"
+                aria-label="显示操作栏"
+                title="显示操作栏 (Esc)"
+                onClick={() => setImmersive(false)}
+              >
+                <Icon name="view" size={21} />
+              </button>
+            )}
+            <div className="opponents">
+              {[1, 2, 3].map((relative) => {
+                const seat = ((me?.seat ?? 0) + relative) % 4;
+                return seat < s.capacity ? (
+                  <Seat key={seat} s={s} seat={seat} relative={relative} />
+                ) : null;
               })}
             </div>
-            <section
-              className={`table-prompt ${s.phase === "playing" ? "playing" : ""}`}
-              aria-live="polite"
-            >
-              <div className="prompt-title">
-                <span />
-                {title}
-                <span />
-              </div>
-              <p>{detail}</p>
-              {s.phase === "lobby" && (
-                <button
-                  className="primary"
-                  disabled={!canAct || room.busy}
-                  onClick={() => room.send({ type: "ready" })}
-                >
-                  {me?.ready ? "取消准备" : "准备"}
-                </button>
-              )}
-              {s.phase === "seating" && (
-                <button
-                  className="primary"
-                  disabled={!canAct || room.busy || !!me?.rolls.length}
-                  onClick={() => room.send({ type: "seatRoll" })}
-                >
-                  <Icon name="dice" />
-                  {me?.rolls.length ? "已掷骰，等朋友" : "掷骰换座"}
-                </button>
-              )}
-              {s.phase === "committed" && (
-                <>
-                  <div className="commitment" data-testid="commitment-status">
-                    <Icon name="shield" size={16} />
-                    已锁定牌墙 · {s.ackCount}/{s.capacity} 已确认
-                  </div>
-                  {me?.seat === 0 && (
-                    <button
-                      className="primary"
-                      disabled={
-                        !canAct ||
-                        room.busy ||
-                        s.ackCount < s.capacity ||
-                        s.players.some((p) => !p.online)
-                      }
-                      onClick={() => room.send({ type: "openWall" })}
-                    >
-                      <Icon name="dice" />
-                      掷骰开牌
-                    </button>
-                  )}
-                </>
-              )}
-              {s.phase === "exhausted" && (
-                <div className="end-actions">
-                  <button className="outline" onClick={() => setAudit(true)}>
-                    校验本局
-                  </button>
+            <ActionFeed s={s} />
+            {s.phase !== "playing" && !s.game?.settlement && (
+              <section className="table-prompt" aria-live="polite">
+                <div className="prompt-title">
+                  <span />
+                  {title}
+                  <span />
+                </div>
+                <p>{detail}</p>
+                {s.phase === "lobby" && (
                   <button
                     className="primary"
                     disabled={!canAct || room.busy}
                     onClick={() => room.send({ type: "ready" })}
                   >
-                    {me?.ready ? "取消准备" : "准备下一局"}
+                    {me?.ready ? "取消准备" : "准备"}
                   </button>
-                </div>
-              )}
-            </section>
-            {s.dice && (
-              <div className="dice-result">
-                开牌 {s.dice[0]} + {s.dice[1]}
-                <span>·</span>从第 {Math.floor(s.cut! / 32) + 1} 面牌墙拿起
-              </div>
+                )}
+                {s.phase === "seating" && (
+                  <button
+                    className="primary"
+                    disabled={!canAct || room.busy || !!me?.rolls.length}
+                    onClick={() => room.send({ type: "seatRoll" })}
+                  >
+                    <Icon name="dice" />
+                    {me?.rolls.length ? "已掷骰，等朋友" : "掷骰换座"}
+                  </button>
+                )}
+                {s.phase === "committed" && (
+                  <>
+                    <div className="commitment" data-testid="commitment-status">
+                      <Icon name="shield" size={16} />
+                      已锁定牌墙 · {s.ackCount}/{s.capacity} 已确认
+                    </div>
+                    {me?.seat === (s.game?.dealer ?? 0) && (
+                      <button
+                        className="primary"
+                        disabled={
+                          !canAct ||
+                          room.busy ||
+                          s.ackCount < s.capacity ||
+                          s.players.some((p) => !p.online)
+                        }
+                        onClick={() => room.send({ type: "openWall" })}
+                      >
+                        <Icon name="dice" />
+                        掷骰开牌
+                      </button>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
+            {s.game?.settlement && (
+              <GameControls s={s} enabled={false} send={room.send} />
             )}
             {(room.status === "reconnecting" ||
               room.status === "connecting" ||
@@ -320,65 +373,178 @@ export default function App() {
           />
         )}
       </div>
-      <footer className="bottom-bar">
-        <div className="bottom-help">
-          {s?.phase === "playing" ? (
-            <>
-              <Icon name="hand" />
-              <span>拖动手牌，自由整理</span>
+      {s && (
+        <footer
+          className={`bottom-bar ${s.game?.options.length && s.phase === "playing" ? "choosing" : ""}`}
+        >
+          <div className="me">
+            <Seat s={s} seat={me?.seat ?? 0} relative={0} />
+            {s.phase === "playing" && (
               <b data-testid="hand-count">{s.hand.length} 张</b>
-            </>
-          ) : (
-            <>
-              <span className="tiny-tile" />
-              拿起牌，慢慢来。
-            </>
-          )}
-        </div>
-        <div className="bottom-actions">
-          {s && (
-            <button
-              className="text-button audit-button"
-              onClick={() => setAudit(true)}
-            >
-              <Icon name="shield" />
-              牌墙校验
-            </button>
-          )}
-          {s?.phase === "playing" && (
-            <>
+            )}
+          </div>
+          {s.phase === "exhausted" ? (
+            <div className="end-actions">
+              <button className="outline" onClick={() => setAudit(true)}>
+                校验本局
+              </button>
               <button
-                className="icon-button"
+                className="primary"
+                disabled={!canAct || room.busy || !!s.game?.matchEnded}
+                onClick={() => room.send({ type: "ready" })}
+              >
+                {s.game?.matchEnded
+                  ? "本场结束"
+                  : me?.ready
+                    ? "取消准备"
+                    : "准备下一局"}
+              </button>
+            </div>
+          ) : s.phase === "playing" && s.game?.options.length ? (
+            <GameControls
+              s={s}
+              enabled={canAct && !room.busy}
+              send={room.send}
+            />
+          ) : (
+            <div
+              className={`turn-status ${s.turnId === s.myId && !s.paused ? "mine" : ""}`}
+              aria-live="polite"
+            >
+              {s.phase === "playing" && <strong>{title}</strong>}
+            </div>
+          )}
+          <div className="bottom-actions">
+            {s.phase === "playing" && (
+              <button
                 aria-label="展开手牌操作"
                 aria-expanded={tray}
-                onClick={() => setTray(!tray)}
+                onClick={() => {
+                  setTray(!tray);
+                  setViewOpen(false);
+                }}
               >
-                <Icon name="hand" />
+                <Icon name="tiles" />
+                <span>手牌</span>
               </button>
+            )}
+            <button
+              aria-label="视角"
+              aria-expanded={viewOpen}
+              onClick={() => {
+                setViewOpen(!viewOpen);
+                setTray(false);
+              }}
+            >
+              <Icon name="view" />
+              <span>视角</span>
+            </button>
+            <button aria-label="牌墙校验" onClick={() => setAudit(true)}>
+              <Icon name="shield" />
+              <span>校验</span>
+            </button>
+            {s.phase === "playing" && (
               <button
-                className="outline"
-                disabled={!selected || !canAct}
+                title="旋转所选弃牌 (R)"
+                aria-label="旋转"
+                disabled={!tile || !canAct || !!isHand}
                 onClick={rotate}
               >
-                <Icon name="rotate" />
-                旋转
+                <Icon name="rotate" size={23} />
               </button>
-            </>
+            )}
+          </div>
+        </footer>
+      )}
+      {viewOpen && (
+        <section className="view-panel" aria-label="视角设置">
+          <label htmlFor="zoom">
+            牌桌缩放 <b>{zoom}%</b>
+          </label>
+          <input
+            id="zoom"
+            type="range"
+            min="75"
+            max="100"
+            value={zoom}
+            onChange={(e) => {
+              setZoom(+e.target.value);
+              localStorage.setItem("oujian.zoom", e.target.value);
+            }}
+          />
+          <label htmlFor="pitch">
+            俯仰角 <b>{pitch}°</b>
+          </label>
+          <input
+            id="pitch"
+            type="range"
+            min="25"
+            max="80"
+            value={pitch}
+            onChange={(e) => {
+              const value = Number(e.target.value);
+              setPitch(value);
+              localStorage.setItem("oujian.pitch", String(value));
+            }}
+          />
+          <label htmlFor="yaw">
+            水平转角 <b>{yaw}°</b>
+          </label>
+          <input
+            id="yaw"
+            type="range"
+            min="-9"
+            max="9"
+            step=".5"
+            value={yaw}
+            onChange={(e) => {
+              setYaw(+e.target.value);
+              localStorage.setItem("oujian.yaw", e.target.value);
+            }}
+          />
+          <button
+            className="energy-option"
+            role="switch"
+            aria-checked={economy}
+            title="降低分辨率，限制非拖动动画帧率，开房页使用静态背景"
+            onClick={() => {
+              localStorage.setItem("oujian.economy", economy ? "0" : "1");
+              setEconomy(!economy);
+            }}
+          >
+            省电模式
+            <i aria-hidden="true" />
+          </button>
+          {s?.phase === "playing" && (
+            <button
+              className="outline scene-mode"
+              onClick={() => {
+                setImmersive(!immersive);
+                setViewOpen(false);
+              }}
+            >
+              {immersive ? "显示操作栏" : "沉浸牌桌"}
+            </button>
           )}
           <button
-            className="outline"
-            aria-pressed={overhead}
-            onClick={() => setOverhead(!overhead)}
+            className="text-button"
+            onClick={() => {
+              setZoom(98);
+              localStorage.setItem("oujian.zoom", "98");
+              setPitch(33);
+              localStorage.setItem("oujian.pitch", "33");
+              setYaw(0);
+              localStorage.removeItem("oujian.yaw");
+            }}
           >
-            <Icon name="view" />
-            视角
+            恢复默认
           </button>
-        </div>
-      </footer>
+        </section>
+      )}
       {tray && s && (
         <section className="hand-tray" aria-label="手牌操作">
           <div className="tray-title">
-            <span>选择一张牌，再用方向键或按钮移动</span>
+            <span>选择一张牌，再用左右键调整顺序</span>
             <button
               className="icon-button"
               aria-label="关闭手牌操作"
@@ -400,30 +566,48 @@ export default function App() {
               </button>
             ))}
           </div>
-          {tile && (
+          {tile && isHand && (
             <div className="tile-adjust">
               <span data-testid="selection-position">
-                位置 {tile.x.toFixed(1)}, {tile.z.toFixed(1)}
+                {tileName(tile.kind)} · 第{" "}
+                {s.hand.findIndex((t) => t.id === tile.id) + 1} 张
               </span>
-              <button aria-label="向左移动" onClick={() => move(-0.4, 0)}>
-                ←
+              <button aria-label="向左移动" onClick={() => move(-0.94)}>
+                <Icon name="back" />
               </button>
-              <button aria-label="向右移动" onClick={() => move(0.4, 0)}>
-                →
+              <button aria-label="向右移动" onClick={() => move(0.94)}>
+                <Icon name="arrow" />
               </button>
-              <button aria-label="向前移动" onClick={() => move(0, -0.3)}>
-                ↑
+              <button
+                disabled={
+                  !canAct ||
+                  s.turnId !== s.myId ||
+                  s.paused ||
+                  (!!s.game && s.game.phase !== "turn")
+                }
+                onClick={() => {
+                  setTray(false);
+                  room.send({
+                    type: "discard",
+                    tileId: tile.id,
+                    x: 0,
+                    z: 0,
+                    angle: 0,
+                  });
+                }}
+              >
+                打出
               </button>
-              <button aria-label="向后移动" onClick={() => move(0, 0.3)}>
-                ↓
-              </button>
-              <button onClick={rotate}>旋转</button>
             </div>
           )}
         </section>
       )}
       {audit && s && (
-        <AuditPanel snapshot={s} onClose={() => setAudit(false)} />
+        <Suspense
+          fallback={<div className="modal-backdrop">正在载入校验…</div>}
+        >
+          <AuditPanel snapshot={s} onClose={() => setAudit(false)} />
+        </Suspense>
       )}
       {invite && s && (
         <div className="modal-backdrop" onClick={() => setInvite(false)}>

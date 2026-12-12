@@ -1,11 +1,48 @@
+import { tableRow, rackIndex, WALL_SCALE, NEAR_RACK } from "../shared/hand-row";
 import * as THREE from "three";
-import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { TileFactory, surfaceTexture, diceTexture } from "./tiles";
+import { Dice, diceMs } from "./dice";
+import { TileBatch } from "./tile-batch";
+import { Movements } from "./movements";
+import { approachVector } from "./transfer";
+import { Hands } from "./hands";
+import gripURL from "./art/grasp.bin?url";
+import { Optics } from "./optics";
+import { frameTable } from "./camera";
+import { makeTable } from "./table-model";
 import type { Snapshot, Pose } from "../shared/protocol";
+import {
+  grain,
+  wallPlacement,
+  concealedRack,
+  rackTilt,
+  rackOffset,
+} from "./placement";
+// The renderer only sees a seat's physical state. A read-only replay
+// does not need room credentials, scores, wall faces or game options.
+export type TablePosition = Pick<
+  Snapshot,
+  | "roomId"
+  | "roundId"
+  | "phase"
+  | "myId"
+  | "paused"
+  | "turnId"
+  | "hand"
+  | "publicTiles"
+  | "wallPositions"
+  | "dice"
+  | "cut"
+> & {
+  players: Pick<Snapshot["players"][number], "id" | "seat" | "handCount">[];
+  game?: Pick<
+    NonNullable<Snapshot["game"]>,
+    "phase" | "dealer" | "indicator" | "motions" | "melds"
+  >;
+};
 type Item = {
   id: string;
   kind?: string;
-  type: "hand" | "public" | "wall" | "other";
+  type: "hand" | "public" | "wall" | "other" | "meld" | "indicator";
   x: number;
   z: number;
   angle: number;
@@ -22,13 +59,36 @@ type Drag = {
   pose: Pose;
   type: "hand" | "public";
   lastSent: number;
+  startX: number;
+  startY: number;
+  moved: boolean;
+  wasSelected: boolean;
 };
-export type SceneCommand = (c: Record<string, unknown>) => void;
+export type SceneCommand = (
+  c: Record<string, unknown>,
+  onResult?: (ok: boolean) => void,
+) => void;
 export class TableScene {
+  private models = new AbortController();
+  private loadPlayers?: () => void;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(42, 1, 0.1, 150);
-  private factory = new TileFactory(() => this.invalidate());
+  private optics: Optics;
+  private actor: Hands;
+  private yaw = 0;
+  private economy = false;
+  private readonly software: boolean;
+  private pending: WebGLSync | null = null;
+  private pendingSince = 0;
+  private factory: TileBatch;
+  private table: ReturnType<typeof makeTable>;
+  private zoom = 98;
+  private visualKey = "";
+  private reorders = new Set<Drag>();
+  private preview = new Map<string, number>();
+  private reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  private disposed = false;
   private meshes = new Map<string, THREE.Group>();
   private items = new Map<string, Item>();
   private drags = new Map<number, Drag>();
@@ -37,158 +97,89 @@ export class TableScene {
     this.active = active;
     if (!active) this.cancelAll();
   }
-  private snapshot: Snapshot | null = null;
+  private snapshot: TablePosition | null = null;
+  private drops = new Map<string, Pose>();
   private ray = new THREE.Raycaster();
-  private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.05);
+  private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.48);
   private frame = 0;
   private animateUntil = 0;
-  private needsRender = true;
   private lastRender = 0;
-  private invalidate = () => {
-    this.animateUntil = performance.now() + 1000;
-    this.needsRender = true;
+  private invalidate = (duration = 350) => {
+    if (this.disposed || document.hidden) return;
+    this.animateUntil = Math.max(
+      this.animateUntil,
+      performance.now() + (this.reduced.matches ? 0 : duration),
+    );
+    if (!this.frame) this.frame = requestAnimationFrame(this.animate);
   };
   private observer: ResizeObserver;
-  private dice = new THREE.Group();
+  private dice: Dice;
   private lastDice = "";
-  private selected: string | null = null;
-  private overhead = false;
-  private resources: (THREE.Material | THREE.BufferGeometry | THREE.Texture)[] =
-    [];
-  private anonymous: THREE.InstancedMesh[] = [];
   private diceRollAt = 0;
-  private selectionRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.51, 0.55, 40),
-    new THREE.MeshBasicMaterial({
-      color: 0xe2c381,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.8,
-    }),
-  );
+  private selected: string | null = null;
+  private pitch = 33;
+  private flights = new Map<
+    string,
+    { from: THREE.Vector3; started: number; duration: number; deal?: boolean }
+  >();
+  private movements: Movements;
+  private anonymous: Item[] = [];
+  private lastMotion = 0;
+  private drawn: string | null = null;
+  private drawTimer?: ReturnType<typeof setTimeout>;
+  private lastDiscard: { id: string; at: number } | null = null;
   constructor(
     private host: HTMLDivElement,
     private send: SceneCommand,
     private select: (id: string | null) => void,
+    onSeated?: () => void,
   ) {
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: false,
       alpha: false,
-      powerPreference: "high-performance",
+      powerPreference: "default",
     });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.setClearColor(0x152322);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+
+    // A CPU rasterizer may otherwise spend several seconds drawing a
+    // single turn. Only identify local software drivers. Keep the normal
+    // route if the browser withholds the renderer description.
+    const context = this.renderer.getContext();
+    const debug = context.getExtension("WEBGL_debug_renderer_info");
+    const rasterizer = debug
+      ? String(context.getParameter(debug.UNMASKED_RENDERER_WEBGL))
+      : "";
+    this.software =
+      /SwiftShader|llvmpipe|softpipe|Microsoft Basic Render|Software Rasterizer/i.test(
+        rasterizer,
+      );
+    this.renderer.setClearColor(0, 0);
     this.renderer.domElement.setAttribute("aria-label", "可拖动的三维麻将桌");
     this.renderer.domElement.setAttribute("role", "img");
     this.host.append(this.renderer.domElement);
-    this.scene.fog = new THREE.Fog(0x152322, 38, 75);
-    this.camera.position.set(0, 11, 18);
-    this.camera.lookAt(0, 0, 0.8);
-    this.scene.add(new THREE.HemisphereLight(0xe6f4ef, 0x1e332e, 1.6));
-    const light = new THREE.DirectionalLight(0xfff4e0, 2.5);
-    light.position.set(-9, 20, 10);
-    light.castShadow = true;
-    light.shadow.mapSize.set(1024, 1024);
-    Object.assign(light.shadow.camera, {
-      left: -15,
-      right: 15,
-      top: 15,
-      bottom: -15,
-      near: 0.1,
-      far: 60,
-    });
-    light.shadow.bias = -0.0003;
-    light.shadow.normalBias = 0.035;
-    this.scene.add(light);
-    const rim = new THREE.DirectionalLight(0xc1ded5, 0.8);
-    rim.position.set(8, 12, -10);
-    this.scene.add(rim);
-    const woodMap = surfaceTexture("wood"),
-      feltMap = surfaceTexture("felt");
-    this.resources.push(woodMap, feltMap);
-    const wood = new THREE.MeshStandardMaterial({
-        map: woodMap,
-        roughness: 0.52,
-      }),
-      felt = new THREE.MeshStandardMaterial({
-        map: feltMap,
-        color: 0xffffff,
-        roughness: 1,
-      }),
-      edge = new THREE.MeshStandardMaterial({
-        color: 0x161b17,
-        roughness: 0.5,
+    const loaded = () => this.invalidate(0);
+    this.optics = new Optics(this.scene, loaded, this.software);
+    this.factory = new TileBatch(this.scene, loaded, this.optics.light);
+    this.table = makeTable(loaded, this.optics.light);
+    this.actor = new Hands(this.scene, this.optics.light);
+    this.optics.setSkin(this.actor.skin);
+    this.movements = new Movements(this.actor);
+    // A host can spend several minutes alone at the table. Load both
+    // rigs together on the first join and share one hand mesh download.
+    this.loadPlayers = () => {
+      const hand = fetch(gripURL, { signal: this.models.signal }).then((r) => {
+        if (!r.ok) throw Error("Hand geometry unavailable");
+        return r.arrayBuffer();
       });
-    this.resources.push(wood, felt, edge);
-    const box = (
-      w: number,
-      h: number,
-      d: number,
-      r: number,
-      mat: THREE.Material,
-      x = 0,
-      y = 0,
-      z = 0,
-    ) => {
-      const geo = new RoundedBoxGeometry(w, h, d, 4, r);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(x, y, z);
-      mesh.receiveShadow = true;
-      mesh.castShadow = true;
-      this.resources.push(geo);
-      this.scene.add(mesh);
-      return mesh;
+      this.actor.load(hand, loaded);
+      const seats = this.optics.loadGuests(hand);
+      if (onSeated)
+        void seats.then(() => {
+          if (!this.disposed) onSeated();
+        });
+      this.loadPlayers = undefined;
     };
-    box(23.5, 1.05, 18.5, 0.5, wood, 0, -0.64, 0);
-    box(22.35, 0.18, 17.5, 0.45, edge, 0, -0.15, 0);
-    box(21.95, 0.12, 17.1, 0.4, felt, 0, -0.03, 0);
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x0d1715,
-      roughness: 1,
-    });
-    this.resources.push(floorMat);
-    box(150, 0.2, 150, 0.05, floorMat, 0, -2, 0);
-    // Quiet room details, generated as geometry so lighting and parallax remain real.
-    const brass = new THREE.MeshStandardMaterial({
-      color: 0x927548,
-      roughness: 0.38,
-      metalness: 0.55,
-    });
-    this.resources.push(brass);
-    for (let i = 0; i < 8; i++)
-      box(0.09, 8, 0.09, 0.02, wood, -15 + i * 0.35, 2, -10);
-    const lampMat = new THREE.MeshStandardMaterial({
-      color: 0xffdfa0,
-      emissive: 0xffc565,
-      emissiveIntensity: 0.5,
-      roughness: 0.8,
-    });
-    this.resources.push(lampMat);
-    box(1, 2.2, 1, 0.08, lampMat, -12.7, 1, -7);
-    box(1.25, 0.15, 1.25, 0.04, brass, -12.7, -0.16, -7);
-    box(1.25, 0.15, 1.25, 0.04, brass, -12.7, 2.2, -7);
-    const glow = new THREE.PointLight(0xffce7c, 15, 12);
-    glow.position.set(-12.5, 2, -7);
-    this.scene.add(glow);
-    for (const [geometry, material] of [
-      [this.factory.geometry, this.factory.ivory],
-      [this.factory.backGeometry, this.factory.back],
-    ] as const) {
-      const mesh = new THREE.InstancedMesh(geometry, material, 192);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.count = 0;
-      this.anonymous.push(mesh);
-      this.scene.add(mesh);
-    }
-    this.scene.add(this.dice);
-    this.selectionRing.rotation.x = -Math.PI / 2;
-    this.selectionRing.visible = false;
-    this.scene.add(this.selectionRing);
+    this.dice = new Dice(this.optics.light);
+    this.scene.add(this.table.mesh, this.dice.mesh);
     const canvas = this.renderer.domElement;
     canvas.style.touchAction = "none";
     canvas.addEventListener("pointerdown", this.down);
@@ -197,15 +188,25 @@ export class TableScene {
     canvas.addEventListener("pointercancel", this.cancel);
     canvas.addEventListener("lostpointercapture", this.cancel);
     canvas.addEventListener("contextmenu", this.context);
+    canvas.addEventListener("webglcontextrestored", this.restored);
     window.addEventListener("blur", this.cancelAll);
     document.addEventListener("visibilitychange", this.visibility);
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
     this.resize();
     this.update(null);
-    this.frame = requestAnimationFrame(this.animate);
+  }
+  animateFor(duration: number) {
+    this.invalidate(duration);
   }
   private context = (e: Event) => e.preventDefault();
+  private restored = () => {
+    // Synchronisation objects from a lost context are no longer valid.
+    this.pending = null;
+    this.optics.restore();
+    this.actor.restore();
+    this.invalidate(0);
+  };
   private seat() {
     return (
       this.snapshot?.players.find((p) => p.id === this.snapshot?.myId)?.seat ??
@@ -225,27 +226,149 @@ export class TableScene {
     return this.rotate(x, z, (this.seat() * Math.PI) / 2);
   }
   private resize() {
-    this.invalidate();
+    this.invalidate(0);
     const w = this.host.clientWidth,
       h = this.host.clientHeight;
     if (!w || !h) return;
-    this.renderer.setSize(w, h);
-    this.camera.aspect = w / h;
-    this.camera.fov = w / h < 1.45 ? 48 : 42;
-    this.camera.updateProjectionMatrix();
+    const pixels = this.software
+      ? this.economy
+        ? 320_000
+        : 580_000
+      : this.economy
+        ? 1_250_000
+        : matchMedia("(pointer:coarse)").matches
+          ? 2_100_000
+          : 3_150_000;
+    const scale = Math.min(
+      devicePixelRatio,
+      this.economy ? 1 : 1.5,
+      Math.sqrt(pixels / (w * h)),
+    );
+    this.renderer.setDrawingBufferSize(w, h, scale);
+    this.renderer.domElement.style.width = w + "px";
+    this.renderer.domElement.style.height = h + "px";
+    frameTable(this.camera, w, h, this.pitch, this.zoom, this.yaw);
   }
-  setView(overhead: boolean) {
-    this.invalidate();
-    this.overhead = overhead;
+  setEconomy(on: boolean) {
+    if (this.economy === on) return;
+    this.economy = on;
+    this.optics.setEconomy(on);
+    this.resize();
+  }
+  setView(pitch: number, zoom = 98, yaw = this.yaw) {
+    this.yaw = THREE.MathUtils.clamp(yaw, -9, 9);
+    this.cancelAll();
+    this.pitch = Math.max(25, Math.min(80, pitch));
+    this.zoom = Math.max(75, Math.min(100, zoom));
+    frameTable(
+      this.camera,
+      this.host.clientWidth,
+      this.host.clientHeight,
+      this.pitch,
+      this.zoom,
+      this.yaw,
+    );
+    this.invalidate(0);
+  }
+  // Match the first and last animated transforms to the actual visible
+  // instances, including tiny variations in spacing, pitch and factory finish.
+  private placement(item: Item) {
+    const patina = grain(item.id),
+      jitter = grain(item.id + "-z") - 0.5;
+    const at = new THREE.Vector3(item.x, item.y, item.z);
+    let yaw = -item.angle;
+    let tilt = item.flat ? (item.hidden ? Math.PI / 2 : -Math.PI / 2) : 0;
+    if (item.type === "hand") {
+      tilt = rackTilt(this.pitch, patina - 0.5);
+      at.x += 0.043 * (patina - 0.5);
+      at.z += jitter * 0.079;
+      at.y =
+        (0.57 - 0.058) * Math.cos(tilt) -
+        (0.24 - 0.058) * Math.sin(tilt) +
+        0.058;
+      yaw += jitter * 0.08;
+    }
+    return { at, yaw, tilt, patina };
+  }
+  private route(src: Item, dst: Item) {
+    const a = this.placement(src),
+      b = this.placement(dst);
+    return {
+      from: a.at,
+      to: b.at,
+      startYaw: a.yaw,
+      endYaw: b.yaw,
+      startTilt: a.tilt,
+      endTilt: b.tilt,
+      startTone: a.patina,
+      endTone: b.patina,
+    };
+  }
+  private wallPoint(index: number) {
+    const side = Math.floor(index / 32),
+      stack = wallPlacement(index);
+    const p = this.rotate(stack.x, stack.z, (side * Math.PI) / 2),
+      q = this.toLocal(p.x, p.z);
+    return new THREE.Vector3(q.x, 0.75, q.z);
+  }
+  private handPoint(seat: number, x = 0) {
+    const p = this.rotate(x, NEAR_RACK, ((seat - this.seat()) * Math.PI) / 2);
+    return new THREE.Vector3(p.x, 0.75, p.z);
   }
   setSelection(id: string | null) {
     this.invalidate();
     this.selected = id;
   }
-  update(snapshot: Snapshot | null) {
-    this.invalidate();
+  update(snapshot: TablePosition | null) {
+    const previous = this.snapshot;
+    const changedRound = previous?.roundId !== snapshot?.roundId;
+    if (changedRound) {
+      this.lastMotion = 0;
+      this.lastDiscard = null;
+      this.drawn = null;
+      clearTimeout(this.drawTimer);
+      this.cancelAll();
+      this.flights.clear();
+      this.lastDice = "";
+      this.drops.clear();
+      this.movements.clear();
+    }
     this.snapshot = snapshot;
+    // Timer ticks and connection status updates don't change any physical tile.
+    const key3d = snapshot
+      ? JSON.stringify([
+          snapshot.roomId,
+          snapshot.roundId,
+          snapshot.phase,
+          this.seat(),
+          snapshot.players.map((p) => [p.seat, p.handCount]),
+          snapshot.wallPositions,
+          snapshot.hand,
+          snapshot.publicTiles,
+          snapshot.game?.melds,
+          snapshot.game?.indicator,
+          snapshot.game?.motions.at(-1)?.id,
+          snapshot.dice,
+        ])
+      : "menu";
+    if (key3d === this.visualKey) return;
+    this.visualKey = key3d;
+    this.invalidate();
+
+    const restoring = !previous?.roundId && snapshot?.phase !== "committed";
+    const motions = (snapshot?.game?.motions ?? []).filter(
+      (m) => m.id > this.lastMotion,
+    );
+    for (const m of motions) this.lastMotion = Math.max(this.lastMotion, m.id);
+    const now = performance.now();
+    if (this.reduced.matches || restoring || snapshot?.phase !== "playing")
+      this.movements.clear();
+    const seated = (side: number) =>
+      !!snapshot?.players.some((p) => p.seat === (side + this.seat()) % 4);
+    if (snapshot && snapshot.players.length > 1) this.loadPlayers?.();
+    this.optics.setSeats(seated(1), seated(2), seated(3));
     const next: Item[] = [];
+
     // Four physical walls, independent of number of participating players.
     const positions = snapshot?.wallPositions.length
       ? snapshot.wallPositions
@@ -254,24 +377,29 @@ export class TableScene {
         : Array.from({ length: 128 }, (_, i) => i);
     for (const index of positions) {
       const side = Math.floor(index / 32),
-        stack = Math.floor((index % 32) / 2),
+        stack = wallPlacement(index),
         layer = 1 - (index % 2);
-      const p = this.rotate((stack - 7.5) * 0.86, 6.7, (side * Math.PI) / 2);
+      const p = this.rotate(stack.x, stack.z, (side * Math.PI) / 2);
       const q = this.toLocal(p.x, p.z);
       next.push({
         id: `wall-${index}`,
-        type: "wall",
+        type:
+          snapshot?.game?.indicator?.position === index ? "indicator" : "wall",
+        kind:
+          snapshot?.game?.indicator?.position === index
+            ? snapshot.game.indicator.tile.kind
+            : undefined,
         ...q,
-        angle: (side * Math.PI) / 2 - (this.seat() * Math.PI) / 2,
-        y: 0.26 + layer * 0.49,
+        angle: stack.angle + (side * Math.PI) / 2 - (this.seat() * Math.PI) / 2,
+        y: (0.24 + layer * 0.48) * WALL_SCALE,
         flat: true,
-        hidden: true,
-        scale: 1,
+        hidden: snapshot?.game?.indicator?.position !== index,
+        scale: WALL_SCALE,
       });
     }
     if (snapshot) {
       for (const t of snapshot.hand)
-        next.push({ ...t, type: "hand", y: 0.63, flat: false });
+        next.push({ ...t, type: "hand", y: 0.57, z: NEAR_RACK, flat: false });
       for (const t of snapshot.publicTiles) {
         const p = this.toLocal(t.x, t.z);
         next.push({
@@ -280,25 +408,78 @@ export class TableScene {
           type: "public",
           owner: t.ownerId,
           angle: t.angle - (this.seat() * Math.PI) / 2,
-          y: 0.28,
+          y: 0.24,
           flat: true,
         });
       }
+      const rows = new Map(
+        snapshot.players.map(({ seat, handCount }) => [
+          seat,
+          tableRow(
+            handCount,
+            (snapshot.game?.melds ?? [])
+              .filter((m) => m.seat === seat)
+              .map((m) => m.tiles.length),
+          ),
+        ]),
+      );
+      const rowFor = (seat: number) => rows.get(seat)!;
+      const groupIndices = new Map<number, number>();
+      for (const meld of snapshot.game?.melds ?? []) {
+        const group = groupIndices.get(meld.seat) ?? 0;
+        meld.tiles.forEach((tile, i) => {
+          const pos = this.rotate(
+            rowFor(meld.seat).melds[group][i],
+            NEAR_RACK,
+            ((meld.seat - this.seat()) * Math.PI) / 2,
+          );
+          next.push({
+            id: tile?.id ?? `concealed-${meld.seat}-${group}-${i}`,
+            kind: tile?.kind,
+            type: "meld",
+            ...pos,
+            angle: ((meld.seat - this.seat()) * Math.PI) / 2,
+            y: i === 3 ? 0.72 : 0.24,
+            flat: true,
+            hidden: !tile,
+            scale: 1,
+          });
+        });
+        groupIndices.set(meld.seat, group + 1);
+      }
       for (const player of snapshot.players) {
         if (player.id === snapshot.myId) continue;
-        for (let i = 0; i < player.handCount; i++) {
+        // Only the public count drives a hidden rack. Draw against the
+        // outside end, so the row never opens a gap by itself.
+        const short = player.handCount % 3 === 1;
+        const full = player.handCount + (short ? 1 : 0);
+        const side = (player.seat - this.seat() + 4) % 4;
+        const pick = side === 1 ? full - 1 : 0;
+        const slots = concealedRack(
+          tableRow(
+            full,
+            (snapshot.game?.melds ?? [])
+              .filter((m) => m.seat === player.seat)
+              .map((m) => m.tiles.length),
+          ).hand,
+          player.seat,
+        );
+        for (let i = 0; i < full; i++) {
+          if (short && i === pick) continue;
+          const id = `other-${player.id}-${i === pick ? "loose" : i}`;
+          const offset = rackOffset(id, player.seat, i);
           const p = this.rotate(
-            (i - 7.5) * 0.94,
-            8,
+            slots[i] + offset.x,
+            NEAR_RACK + offset.z,
             (player.seat * Math.PI) / 2,
           );
           const q = this.toLocal(p.x, p.z);
           next.push({
-            id: `other-${player.id}-${i}`,
+            id,
             type: "other",
             ...q,
-            angle: ((player.seat - this.seat()) * Math.PI) / 2,
-            y: 0.63,
+            angle: ((player.seat - this.seat()) * Math.PI) / 2 - offset.turn,
+            y: 0.57,
             flat: false,
             hidden: true,
           });
@@ -308,92 +489,221 @@ export class TableScene {
     const anonymous = next.filter(
       (item) => item.type === "wall" || item.type === "other",
     );
+    if (this.movements.busy)
+      this.movements.reconcile(new Set(next.map((t) => t.id)));
+    if (
+      !restoring &&
+      !this.reduced.matches &&
+      snapshot?.phase === "playing" &&
+      previous?.roundId === snapshot.roundId
+    ) {
+      for (const m of motions) {
+        const player = snapshot.players.find((p) => p.seat === m.seat);
+        if (!player) continue;
+        const side = (m.seat - this.seat() + 4) % 4;
+        const loose = `other-${player.id}-loose`;
+        const publicId = m.tile?.id;
+        if (m.kind === "discard" && publicId && side === 0)
+          this.movements.cancel(publicId);
+        if (m.kind === "discard" && side !== 0 && publicId) {
+          const src = this.anonymous.find((t) => t.id === loose);
+          const dst = next.find((t) => t.id === publicId);
+          if (!src || !dst) continue;
+          this.movements.cancel(loose);
+          const neighbors = next
+            .filter(
+              (t) =>
+                t.type === "public" &&
+                t !== dst &&
+                Math.hypot(t.x - dst.x, t.z - dst.z) < 3.28,
+            )
+            .map(({ x, z, angle }) => ({ x, z, angle }));
+          const slide = approachVector(src, dst, neighbors);
+          this.invalidate(
+            this.movements.enqueue(
+              {
+                side,
+                draw: false,
+                slide,
+                neighbors,
+                target: dst.id,
+                kind: dst.kind,
+                ...this.route(src, dst),
+              },
+              now,
+            ) + 50,
+          );
+        }
+        if (
+          (m.kind === "chow" || m.kind === "pung" || m.kind === "kong") &&
+          m.from !== undefined &&
+          publicId
+        ) {
+          const src = this.items.get(publicId);
+          const dst = next.find((t) => t.id === publicId);
+          if (!src || src.type !== "public" || dst?.type !== "meld") continue;
+          this.invalidate(
+            this.movements.enqueue(
+              {
+                side,
+                draw: true,
+                claim: true,
+                target: dst.id,
+                kind: dst.kind,
+                ...this.route(src, dst),
+              },
+              now,
+            ) + 50,
+          );
+        }
+        if (m.kind === "draw" && m.position !== undefined) {
+          const src = this.anonymous.find((t) => t.id === `wall-${m.position}`);
+          const dst = next.find(
+            (t) => t.id === (side === 0 ? publicId : loose),
+          );
+          if (!src || !dst) continue;
+          const near = side === 0;
+          const beside = near
+            ? next.find(
+                (t) =>
+                  t.type === "hand" && Math.abs(dst.x - t.x - 0.94) < 0.001,
+              )
+            : undefined;
+          const delay = this.movements.enqueue(
+            {
+              side,
+              draw: true,
+              target: dst.id,
+              kind: dst.kind,
+              beside: beside
+                ? { id: beside.id, ...this.placement(beside) }
+                : undefined,
+              ...this.route(src, dst),
+            },
+            now,
+          );
+          this.invalidate(delay + 35);
+          if (near) {
+            this.drawn = dst.id;
+            clearTimeout(this.drawTimer);
+            this.drawTimer = setTimeout(() => {
+              this.drawn = null;
+              this.invalidate();
+            }, delay + 1200);
+          }
+        }
+      }
+    }
+    this.anonymous = anonymous;
+    this.factory.beginStatic();
     const dummy = new THREE.Object3D();
     for (let i = 0; i < anonymous.length; i++) {
       const item = anonymous[i];
-      dummy.position.set(item.x, item.y, item.z);
-      dummy.rotation.set(0, -item.angle, 0);
-      if (item.flat) dummy.rotateX(Math.PI / 2);
+      const layout = this.placement(item);
+      dummy.position.copy(layout.at);
+      dummy.userData.patina = layout.patina;
+      dummy.rotation.set(layout.tilt, layout.yaw, 0, "YXZ");
       dummy.scale.setScalar(item.scale ?? 1);
-      dummy.updateMatrix();
-      this.anonymous[0].setMatrixAt(i, dummy.matrix);
-      const backMatrix = dummy.matrix
-        .clone()
-        .multiply(new THREE.Matrix4().makeTranslation(0, 0, -0.23));
-      this.anonymous[1].setMatrixAt(i, backMatrix);
+      if (this.movements.has(item.id)) continue;
+      this.factory.add(dummy);
     }
-    for (const mesh of this.anonymous) {
-      mesh.count = anonymous.length;
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.computeBoundingSphere();
-    }
+    this.factory.endStatic();
     const interactive = next.filter(
-      (item) => item.type === "hand" || item.type === "public",
+      (item) =>
+        item.type === "hand" ||
+        item.type === "public" ||
+        item.type === "meld" ||
+        item.type === "indicator",
     );
+    const previousItems = this.items;
     this.items = new Map(interactive.map((item) => [item.id, item]));
-    for (const [id, mesh] of this.meshes)
+    for (const id of this.meshes.keys())
       if (!this.items.has(id)) {
-        this.scene.remove(mesh);
         this.meshes.delete(id);
+        this.drops.delete(id);
+        this.flights.delete(id);
         for (const [pointer, drag] of this.drags)
           if (drag.id === id) this.drags.delete(pointer);
       }
+    let dealIndex = 0;
     for (const item of interactive) {
       if (!this.meshes.has(item.id)) {
         const mesh = this.factory.make(item.kind);
         mesh.userData.id = item.id;
+        mesh.userData.patina = grain(item.id);
         mesh.traverse((child) => (child.userData.id = item.id));
         mesh.position.set(item.x, item.y, item.z);
         this.meshes.set(item.id, mesh);
-        this.scene.add(mesh);
       }
       const mesh = this.meshes.get(item.id)!;
+      const old = previousItems.get(item.id);
+      const dropped = this.drops.has(item.id) && item.type !== "hand";
+      if (dropped) {
+        this.drops.delete(item.id);
+        this.flights.delete(item.id);
+        mesh.position.set(item.x, item.y, item.z);
+      }
+      if (
+        snapshot &&
+        !restoring &&
+        snapshot.phase === "playing" &&
+        (!old || old.type !== item.type) &&
+        item.type !== "indicator" &&
+        !dropped &&
+        !this.movements.has(item.id)
+      ) {
+        let deal = false;
+        let from = old
+          ? mesh.position.clone()
+          : new THREE.Vector3(item.x, item.y, item.z);
+        if (item.type === "hand" && !old) {
+          const draw = motions.find(
+            (m) => m.kind === "draw" && m.tile?.id === item.id,
+          );
+          if (!draw && previous?.phase === "committed") {
+            // Turn up the dealt row in place. Starting 17 opaque tiles at
+            // the same cut point would hide the faces inside one another.
+            deal = true;
+            from.y = 0.25;
+          } else from = this.wallPoint(draw?.position ?? snapshot.cut ?? 0);
+          if (draw) {
+            this.drawn = item.id;
+            clearTimeout(this.drawTimer);
+            this.drawTimer = setTimeout(() => {
+              this.drawn = null;
+              this.invalidate();
+            }, 1900);
+          }
+        } else if (item.type === "public") {
+          if (!old)
+            from = this.handPoint(
+              snapshot.players.find((p) => p.id === item.owner)?.seat ?? 0,
+            );
+          this.lastDiscard = { id: item.id, at: performance.now() };
+        }
+        this.invalidate(item.type === "public" ? 920 : 700);
+        this.flights.set(item.id, {
+          from,
+          deal,
+          started: performance.now() + (deal ? dealIndex++ * 18 : 0),
+          duration: deal ? 370 : item.type === "public" ? 310 : 650,
+        });
+      }
       mesh.scale.setScalar(item.scale ?? 1);
       mesh.userData.type = item.type;
     }
+    if (snapshot?.phase === "exhausted") {
+      this.flights.clear();
+      this.movements.clear();
+      this.drawn = null;
+    }
+    this.previewRow();
+    this.renderer.domElement.setAttribute("aria-busy", "true");
     const key = snapshot?.dice?.join(",") ?? "";
     if (key !== this.lastDice) {
       this.lastDice = key;
-      this.diceRollAt = performance.now();
-      this.clearDice();
-      if (snapshot?.dice)
-        snapshot.dice.forEach((d, i) => {
-          const adjacent = [1, 2, 3, 4, 5, 6].filter(
-            (n) => n !== d && n !== 7 - d,
-          );
-          const sides = [
-            adjacent[0],
-            7 - adjacent[0],
-            d,
-            7 - d,
-            adjacent[1],
-            7 - adjacent[1],
-          ];
-          const materials = sides.map(
-            (n) =>
-              new THREE.MeshStandardMaterial({
-                map: diceTexture(n),
-                roughness: 0.4,
-              }),
-          );
-          const geo = new RoundedBoxGeometry(0.62, 0.62, 0.62, 3, 0.08);
-          const die = new THREE.Mesh(geo, materials);
-          die.castShadow = true;
-          die.position.set(-0.46 + i * 0.9, 0.36, -0.25);
-          die.rotation.set(0.04, i * 0.45 - 0.18, 0);
-          this.dice.add(die);
-        });
-    }
-  }
-  private clearDice() {
-    for (const child of [...this.dice.children]) {
-      const m = child as THREE.Mesh;
-      m.geometry.dispose();
-      for (const mat of m.material as THREE.MeshStandardMaterial[]) {
-        mat.map?.dispose();
-        mat.dispose();
-      }
-      this.dice.remove(child);
+      this.diceRollAt = restoring ? -Infinity : performance.now();
+      if (!restoring && snapshot?.dice) this.invalidate(diceMs + 15);
     }
   }
   private project(e: PointerEvent) {
@@ -413,10 +723,17 @@ export class TableScene {
     this.project(e);
     const hits = this.ray.intersectObjects([...this.meshes.values()], true);
     const id = hits[0]?.object.userData.id as string | undefined;
-    if (!id) return;
+    if (!id) {
+      if (!this.drags.size) {
+        this.select(null);
+        this.setSelection(null);
+      }
+      return;
+    }
     const item = this.items.get(id);
     if (
       !item ||
+      this.drops.has(id) ||
       !["hand", "public"].includes(item.type) ||
       (item.type === "public" && item.owner !== this.snapshot.myId) ||
       [...this.drags.values()].some((d) => d.id === id)
@@ -424,9 +741,12 @@ export class TableScene {
       return;
     const point = this.project(e);
     if (!point) return;
+    this.movements.cancel(id);
+    const wasSelected = this.selected === id;
     this.selected = id;
+    this.drawn = null;
     this.select(id);
-    const offset = new THREE.Vector3(item.x, 0, item.z).sub(point);
+    const offset = this.meshes.get(id)!.position.clone().sub(point);
     this.invalidate();
     this.drags.set(e.pointerId, {
       id,
@@ -435,54 +755,120 @@ export class TableScene {
       pose: { x: item.x, z: item.z, angle: item.angle },
       type: item.type as "hand" | "public",
       lastSent: 0,
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+      wasSelected,
     });
     this.renderer.domElement.setPointerCapture(e.pointerId);
     this.renderer.domElement.style.cursor = "grabbing";
     e.preventDefault();
   };
-  private move = (e: PointerEvent) => {
+  private move = (e: PointerEvent, releasing = false) => {
     const drag = this.drags.get(e.pointerId);
+    if (!drag) return;
+    if (
+      !drag.moved &&
+      Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 4
+    )
+      return;
+    drag.moved = true;
     const point = this.project(e);
-    if (!drag || !point) return;
+    if (!point) return;
     this.invalidate();
-    const p = point.add(drag.offset);
-    drag.pose.x = Math.max(-8.2, Math.min(8.2, p.x));
-    drag.pose.z = Math.max(-4.5, Math.min(8.1, p.z));
+    // Keep the grab offset down the row, then put the tile's face directly
+    // under the pointer once the player moves it into the discard area.
+    const inRack = drag.type === "hand" && point.z + drag.offset.z >= 6.1;
+    if (inRack || drag.type === "public") point.add(drag.offset);
+    drag.pose.x = Math.max(-8.2, Math.min(8.2, point.x));
+    drag.pose.z = inRack ? 8 : Math.max(-8.2, Math.min(8.2, point.z));
+    if (drag.type === "hand") this.previewRow();
     const mesh = this.meshes.get(drag.id);
     if (mesh) {
       mesh.position.set(
         drag.pose.x,
-        drag.type === "hand" ? 0.88 : 0.5,
-        drag.pose.z,
+        drag.type === "hand" && inRack ? 0.92 : 0.24,
+        inRack ? NEAR_RACK : drag.pose.z,
       );
     }
-    if (performance.now() - drag.lastSent > 65) {
+    if (
+      !releasing &&
+      drag.type === "public" &&
+      performance.now() - drag.lastSent > 90
+    ) {
       this.sendDrag(drag, false);
       drag.lastSent = performance.now();
     }
     e.preventDefault();
   };
+  private previewRow() {
+    this.preview.clear();
+    const hand = this.snapshot?.hand;
+    if (!hand?.length || (!this.reorders.size && !this.drags.size)) return;
+    const ids = hand.map((t) => t.id);
+    for (const d of [...this.reorders, ...this.drags.values()]) {
+      if (d.type !== "hand" || !d.moved || d.pose.z !== 8) continue;
+      const index = ids.indexOf(d.id);
+      if (index < 0) continue;
+      const to = rackIndex(hand[0].x, ids.length, d.pose.x);
+      ids.splice(index, 1);
+      ids.splice(to, 0, d.id);
+    }
+    ids.forEach((id, i) => this.preview.set(id, hand[i].x));
+  }
+  private canDiscard() {
+    const s = this.snapshot;
+    return (
+      !!s &&
+      s.turnId === s.myId &&
+      !s.paused &&
+      (!s.game || s.game.phase === "turn") &&
+      !this.drops.size
+    );
+  }
   private sendDrag(drag: Drag, final: boolean) {
-    if (!this.active) return;
+    if (!this.active || !drag.moved) return;
     const { x, z, angle } = drag.pose;
     if (drag.type === "hand") {
-      if (z >= 6.1) {
-        this.send({ type: "moveHand", tileId: drag.id, x, z, angle });
-      } else if (
-        final &&
-        this.snapshot?.turnId === this.snapshot?.myId &&
-        !this.snapshot?.paused &&
-        Math.abs(x) <= 5.8 &&
-        Math.abs(z) <= 4.5
-      ) {
+      if (z === 8) {
+        const hand = this.snapshot?.hand;
+        if (
+          !hand?.length ||
+          (!this.reorders.size &&
+            hand[rackIndex(hand[0].x, hand.length, x)].id === drag.id)
+        )
+          return;
+        this.reorders.add(drag);
+        this.send({ type: "moveHand", tileId: drag.id, x, z, angle }, () => {
+          this.reorders.delete(drag);
+          this.previewRow();
+          this.invalidate();
+        });
+      } else if (final && this.canDiscard()) {
         const w = this.toWorld(x, z);
-        if (Math.abs(w.x) <= 5.8 && Math.abs(w.z) <= 4.5)
-          this.send({
-            type: "discard",
-            tileId: drag.id,
-            ...w,
-            angle: angle + (this.seat() * Math.PI) / 2,
-          });
+        if (Math.abs(w.x) <= 5.8 && Math.abs(w.z) <= 4.5) {
+          this.drops.set(drag.id, { x, z, angle });
+          this.flights.delete(drag.id);
+          this.send(
+            {
+              type: "discard",
+              tileId: drag.id,
+              ...w,
+              angle: angle + (this.seat() * Math.PI) / 2,
+            },
+            (ok) => {
+              if (!ok && this.drops.delete(drag.id)) {
+                // A rejected release returns to the original rack slot.
+                // Do not undo a selection made with a second finger.
+                if (!drag.wasSelected && this.selected === drag.id) {
+                  this.selected = null;
+                  this.select(null);
+                }
+                this.invalidate();
+              }
+            },
+          );
+        }
       }
     } else {
       const w = this.toWorld(x, z);
@@ -499,8 +885,10 @@ export class TableScene {
     const drag = this.drags.get(e.pointerId);
     if (!drag) return;
     this.invalidate();
+    this.move(e, true);
     this.sendDrag(drag, true);
     this.drags.delete(e.pointerId);
+    this.previewRow();
     if (this.renderer.domElement.hasPointerCapture(e.pointerId))
       this.renderer.domElement.releasePointerCapture(e.pointerId);
     this.renderer.domElement.style.cursor = "grab";
@@ -508,66 +896,210 @@ export class TableScene {
   private cancel = (e: PointerEvent) => {
     this.invalidate();
     this.drags.delete(e.pointerId);
+    this.previewRow();
     this.renderer.domElement.style.cursor = "grab";
   };
   private cancelAll = () => {
-    this.invalidate();
+    if (
+      this.drags.size ||
+      this.reorders.size ||
+      this.drops.size ||
+      this.preview.size
+    )
+      this.invalidate();
+    this.drops.clear();
     for (const pointer of this.drags.keys())
       if (this.renderer.domElement.hasPointerCapture(pointer))
         this.renderer.domElement.releasePointerCapture(pointer);
     this.drags.clear();
+    this.reorders.clear();
+    this.preview.clear();
+    this.renderer.domElement.style.cursor = "grab";
   };
   private visibility = () => {
     if (document.hidden) this.cancelAll();
     else this.invalidate();
   };
+  // Software WebGL may take longer than a frame to draw a hand. Let
+  // the browser process pointer events and socket updates in the meantime.
+  // Submit the newest pose when the old frame is done, without waiting
+  // synchronously or filling the GPU queue with obsolete drag positions.
+  private frameAvailable(now: number) {
+    if (!this.pending) return true;
+    const gl = this.renderer.getContext();
+    if ("clientWaitSync" in gl && !gl.isContextLost()) {
+      const status = gl.clientWaitSync(this.pending, 0, 0);
+      if (status === gl.TIMEOUT_EXPIRED && now - this.pendingSince < 1250)
+        return false;
+      gl.deleteSync(this.pending);
+    }
+    this.pending = null;
+    return true;
+  }
   private animate = () => {
-    this.frame = requestAnimationFrame(this.animate);
-    const now = performance.now();
-    if (
-      document.hidden ||
-      (!this.needsRender && now > this.animateUntil && !this.drags.size)
-    )
+    this.frame = 0;
+    if (document.hidden || this.disposed) return;
+    const now = performance.now(),
+      finalFrame = now >= this.animateUntil;
+    if (this.software && !this.frameAvailable(now)) {
+      this.frame = requestAnimationFrame(this.animate);
       return;
-    const finalFrame = now >= this.animateUntil;
+    }
+    // Cap passive animation, never the input, the network or the final pose.
+    if (
+      (this.economy || this.software) &&
+      !finalFrame &&
+      !this.drags.size &&
+      this.lastRender &&
+      now - this.lastRender < (this.software ? (this.economy ? 82 : 49) : 31)
+    ) {
+      this.frame = requestAnimationFrame(this.animate);
+      return;
+    }
     const seconds = this.lastRender ? (now - this.lastRender) / 1000 : 1 / 60;
     this.lastRender = now;
-    this.needsRender = !finalFrame;
-    const target = new THREE.Vector3(
-      0,
-      this.overhead ? 26 : 11,
-      this.overhead ? 10 : 18,
-    );
-    this.camera.position.lerp(
-      target,
-      finalFrame ? 1 : 1 - Math.exp(-seconds * 4),
-    );
-    this.camera.lookAt(0, 0, 0.8);
-    const dragging = new Set([...this.drags.values()].map((d) => d.id));
+    const target = new THREE.Vector3();
+    const dragging = new Map<string, Drag>();
+    this.drags.forEach((d) => {
+      if (d.moved) dragging.set(d.id, d);
+    });
     for (const [id, mesh] of this.meshes) {
       const item = this.items.get(id)!;
-      if (!dragging.has(id))
-        mesh.position.lerp(
-          new THREE.Vector3(item.x, item.y, item.z),
-          finalFrame ? 1 : 1 - Math.exp(-seconds * 18),
-        );
-      mesh.rotation.set(0, -item.angle, 0);
-      if (item.flat) mesh.rotateX(item.hidden ? Math.PI / 2 : -Math.PI / 2);
+      const drop = this.drops.get(id);
+      if (drop) {
+        mesh.position.set(drop.x, 0.24, drop.z);
+        mesh.rotation.set(0, -drop.angle, 0);
+        mesh.rotateX(-Math.PI / 2);
+        continue;
+      }
+      const rack = item.type === "hand";
+      const grainX = rack ? mesh.userData.patina - 0.5 : 0,
+        grainZ = rack ? grain(id + "-z") - 0.5 : 0;
+      let handTilt = rackTilt(this.pitch, grainX);
+      const support =
+        (0.57 - 0.058) * Math.cos(handTilt) -
+        (0.24 - 0.058) * Math.sin(handTilt) +
+        0.058;
+      if (!dragging.has(id)) {
+        const flight = this.flights.get(id),
+          to = target.set(
+            (this.preview.get(id) ?? item.x) + 0.043 * grainX,
+            (rack ? support : item.y) +
+              (item.type === "hand" && this.selected === id ? 0.25 : 0),
+            item.z + grainZ * 0.079,
+          );
+        if (flight) {
+          const t = this.reduced.matches
+              ? 1
+              : THREE.MathUtils.clamp(
+                  (now - flight.started) / flight.duration,
+                  0,
+                  1,
+                ),
+            ease = t * t * (3 - 2 * t);
+          if (t >= 1) {
+            mesh.position.copy(to);
+            this.flights.delete(id);
+          } else {
+            mesh.position.copy(flight.from).lerp(to, ease);
+            if (flight.deal) {
+              handTilt = THREE.MathUtils.lerp(-Math.PI / 2, handTilt, ease);
+              mesh.position.y += Math.sin(t * Math.PI) * 0.29;
+            } else
+              mesh.position.y +=
+                Math.sin(t * Math.PI) *
+                (item.type === "meld"
+                  ? 2.2
+                  : item.type === "public"
+                    ? 1.45
+                    : 1.2);
+          }
+        } else if (finalFrame) {
+          // A blend of 1 can differ by an ulp, especially when a
+          // rejected drop returns to a slot near the center line.
+          mesh.position.copy(to);
+        } else mesh.position.lerp(to, 1 - Math.exp(-seconds * 18));
+      } else this.flights.delete(id);
+      mesh.rotation.set(0, -item.angle + grainZ * 0.08, 0);
+      const drag = dragging.get(id);
+      if (item.flat || (drag?.type === "hand" && drag.pose.z !== 8))
+        mesh.rotateX(item.hidden ? Math.PI / 2 : -Math.PI / 2);
+      else if (item.type === "hand") mesh.rotateX(handTilt);
     }
-    const selected = this.selected && this.meshes.get(this.selected);
-    this.selectionRing.visible = !!selected;
-    if (selected)
-      this.selectionRing.position.set(
-        selected.position.x,
-        0.13,
-        selected.position.z,
-      );
-    const t = Math.min(1, (performance.now() - this.diceRollAt) / 850);
-    this.dice.position.y = Math.sin(t * Math.PI) * 1.5;
-    this.dice.rotation.set((1 - t) * Math.PI * 2, (1 - t) * Math.PI * 3, 0);
-    this.renderer.render(this.scene, this.camera);
+    if (this.movements.advance(now)) {
+      this.visualKey = "";
+      this.update(this.snapshot);
+    }
+    const targetZone = [...dragging.values()].some(
+      (d) => d.type === "public" || this.canDiscard(),
+    );
+    this.table.setDropArea(targetZone, this.seat() % 2 !== 0);
+    this.factory.begin();
+    for (const [id, mesh] of this.meshes)
+      if (!this.movements.has(id))
+        this.factory.add(
+          dragging.has(id) || id === this.selected || this.flights.has(id)
+            ? mesh
+            : this.movements.rackPose(id, mesh),
+          id === this.drawn ||
+            id === this.selected ||
+            (this.lastDiscard?.id === id && now - this.lastDiscard.at < 900),
+        );
+    this.movements.submit(this.factory);
+    const updated = this.factory.flush();
+    const dealerSide =
+      ((this.snapshot?.game?.dealer ?? 0) - this.seat() + 4) % 4;
+    this.dice.frame(
+      this.reduced.matches || this.snapshot?.publicTiles.length
+        ? null
+        : this.snapshot?.dice,
+      dealerSide,
+      now - this.diceRollAt,
+    );
+    const posture = this.optics.shutter(
+      this.camera,
+      now,
+      this.actor.side,
+      this.actor.grip,
+      this.actor.lean,
+      this.reduced.matches,
+      this.actor.target,
+    );
+    this.actor.fitSleeve(posture, now * 0.001);
+    this.optics.render(
+      this.renderer,
+      this.scene,
+      this.camera,
+      now,
+      updated,
+      this.actor.side >= 0 || this.dice.mesh.visible,
+      this.actor,
+    );
+    if (this.software) {
+      const gl = this.renderer.getContext();
+      if ("fenceSync" in gl && !gl.isContextLost()) {
+        this.pending = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        this.pendingSince = now;
+        gl.flush();
+      }
+    }
+    const canvas = this.renderer.domElement;
+    if (
+      !this.flights.size &&
+      !this.movements.busy &&
+      canvas.getAttribute("aria-busy") !== "false"
+    )
+      canvas.setAttribute("aria-busy", "false");
+    if (
+      !this.frame &&
+      (!finalFrame || this.flights.size > 0 || this.movements.busy)
+    )
+      this.frame = requestAnimationFrame(this.animate);
   };
   dispose() {
+    this.disposed = true;
+    this.models.abort();
+    clearTimeout(this.drawTimer);
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
     this.cancelAll();
@@ -580,12 +1112,16 @@ export class TableScene {
     c.removeEventListener("pointercancel", this.cancel);
     c.removeEventListener("lostpointercapture", this.cancel);
     c.removeEventListener("contextmenu", this.context);
-    this.clearDice();
-    this.anonymous.forEach((m) => m.dispose());
+    c.removeEventListener("webglcontextrestored", this.restored);
+    const gl = this.renderer.getContext();
+    if (this.pending && "deleteSync" in gl && !gl.isContextLost())
+      gl.deleteSync(this.pending);
+    this.pending = null;
+    this.dice.dispose();
+    this.table.dispose();
+    this.actor.dispose();
+    this.optics.dispose();
     this.factory.dispose();
-    this.resources.forEach((r) => r.dispose());
-    this.selectionRing.geometry.dispose();
-    (this.selectionRing.material as THREE.Material).dispose();
     this.renderer.dispose();
     c.remove();
   }

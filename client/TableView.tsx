@@ -1,20 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { TableScene, type SceneCommand } from "./TableScene";
 import type { Snapshot } from "../shared/protocol";
-export function TableView({
+export default function TableView({
   snapshot,
   active,
   send,
   selected,
   onSelect,
-  overhead,
+  pitch,
+  zoom,
+  yaw,
+  economy,
 }: {
   snapshot: Snapshot | null;
   active: boolean;
   send: SceneCommand;
   selected: string | null;
   onSelect: (id: string | null) => void;
-  overhead: boolean;
+  pitch: number;
+  zoom: number;
+  yaw: number;
+  economy: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null),
     scene = useRef<TableScene | null>(null),
@@ -27,7 +33,7 @@ export function TableView({
     try {
       scene.current = new TableScene(
         ref.current!,
-        (c) => sendRef.current(c),
+        (c, onResult) => sendRef.current(c, onResult),
         (id) => selectRef.current(id),
       );
     } catch {
@@ -35,12 +41,13 @@ export function TableView({
     }
     return () => scene.current?.dispose();
   }, []);
+  useEffect(() => scene.current?.setEconomy(economy), [economy]);
   useEffect(() => scene.current?.setActive(active), [active]);
   useEffect(() => {
     scene.current?.update(snapshot);
   }, [snapshot]);
   useEffect(() => scene.current?.setSelection(selected), [selected]);
-  useEffect(() => scene.current?.setView(overhead), [overhead]);
+  useEffect(() => scene.current?.setView(pitch, zoom, yaw), [pitch, zoom, yaw]);
   return (
     <div className="table-canvas" ref={ref}>
       {error && (

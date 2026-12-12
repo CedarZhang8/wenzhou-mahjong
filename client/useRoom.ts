@@ -46,8 +46,10 @@ export function useRoom() {
     [busy, setBusy] = useState(false),
     [recentCode, setRecentCode] = useState("");
   const latest = useRef<Snapshot | null>(null);
+  const results = useRef(new Map<string, (ok: boolean) => void>());
+  const [initialSeat] = useState(readSaved);
   const socket = useRef<WebSocket | null>(null),
-    saved = useRef<Saved | null>(readSaved()),
+    saved = useRef<Saved | null>(initialSeat),
     auth = useRef<Auth | null>(null),
     pending = useRef(new Map<string, Command>()),
     attempt = useRef(0),
@@ -66,23 +68,36 @@ export function useRoom() {
     } else localStorage.removeItem(storageKey);
   };
   const send = useCallback(
-    (command: Omit<Command, "requestId"> | Record<string, unknown>) => {
+    (
+      command: Omit<Command, "requestId"> | Record<string, unknown>,
+      onResult?: (ok: boolean) => void,
+    ) => {
       if (socket.current?.readyState !== WebSocket.OPEN || !auth.current) {
+        onResult?.(false);
         setError("连接正在恢复，请稍候");
         return;
       }
       const state = latest.current;
       if (
         command.type === "discard" &&
-        (!state || state.turnId !== state.myId || state.paused)
-      )
+        (!state ||
+          state.turnId !== state.myId ||
+          state.paused ||
+          (state.game && state.game.phase !== "turn"))
+      ) {
+        onResult?.(false);
         return;
+      }
       const c = {
         ...command,
         requestId: randomId(),
         roundId: state?.roundId ?? null,
         ...(command.type === "discard" ? { turnIndex: state?.turnIndex } : {}),
+        ...(command.type === "choose"
+          ? { revision: state?.game?.revision }
+          : {}),
       } as Command;
+      if (onResult) results.current.set(c.requestId, onResult);
       pending.current.set(c.requestId, c);
       socket.current.send(JSON.stringify(c));
       if (!["moveHand", "movePublic", "ackCommit"].includes(c.type))
@@ -150,12 +165,12 @@ export function useRoom() {
         if (s.commitment && s.roundId) {
           try {
             const key = `oujian.receipt.${s.roundId}`;
-            const previous = JSON.parse(localStorage.getItem(key) || "null");
-            if (previous || s.phase === "committed")
-              localStorage.setItem(
-                key,
-                JSON.stringify(observeReceipt(previous, s)),
-              );
+            const savedReceipt = localStorage.getItem(key);
+            const previous = JSON.parse(savedReceipt || "null");
+            if (previous || s.phase === "committed") {
+              const updated = JSON.stringify(observeReceipt(previous, s));
+              if (savedReceipt !== updated) localStorage.setItem(key, updated);
+            }
           } catch (e) {
             setError(e instanceof Error ? e.message : "无法保存牌墙承诺");
             auth.current = null;
@@ -176,6 +191,8 @@ export function useRoom() {
           }
         }
       } else if (message.type === "ack") {
+        results.current.get(message.requestId)?.(true);
+        results.current.delete(message.requestId);
         pending.current.delete(message.requestId);
         setBusy(
           [...pending.current.values()].some(
@@ -184,7 +201,11 @@ export function useRoom() {
         );
       } else if (message.type === "error") {
         setError(message.message);
-        if (message.requestId) pending.current.delete(message.requestId);
+        if (message.requestId) {
+          pending.current.delete(message.requestId);
+          results.current.get(message.requestId)?.(false);
+          results.current.delete(message.requestId);
+        }
         setBusy(false);
         if (message.code === "RESUME_REJECTED") {
           const old = saved.current;
@@ -217,6 +238,8 @@ export function useRoom() {
     };
     ws.onclose = (e) => {
       if (!alive.current || socket.current !== ws) return;
+      results.current.forEach((done) => done(false));
+      results.current.clear();
       if (e.code === 4001) {
         auth.current = null;
         pending.current.clear();
@@ -276,7 +299,14 @@ export function useRoom() {
       ? { type: "resume", requestId: randomId(), token }
       : code
         ? { type: "join", requestId: randomId(), token, name, code }
-        : { type: "create", requestId: randomId(), token, name, capacity };
+        : {
+            type: "create",
+            requestId: randomId(),
+            token,
+            name,
+            capacity,
+            mode: "wenzhou",
+          };
     saved.current = known ? { ...known, intent } : { name, token, intent };
     save();
     auth.current = intent;
@@ -285,6 +315,8 @@ export function useRoom() {
   };
   const reset = () => {
     auth.current = null;
+    results.current.forEach((done) => done(false));
+    results.current.clear();
     pending.current.clear();
     if (timer.current) clearTimeout(timer.current);
     if (socket.current) {

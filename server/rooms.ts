@@ -1,3 +1,13 @@
+import {
+  startGame,
+  act,
+  availableActions,
+  resolveResponses,
+  type GameState,
+  type GameView,
+} from "../shared/game.js";
+import { nextDealer } from "../shared/rules.js";
+import { rowLayout, reorderHand } from "../shared/hand-row.js";
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import {
   commandSchema,
@@ -33,6 +43,9 @@ type Player = {
   hand: HandTile[];
 };
 type Round = {
+  game?: GameState;
+  responseClock?: { remainingMs: number; lastAt: number };
+  scored?: boolean;
   id: string;
   manifest: Manifest | null;
   commitment: string | null;
@@ -43,6 +56,15 @@ type Round = {
   events: DrawEvent[];
 };
 type Room = {
+  handRow?: true;
+  rules?: {
+    dealer: number;
+    base: number;
+    streak: number;
+    rotations: number;
+    totals: number[];
+    matchEnded: boolean;
+  };
   id: string;
   code: string;
   capacity: Capacity;
@@ -66,7 +88,7 @@ function assert(v: unknown, message: string): asserts v {
 }
 export class RoomService {
   private rooms = new Map<string, Room>();
-  onChange: (roomId: string) => void = () => {};
+  onChange: (roomId: string, onlyPlayer?: string) => void = () => {};
   onExpired: (roomId: string) => void = () => {};
   constructor(
     private store: Store,
@@ -74,7 +96,23 @@ export class RoomService {
   ) {
     for (const data of store.loadAll()) {
       const r = data as Room;
-      r.players.forEach((p) => (p.connection = null));
+      if (!r.handRow) {
+        r.players.forEach((p) => {
+          p.hand.sort((a, b) => a.x - b.x);
+          rowLayout(
+            p.hand,
+            r.round?.game?.melds[p.seat].map((m) => m.tiles.length),
+          );
+        });
+        r.handRow = true;
+      }
+      r.players.forEach((p) => {
+        p.connection = null;
+        rowLayout(
+          p.hand,
+          r.round?.game?.melds[p.seat].map((m) => m.tiles.length),
+        );
+      });
       if (r.allOfflineSince === null)
         r.allOfflineSince = Math.max(...r.players.map((p) => p.leaseUntil));
       this.rooms.set(r.id, r);
@@ -95,15 +133,20 @@ export class RoomService {
     );
     return structuredClone(r);
   }
-  private persist(r: Room) {
+  private persist(r: Room, onlyPlayer?: string) {
     r.version++;
     this.store.transaction(() => {
       this.store.save(r);
       if (r.phase === "exhausted")
-        this.archive(r, "牌墙剩余 8 张，理牌体验结束");
+        this.archive(
+          r,
+          r.round?.game?.settlement?.winner !== null && r.round?.game
+            ? "本局胡牌结算"
+            : "牌墙剩余 8 张，本局结束",
+        );
     });
     this.rooms.set(r.id, structuredClone(r));
-    this.onChange(r.id);
+    this.onChange(r.id, onlyPlayer);
   }
   private findToken(token: string) {
     const hash = hashToken(token);
@@ -113,7 +156,12 @@ export class RoomService {
     }
     return null;
   }
-  create(name: string, capacity: Capacity, token: string): Session {
+  create(
+    name: string,
+    capacity: Capacity,
+    token: string,
+    mode: "foundation" | "wenzhou" = "foundation",
+  ): Session {
     assert(/^[0-9a-f]{64}$/.test(token), "恢复凭证无效");
     const existing = this.findToken(token);
     if (existing) return existing;
@@ -141,8 +189,21 @@ export class RoomService {
     const r: Room = {
       id: randomUUID(),
       code,
+      handRow: true,
       capacity,
       hostId: p.id,
+      ...(mode === "wenzhou"
+        ? {
+            rules: {
+              dealer: 0,
+              base: 2,
+              streak: 1,
+              rotations: 0,
+              totals: Array(capacity).fill(0),
+              matchEnded: false,
+            },
+          }
+        : {}),
       phase: "lobby",
       version: 0,
       players: [p],
@@ -208,12 +269,14 @@ export class RoomService {
     this.tick();
     const r = this.get(s),
       p = r.players.find((p) => p.id === s.playerId)!;
+    this.elapse(r);
     const old = p.connection;
     p.connection = connectionId;
     p.leaseUntil = this.now() + LEASE;
     r.allOfflineSince = null;
     if (r.phase === "playing" && r.pendingDraw && p.seat === r.turnSeat)
       this.draw(r);
+    this.drainResponses(r);
     this.advanceReady(r);
     this.persist(r);
     return old;
@@ -223,6 +286,7 @@ export class RoomService {
     if (!r) return;
     const p = r.players.find((p) => p.id === s.playerId);
     if (!p || p.connection !== connectionId) return;
+    this.elapse(r);
     p.connection = null;
     p.leaseUntil = this.now();
     if (r.players.every((p) => !p.connection)) r.allOfflineSince = this.now();
@@ -245,14 +309,38 @@ export class RoomService {
   }
   command(s: Session, input: Command) {
     const cmd = commandSchema.parse(input);
-    const current = this.get(s);
+    const r = this.get(s);
     const key = s.playerId + ":" + cmd.requestId;
-    if (current.seen.includes(key)) return;
-    assert(cmd.roundId === (current.round?.id ?? null), "操作所属牌局已结束");
-    const r = structuredClone(current);
+    if (r.seen.includes(key)) return;
+    assert(cmd.roundId === (r.round?.id ?? null), "操作所属牌局已结束");
     const p = r.players.find((p) => p.id === s.playerId)!;
     assert(p.connection, "请重连后再操作");
+    this.elapse(r);
     switch (cmd.type) {
+      case "choose": {
+        const game = r.round?.game;
+        assert(game && r.phase === "playing", "当前不是温州规则牌局");
+        assert(
+          cmd.revision === (game.pending?.revision ?? game.revision),
+          "操作已过期，请按当前提示重新选择",
+        );
+        assert(
+          !game.pending || r.players.every((p) => p.connection),
+          "有人离线，响应已暂停",
+        );
+        if (game.pending && r.round!.responseClock!.remainingMs <= 0) {
+          this.drainResponses(r);
+          this.persist(r);
+          throw Error("响应时间已结束，未选择的操作已自动过");
+        }
+        act(game, r.round!.manifest!, p.seat, {
+          type: "choose",
+          optionId: cmd.optionId,
+        });
+        this.syncGame(r);
+        this.drainResponses(r);
+        break;
+      }
       case "ready": {
         assert(r.phase === "lobby" || r.phase === "exhausted", "本局已经开始");
         p.ready = !p.ready;
@@ -291,7 +379,7 @@ export class RoomService {
       case "openWall": {
         if (r.round?.opened) break;
         assert(r.phase === "committed" && r.round?.manifest, "牌墙尚未准备");
-        assert(p.seat === 0, "请庄家掷开牌骰子");
+        assert(p.seat === (r.rules?.dealer ?? 0), "请庄家掷开牌骰子");
         assert(
           r.players.every((p) => p.connection),
           "等待所有玩家重连",
@@ -299,6 +387,13 @@ export class RoomService {
         assert(r.round.acks.length === r.capacity, "等待所有玩家确认固定牌墙");
         const round = r.round;
         const manifest = round.manifest!;
+        if (r.rules) {
+          round.game = startGame(manifest);
+          round.opened = true;
+          r.phase = "playing";
+          this.syncGame(r);
+          break;
+        }
         round.cut = cutOffset(manifest.dice, 0, 128);
         const dealt = deal(manifest.wall, round.cut, r.capacity);
         r.players.forEach(
@@ -310,6 +405,7 @@ export class RoomService {
               angle: 0,
             }))),
         );
+        r.players.forEach((p) => rowLayout(p.hand));
         round.events = dealt.events;
         round.head = dealt.events.length;
         round.opened = true;
@@ -329,12 +425,19 @@ export class RoomService {
             cmd.z <= HAND_BOUNDS.maxZ,
           "手牌需留在自己的牌区",
         );
-        Object.assign(tile, { x: cmd.x, z: cmd.z, angle: cmd.angle });
-        resolveTiles(p.hand, HAND_BOUNDS, 0.85, 0.48, tile.id);
+        reorderHand(
+          p.hand,
+          tile.id,
+          cmd.x,
+          r.round?.game?.melds[p.seat].map((m) => m.tiles.length),
+        );
         break;
       }
       case "discard": {
-        assert(cmd.turnIndex === r.publicTiles.length, "此出牌操作已过期");
+        assert(
+          cmd.turnIndex === (r.round?.game?.revision ?? r.publicTiles.length),
+          "此出牌操作已过期",
+        );
         assert(
           r.phase === "playing" && r.turnSeat === p.seat && !r.pendingDraw,
           "还没有轮到你出牌",
@@ -342,7 +445,16 @@ export class RoomService {
         const index = p.hand.findIndex((t) => t.id === cmd.tileId);
         assert(index >= 0, "这张牌不在你的手中");
         this.checkPublic(cmd.x, cmd.z);
+        if (r.round?.game)
+          act(r.round.game, r.round.manifest!, p.seat, {
+            type: "discard",
+            tileId: cmd.tileId,
+          });
         const tile = p.hand.splice(index, 1)[0];
+        rowLayout(
+          p.hand,
+          r.round?.game?.melds[p.seat].map((m) => m.tiles.length),
+        );
         r.publicTiles.push({
           ...tile,
           x: cmd.x,
@@ -353,6 +465,11 @@ export class RoomService {
           vz: 0,
         });
         resolveTiles(r.publicTiles, PUBLIC_BOUNDS, 0.86, 1.18, tile.id);
+        if (r.round?.game) {
+          this.syncGame(r);
+          this.drainResponses(r);
+          break;
+        }
         r.turnSeat = (r.turnSeat + 1) % r.capacity;
         r.pendingDraw = true;
         if (128 - r.round!.head <= 8 || r.players[r.turnSeat].connection)
@@ -371,7 +488,141 @@ export class RoomService {
     }
     r.seen.push(key);
     if (r.seen.length > 2048) r.seen.splice(0, r.seen.length - 2048);
-    this.persist(r);
+    // Private ordering changes neither hand counts nor the public turn.
+    this.persist(r, cmd.type === "moveHand" ? p.id : undefined);
+  }
+  private elapse(r: Room) {
+    const clock = r.round?.responseClock;
+    if (!clock) return;
+    if (r.players.every((p) => p.connection))
+      clock.remainingMs = Math.max(
+        0,
+        clock.remainingMs - (this.now() - clock.lastAt),
+      );
+    clock.lastAt = this.now();
+  }
+  private drainResponses(r: Room) {
+    const round = r.round,
+      g = round?.game;
+    if (!g?.pending || !round || !r.players.every((p) => p.connection)) return;
+    if (round.responseClock && round.responseClock.remainingMs <= 0) {
+      g.pending.replies.forEach((reply, seat) => {
+        if (!reply)
+          act(g, round.manifest!, seat, { type: "choose", optionId: "pass" });
+      });
+    }
+    if (g.pending.replies.every(Boolean)) {
+      resolveResponses(g, round.manifest!);
+      this.syncGame(r);
+    }
+  }
+  private syncGame(r: Room) {
+    const round = r.round!,
+      g = round.game!;
+    r.players.forEach((p, seat) => {
+      const existing = new Map(p.hand.map((t) => [t.id, t]));
+      const ids = new Set(g.hands[seat].map((t) => t.id));
+      // Keep the user's order; append only newly acquired tiles to the right.
+      p.hand = [
+        ...p.hand.filter((t) => ids.has(t.id)),
+        ...g.hands[seat]
+          .filter((t) => !existing.has(t.id))
+          .map((t) => ({ ...t, x: 0, z: 8, angle: 0 })),
+      ];
+      rowLayout(
+        p.hand,
+        r.round?.game?.melds[p.seat].map((m) => m.tiles.length),
+      );
+    });
+    r.publicTiles = r.publicTiles.filter((t) =>
+      g.discards.some((d) => d.tile.id === t.id),
+    );
+    r.turnSeat = g.turn;
+    r.pendingDraw = false;
+    round.cut = g.cut;
+    round.head = g.events.length;
+    round.events = structuredClone(g.events);
+    if (g.pending)
+      round.responseClock ??= { remainingMs: 10000, lastAt: this.now() };
+    else delete round.responseClock;
+    if (g.phase === "ended") {
+      r.phase = "exhausted";
+      r.players.forEach((p) => (p.ready = false));
+      if (!round.scored) {
+        g.settlement!.rows.forEach(
+          (row) => (r.rules!.totals[row.seat] += row.total),
+        );
+        round.scored = true;
+      }
+      const next = nextDealer(
+        r.rules!.dealer,
+        r.rules!.base,
+        r.rules!.streak,
+        g.settlement!.winner,
+        r.capacity,
+      );
+      r.rules!.matchEnded =
+        r.rules!.rotations + (next.rotated ? 1 : 0) >= r.capacity * 3;
+    }
+  }
+  private gameView(r: Room, seat: number): GameView {
+    const meta = r.rules!,
+      g = r.round?.game,
+      clock = r.round?.responseClock;
+    const remainingMs = clock
+      ? Math.max(
+          0,
+          clock.remainingMs -
+            (r.players.every((p) => p.connection)
+              ? this.now() - clock.lastAt
+              : 0),
+        )
+      : 10000;
+    return {
+      motions: (g?.notices ?? []).map((m) => {
+        const safe = { ...m };
+        if (m.kind === "draw" && m.seat !== seat) delete safe.tile;
+        return safe;
+      }),
+      mode: "wenzhou",
+      dealer: meta.dealer,
+      base: meta.base,
+      streak: meta.streak,
+      circle: Math.min(3, Math.floor(meta.rotations / r.capacity) + 1),
+      matchEnded: meta.matchEnded,
+      totals: [...meta.totals],
+      revision: g?.pending?.revision ?? g?.revision ?? 0,
+      phase: g?.phase ?? null,
+      wild: g?.wild ?? null,
+      indicator: g ? structuredClone(g.indicator) : null,
+      luckyDice: g ? [...r.round!.manifest!.luckyDice!] : null,
+      options: g ? structuredClone(availableActions(g, seat)) : [],
+      response: g?.pending
+        ? {
+            kind: g.pending.kind,
+            source: g.pending.source,
+            tile: { ...g.pending.tile },
+            remainingMs,
+            answered: !!g.pending.replies[seat],
+          }
+        : null,
+      melds: g
+        ? g.melds.flatMap((ms, owner) =>
+            ms.map((m) => ({
+              seat: owner,
+              type: m.type,
+              concealed: m.concealed,
+              tiles: m.tiles.map((t) =>
+                m.concealed && owner !== seat && g.phase !== "ended"
+                  ? null
+                  : { ...t },
+              ),
+            })),
+          )
+        : [],
+      settlement: g?.settlement ? structuredClone(g.settlement) : null,
+      win: g?.win ? structuredClone(g.win) : null,
+    };
   }
   private checkPublic(x: number, z: number) {
     assert(
@@ -381,6 +632,7 @@ export class RoomService {
   }
   private advanceReady(r: Room) {
     if (
+      !r.rules?.matchEnded &&
       (r.phase === "lobby" || r.phase === "exhausted") &&
       r.players.length === r.capacity &&
       r.players.every((p) => p.ready && p.connection)
@@ -390,6 +642,21 @@ export class RoomService {
     }
   }
   private prepare(r: Room) {
+    if (r.rules && r.round?.game?.settlement) {
+      const next = nextDealer(
+        r.rules.dealer,
+        r.rules.base,
+        r.rules.streak,
+        r.round.game.settlement.winner,
+        r.capacity,
+      );
+      Object.assign(r.rules, {
+        dealer: next.dealer,
+        base: next.base,
+        streak: next.streak,
+      });
+      if (next.rotated) r.rules.rotations++;
+    }
     r.roundNumber++;
     r.phase = "preparing";
     r.players.forEach((p) => {
@@ -418,6 +685,7 @@ export class RoomService {
       r.round.id,
       r.players.map((p) => p.id),
       material,
+      r.rules ? { dealer: r.rules.dealer, base: r.rules.base } : undefined,
     );
     r.round.commitment = hashManifest(r.round.manifest);
     r.phase = "committed";
@@ -443,7 +711,10 @@ export class RoomService {
       }
     }
     p.hand.push({ ...tile, x, z: 8, angle: 0 });
-    resolveTiles(p.hand, HAND_BOUNDS, 0.85, 0.48, tile.id);
+    rowLayout(
+      p.hand,
+      r.round?.game?.melds[p.seat].map((m) => m.tiles.length),
+    );
     round.events.push({
       seq: round.events.length,
       position,
@@ -460,10 +731,20 @@ export class RoomService {
     return {
       manifest: structuredClone(round.manifest),
       commitment: round.commitment,
-      cut: round.opened ? round.cut : cutOffset(round.manifest.dice, 0, 128),
+      cut: round.opened
+        ? round.cut
+        : cutOffset(round.manifest.dice, round.manifest.dealerSeat, 128),
       events: structuredClone(round.events),
       reason,
-      status: r.phase === "exhausted" ? "exhausted" : "abandoned",
+      status:
+        r.phase === "exhausted"
+          ? round.game?.settlement?.winner !== null && round.game
+            ? "won"
+            : "exhausted"
+          : "abandoned",
+      ...(round.manifest.version === 2
+        ? { actions: structuredClone(round.game?.actions ?? []) }
+        : {}),
     };
   }
   private archive(r: Room, reason: string) {
@@ -501,9 +782,21 @@ export class RoomService {
     this.onExpired(r.id);
   }
   tick() {
-    for (const r of this.rooms.values()) {
-      if (r.allOfflineSince !== null && this.now() - r.allOfflineSince >= HOUR)
-        this.expire(r);
+    for (const original of this.rooms.values()) {
+      if (
+        original.round?.game?.pending &&
+        original.players.every((p) => p.connection)
+      ) {
+        const r = structuredClone(original);
+        this.elapse(r);
+        this.drainResponses(r);
+        this.persist(r);
+      }
+      if (
+        original.allOfflineSince !== null &&
+        this.now() - original.allOfflineSince >= HOUR
+      )
+        this.expire(original);
     }
     this.store.purge(this.now());
   }
@@ -511,12 +804,17 @@ export class RoomService {
     const r = this.get(s),
       p = r.players.find((p) => p.id === s.playerId)!,
       round = r.round;
-    const wallPositions = round
-      ? Array.from(
-          { length: 128 - round.head },
-          (_, i) => (round.cut + round.head + i) % 128,
+    const drawnPositions = new Set(round?.game?.events.map((e) => e.position));
+    const wallPositions = round?.game
+      ? Array.from({ length: 128 }, (_, i) => i).filter(
+          (i) => !drawnPositions.has(i),
         )
-      : [];
+      : round
+        ? Array.from(
+            { length: 128 - round.head },
+            (_, i) => (round.cut + round.head + i) % 128,
+          )
+        : [];
     return {
       code: r.code,
       roomId: r.id,
@@ -543,9 +841,14 @@ export class RoomService {
       cut: round?.opened ? round.cut : null,
       wallPositions,
       remaining: round ? 128 - round.head : 128,
-      turnIndex: r.publicTiles.length,
+      turnIndex: round?.game?.revision ?? r.publicTiles.length,
+      ...(r.rules ? { game: this.gameView(r, p.seat) } : {}),
       turnId: r.phase === "playing" ? r.players[r.turnSeat].id : null,
-      paused: r.phase === "playing" && !r.players[r.turnSeat].connection,
+      paused:
+        r.phase === "playing" &&
+        (round?.game?.pending
+          ? r.players.some((p) => !p.connection)
+          : !r.players[r.turnSeat].connection),
       allOfflineSince: r.allOfflineSince,
       roundNumber: r.roundNumber,
       audit: r.phase === "exhausted" ? this.auditFor(r) : null,
