@@ -1,5 +1,7 @@
 import { createServer } from "node:http";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { resolve, extname, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
@@ -43,7 +45,7 @@ export async function createApp(options: {
     }
     if (url.pathname === "/api/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, version: "0.3.0" }));
+      res.end(JSON.stringify({ ok: true, version: "0.4.0" }));
       return;
     }
     if (url.pathname.startsWith("/api/audit/")) {
@@ -71,9 +73,11 @@ export async function createApp(options: {
         res.end();
         return;
       }
+      let size: number | undefined;
       try {
-        if (!(await stat(path)).isFile())
-          path = resolve(staticDir, "index.html");
+        const info = await stat(path);
+        if (!info.isFile()) path = resolve(staticDir, "index.html");
+        else size = info.size;
       } catch {
         if (extname(path)) {
           res.writeHead(404);
@@ -82,7 +86,7 @@ export async function createApp(options: {
         }
         path = resolve(staticDir, "index.html");
       }
-      const data = await readFile(path);
+      size ??= (await stat(path)).size;
       const types: Record<string, string> = {
         ".html": "text/html; charset=utf-8",
         ".js": "text/javascript",
@@ -90,6 +94,7 @@ export async function createApp(options: {
         ".svg": "image/svg+xml",
         ".png": "image/png",
         ".webp": "image/webp",
+        ".mp4": "video/mp4",
         ".ico": "image/x-icon",
         ".json": "application/json",
         ".woff2": "font/woff2",
@@ -102,11 +107,38 @@ export async function createApp(options: {
         res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       else if (/^\/tiles\/\w+\.svg$/.test(pathname))
         res.setHeader("Cache-Control", "public, max-age=86400");
-      res.writeHead(200, {
-        "Content-Type": types[extname(path)] ?? "application/octet-stream",
+      let start = 0,
+        end = size - 1,
+        status = 200;
+      const extension = extname(path);
+      if (extension === ".mp4") {
+        res.setHeader("Accept-Ranges", "bytes");
+        // Safari probes small byte ranges before starting inline playback.
+        const range =
+          req.method === "GET" &&
+          req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+        if (range && (range[1] || range[2])) {
+          if (range[1]) {
+            start = Number(range[1]);
+            if (range[2]) end = Math.min(end, Number(range[2]));
+          } else start = Math.max(0, size - Number(range[2]));
+          if (start > end) {
+            res.writeHead(416, { "Content-Range": "bytes */" + size });
+            res.end();
+            return;
+          }
+          status = 206;
+          res.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
+        }
+      }
+      res.writeHead(status, {
+        "Content-Type": types[extension] ?? "application/octet-stream",
+        "Content-Length": end - start + 1,
       });
-      res.end(req.method === "HEAD" ? undefined : data);
+      if (req.method === "HEAD" || !size) res.end();
+      else await pipeline(createReadStream(path, { start, end }), res);
     } catch {
+      if (res.headersSent || res.destroyed) return;
       res.writeHead(404);
       res.end("请先运行 npm run build，或使用 npm run dev 启动开发环境。");
     }

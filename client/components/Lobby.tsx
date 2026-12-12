@@ -1,5 +1,6 @@
 import { useState } from "react";
 import logo from "../art/logo.webp";
+import { WindowLight } from "./WindowLight";
 import { Icon } from "./Icon";
 export function Lobby({
   onEnter,
@@ -21,6 +22,7 @@ export function Lobby({
     [code, setCode] = useState(invited);
   return (
     <div className="lobby-shade">
+      <WindowLight />
       <section className="lobby-panel" aria-label="进入牌桌">
         <h1>
           <img src={logo} alt="瓯间 · 温州麻将" fetchPriority="high" />

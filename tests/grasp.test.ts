@@ -1,0 +1,402 @@
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  DoubleSide,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  Object3D,
+  PerspectiveCamera,
+  Raycaster,
+  Vector3,
+} from "three";
+import { frameTable } from "../client/camera.js";
+import { Fingers, positionHand } from "../client/grasp.js";
+import { Movements } from "../client/movements.js";
+import { approachVector, progress } from "../client/transfer.js";
+
+test("fingertips keep contact throughout a turn without crossing the shell", () => {
+  const data = readFileSync(
+    new URL("../client/art/grasp.bin", import.meta.url),
+  );
+  const skin = new Fingers(
+    data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+  );
+  const hand = new Object3D(),
+    p = new Vector3();
+  const { rest, position } = skin.geometry.attributes;
+  let checked = 0;
+  const hold = (
+    pivot: Vector3,
+    side: number,
+    yaw: number,
+    curl: number,
+    tilt: number,
+    roll: number,
+    mirror: number,
+    active: number,
+    piece: Object3D,
+    force: number,
+    t: number,
+  ) => {
+    positionHand(hand, pivot, side, yaw, tilt, roll, mirror);
+    skin.curl(curl, hand, piece, force, t);
+    hand.updateMatrix();
+    piece.updateMatrix();
+    const grip = new Matrix4()
+      .copy(piece.matrix)
+      .invert()
+      .multiply(hand.matrix);
+    const minimum = [Infinity, Infinity, Infinity];
+    for (let i = 0; i < position.count; i++) {
+      p.fromBufferAttribute(position, i).applyMatrix4(grip);
+      const x = Math.abs(p.x) - 0.36,
+        y = Math.abs(p.y) - 0.51,
+        z = Math.abs(p.z) - 0.18;
+      const gap =
+        Math.hypot(Math.max(x, 0), Math.max(y, 0), Math.max(z, 0)) - 0.06;
+      if (gap < -0.001)
+        assert.fail("penetration " + gap + " side " + side + " t " + t);
+      const a = rest.getX(i),
+        b = rest.getY(i);
+      const finger = a > 0.195 + 0.06 * b ? 2 : a > 0 ? 0 : a > -0.155 ? 1 : -1;
+      if (finger >= 0) minimum[finger] = Math.min(minimum[finger], gap);
+    }
+    assert.ok(
+      minimum[2] < 0.025 && Math.min(...minimum.slice(0, 2)) < 0.025,
+      "side " + side + " t " + t + " gap " + minimum,
+    );
+    checked++;
+  };
+  for (const [side, draw, source, destination, from, to] of [
+    [1, false, [-8.62, 0.57, 7.52], [-4.4, 0.24, 0.83], -Math.PI / 2, -1.26],
+    [
+      2,
+      true,
+      [7.18, 0.72, 4.71],
+      [7.52, 0.57, -8.62],
+      (-3 * Math.PI) / 2,
+      -Math.PI,
+    ],
+    [
+      3,
+      false,
+      [8.62, 0.57, 7.52],
+      [4.78, 0.24, 1.29],
+      (-3 * Math.PI) / 2,
+      -1.29,
+    ],
+    [0, true, [7.18, 0.24, 4.71], [7.52, 0.58, 8.62], (-3 * Math.PI) / 2, 0],
+  ] as const) {
+    const action = new Movements({ hide() {}, hold } as any);
+    const duration = action.enqueue(
+      {
+        side,
+        draw,
+        target: "tile",
+        from: new Vector3(...source),
+        to: new Vector3(...destination),
+        startYaw: from,
+        endYaw: to,
+        startTilt: draw ? Math.PI / 2 : 0,
+        endTilt: draw ? (side === 0 ? -0.137 : 0) : -Math.PI / 2,
+      },
+      0,
+    );
+    const { contact, release } = progress(draw, 0, side === 0);
+    for (let i = 0; i <= 12; i++)
+      action.advance(duration * (contact + ((release - contact) * i) / 12));
+    // A visible fingertip must keep pushing until the new tile is flush.
+    if (side === 0)
+      for (const t of [0.765, 0.789, 0.812, 0.825, 0.838, 0.843])
+        action.advance(duration * t);
+  }
+  assert.equal(checked, 58);
+});
+
+test("the thumb lifts clear of the preceding upright tile during left- and right-hand draws", () => {
+  const bytes = readFileSync(
+    new URL("../client/art/grasp.bin", import.meta.url),
+  );
+  const skin = new Fingers(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  );
+  const palm = new Object3D(),
+    neighbour = new Object3D(),
+    point = new Vector3();
+  const tips = Array.from({ length: 10 }, () => new Vector3());
+  neighbour.position.set(6.58, 0.594, 8.62);
+  neighbour.rotation.set(-0.157, 0, 0);
+  neighbour.updateMatrix();
+  const toLocal = new Matrix4().copy(neighbour.matrix).invert();
+  const hold = (
+    pivot: Vector3,
+    side: number,
+    yaw: number,
+    curl: number,
+    tilt: number,
+    roll: number,
+    mirror: number,
+    active: number,
+    piece: Object3D,
+    force: number,
+    t: number,
+  ) => {
+    positionHand(palm, pivot, side, yaw, tilt, roll, mirror);
+    skin.curl(curl, palm, piece, force, t);
+    skin.fingerSegments(palm, tips);
+    for (const tip of tips) assert.ok(Number.isFinite(tip.lengthSq()));
+    const grip = toLocal.clone().multiply(palm.matrix);
+    const { position } = skin.geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      point.fromBufferAttribute(position, i).applyMatrix4(grip);
+      const dx = Math.max(0, Math.abs(point.x) - 0.36),
+        dy = Math.max(0, Math.abs(point.y) - 0.51),
+        dz = Math.max(0, Math.abs(point.z) - 0.18);
+      if (dx * dx + dy * dy + dz * dz < 0.059 ** 2)
+        assert.fail("finger inside neighbour at " + t);
+    }
+  };
+  for (const [x, z, startYaw] of [
+    [7.22, 4.69, -1.5 * Math.PI],
+    [-7.2, 2.6, -0.5 * Math.PI],
+  ]) {
+    const queue = new Movements({ hide() {}, hold } as any);
+    const duration = queue.enqueue(
+      {
+        side: 0,
+        draw: true,
+        target: "tile",
+        from: new Vector3(x, 0.72, z),
+        to: new Vector3(7.52, 0.594, 8.62),
+        startYaw,
+        endYaw: 0,
+        startTilt: Math.PI / 2,
+        endTilt: -0.157,
+      },
+      0,
+    );
+    for (let i = 0; i <= 40; i++) queue.advance(duration * (0.58 + 0.01 * i));
+  }
+});
+
+test("a player can see their new tile during the wrist turn from either side of the wall", () => {
+  const bytes = readFileSync(
+    new URL("../client/art/grasp.bin", import.meta.url),
+  );
+  const fingers = new Fingers(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  );
+  const palm = new Mesh(
+    fingers.geometry,
+    new MeshBasicMaterial({ side: DoubleSide }),
+  );
+  const camera = new PerspectiveCamera();
+  frameTable(camera, 1280, 720, 33, 98, 0);
+  const ray = new Raycaster();
+  const hold = (
+    pivot: Vector3,
+    side: number,
+    yaw: number,
+    curl: number,
+    tilt: number,
+    roll: number,
+    mirror: number,
+    active: number,
+    piece: Object3D,
+    force: number,
+    t: number,
+  ) => {
+    positionHand(palm, pivot, side, yaw, tilt, roll, mirror);
+    fingers.curl(curl, palm, piece, force, t);
+    fingers.geometry.computeBoundingSphere();
+    palm.updateMatrixWorld();
+    piece.updateMatrix();
+    const normal = new Vector3(0, 0, 1).applyQuaternion(piece.quaternion);
+    const origin = camera.position;
+    assert.ok(
+      normal.dot(origin.clone().sub(piece.position).normalize()) > 0.85,
+    );
+    let visible = 0;
+    for (const x of [-0.235, 0, 0.235])
+      for (const y of [-0.29, 0, 0.29]) {
+        const point = new Vector3(x, y, 0.241).applyMatrix4(piece.matrix);
+        ray.set(origin, point.clone().sub(origin).normalize());
+        ray.far = origin.distanceTo(point);
+        if (ray.intersectObject(palm).length === 0) visible++;
+      }
+    assert.ok(
+      visible >= 7,
+      "the palm covers more than two of nine face samples",
+    );
+  };
+  for (const [x, z, angle] of [
+    [7.22, 4.69, -1.5 * Math.PI],
+    [-7.2, 2.6, -0.5 * Math.PI],
+  ]) {
+    const move = new Movements({ hide() {}, hold } as any);
+    const duration = move.enqueue(
+      {
+        side: 0,
+        draw: true,
+        target: "tile",
+        from: new Vector3(x, 0.72, z),
+        to: new Vector3(7.52, 0.594, 8.62),
+        startYaw: angle,
+        endYaw: 0,
+        startTilt: Math.PI / 2,
+        endTilt: -0.157,
+      },
+      0,
+    );
+    for (const t of [0.514, 0.532, 0.55, 0.568]) move.advance(t * duration);
+  }
+  palm.geometry.dispose();
+  palm.material.dispose();
+});
+
+test("the thumb web stays continuous as the hand closes", () => {
+  const bytes = readFileSync(
+    new URL("../client/art/grasp.bin", import.meta.url),
+  );
+  const fingers = new Fingers(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  );
+  const { position, rest } = fingers.geometry.attributes;
+  const indices = fingers.geometry.index!.array;
+  const a = new Vector3(),
+    b = new Vector3();
+  const palm = new Object3D();
+  for (const curl of [0, 0.5, 1]) {
+    fingers.curl(curl, palm);
+    for (let i = 0; i < indices.length; i++) {
+      const j = indices[i],
+        k = indices[i % 3 === 2 ? i - 2 : i + 1];
+      const initial = a
+        .fromBufferAttribute(rest, j)
+        .distanceTo(b.fromBufferAttribute(rest, k));
+      const posed = a
+        .fromBufferAttribute(position, j)
+        .distanceTo(b.fromBufferAttribute(position, k));
+      // A small seam tolerance covers quantized endpoints and tiny triangles.
+      if (posed > initial * 1.65 + 0.025)
+        assert.fail("stretched hand triangle at " + j + "–" + k);
+    }
+  }
+});
+
+test("a late release clears a rotated neighbour without pushing it on the felt", () => {
+  const data = readFileSync(
+    new URL("../client/art/grasp.bin", import.meta.url),
+  );
+  const fingers = new Fingers(
+    data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+  );
+  const hand = new Object3D(),
+    p = new Vector3();
+  const eight = Object.freeze({ x: -3.9, z: 2.1, angle: -1.46 });
+  const c = Math.cos(eight.angle),
+    s = Math.sin(eight.angle);
+  let clearance = Infinity;
+  const hold = (
+    pivot: Vector3,
+    side: number,
+    yaw: number,
+    curl: number,
+    tilt: number,
+    roll: number,
+    mirror: number,
+    active: number,
+    piece: Object3D,
+    force: number,
+    t: number,
+  ) => {
+    positionHand(hand, pivot, side, yaw, tilt, roll, mirror);
+    fingers.curl(curl, hand, piece, force, t);
+    hand.updateMatrix();
+    const { position } = fingers.geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      p.fromBufferAttribute(position, i).applyMatrix4(hand.matrix);
+      if (p.y > 0.74) continue;
+      const x = p.x - eight.x,
+        z = p.z - eight.z;
+      const u = Math.max(0, Math.abs(x * c + z * s) - 0.36);
+      const v = Math.max(0, Math.abs(z * c - x * s) - 0.51);
+      const h = Math.max(0, Math.abs(p.y - 0.24) - 0.18);
+      clearance = Math.min(clearance, Math.hypot(u, v, h) - 0.06);
+    }
+  };
+  const motion = new Movements({ hide() {}, hold } as any);
+  const target = { x: -4.4, z: 0.83, angle: 1.26 },
+    from = new Vector3(-8.62, 0.57, 7.52);
+  const duration = motion.enqueue(
+    {
+      side: 1,
+      draw: false,
+      target: "discard",
+      from,
+      to: new Vector3(target.x, 0.24, target.z),
+      startYaw: -Math.PI / 2,
+      endYaw: -target.angle,
+      startTilt: 0,
+      endTilt: -Math.PI / 2,
+      neighbors: [eight],
+      slide: approachVector(from, target, [eight]),
+    },
+    0,
+  );
+  for (let i = 115; i <= 152; i++) motion.advance((duration * i) / 200);
+  assert.ok(
+    clearance > 0.01 && clearance < 0.5,
+    "minimum clearance " + clearance,
+  );
+});
+
+test("thumb and fingertips oppose each other on the tapered cup", async () => {
+  const { handData } = await import("../client/hand-data.js");
+  const { profileRelief } = await import("../client/finger-features.js");
+  const { aroundCup, radius } = await import("../client/teacup.js");
+  const bytes = readFileSync(
+    new URL("../client/art/grasp.bin", import.meta.url),
+  );
+  const { count, rest, uv, cylindrical } = handData(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  );
+  const scan = new Vector3(),
+    anchor = new Vector3(),
+    normal = new Vector3(),
+    p = new Vector3();
+  const gaps = [Infinity, Infinity, Infinity, Infinity, Infinity];
+  for (let i = 0; i < count; i++) {
+    anchor.fromArray(rest, i * 3).multiplyScalar(1 / 32767);
+    const { x, y, z } = anchor;
+    const delta = profileRelief(x, y, z, uv[2 * i] / 32767.5 - 1);
+    scan
+      .fromArray(cylindrical.position, i * 3)
+      .addScaledVector(
+        normal.fromArray(cylindrical.normal, i * 3).normalize(),
+        delta * 21955,
+      )
+      .multiplyScalar(1 / 32767);
+    aroundCup(p, scan, anchor);
+    const gap = Math.hypot(p.x, p.z) - radius(p.y);
+    assert.ok(gap >= -0.0021);
+    const digit =
+      x > 0.205 + y * 0.061
+        ? 4
+        : x > 0
+          ? 0
+          : x > -0.154
+            ? 1
+            : x > -0.301
+              ? 2
+              : 3;
+    if (y > [0.753, 0.799, 0.738, 0.519, 0.358][digit])
+      gaps[digit] = Math.min(gaps[digit], gap);
+  }
+  assert.ok(
+    gaps.every((d) => d < 0.025),
+    gaps.join(","),
+  );
+});

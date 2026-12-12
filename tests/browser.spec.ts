@@ -58,6 +58,10 @@ for (const capacity of [3, 4] as const)
         };
       });
       p.on("pageerror", (e) => errors.push(e.message));
+      p.on("console", (m) => {
+        if (m.type() === "error" && m.text().includes("Shader Error"))
+          errors.push(m.text());
+      });
       p.on("websocket", (ws) => {
         ws.on("framesent", (frame) => {
           try {
@@ -139,6 +143,22 @@ for (const capacity of [3, 4] as const)
         "aria-busy",
         "false",
       );
+      if (capacity === 3) {
+        // A non-dealer has no self-draw choices during the dealer's turn.
+        const viewer = pages[(dealerIndex + 1) % capacity];
+        const view = viewer.getByRole("button", { name: "视角", exact: true });
+        await view.click();
+        await viewer.getByRole("button", { name: "沉浸牌桌" }).click();
+        await expect(viewer.locator(".topbar")).toBeHidden();
+        const restore = viewer.getByRole("button", { name: "显示操作栏" });
+        await expect(restore).toBeVisible();
+        await restore.click();
+        await expect(view).toBeVisible();
+        await view.click();
+        await viewer.getByRole("button", { name: "沉浸牌桌" }).click();
+        await viewer.keyboard.press("Escape");
+        await expect(view).toBeVisible();
+      }
       let box = (await dealer.locator("canvas").boundingBox())!;
       const original = { ...states[dealerIndex].hand[4] };
       let from = project(box, original.x, original.z),
@@ -341,12 +361,20 @@ for (const capacity of [3, 4] as const)
       await pages[0].getByRole("button", { name: "视角", exact: true }).click();
       await pages[0].getByLabel("俯仰角", { exact: false }).fill("55");
       await pages[0].getByLabel("牌桌缩放").fill("83");
+      await pages[0].getByLabel("水平转角").fill("-7.5");
+      await pages[0].getByRole("switch", { name: "省电模式" }).click();
       await pages[0].reload();
       await pages[0].getByRole("button", { name: "视角", exact: true }).click();
       await expect(pages[0].getByLabel("俯仰角", { exact: false })).toHaveValue(
         "55",
       );
       await expect(pages[0].getByLabel("牌桌缩放")).toHaveValue("83");
+      await expect(pages[0].getByLabel("水平转角")).toHaveValue("-7.5");
+      await expect(
+        pages[0].getByRole("switch", { name: "省电模式" }),
+      ).toBeChecked();
+      await pages[0].getByRole("button", { name: "恢复默认" }).click();
+      await expect(pages[0].getByLabel("水平转角")).toHaveValue("0");
       expect(errors).toEqual([]);
     } finally {
       await Promise.all(contexts.map((c) => c.close()));
@@ -620,7 +648,11 @@ for (const scenario of ["claims", "win"] as const)
         expect(states[2].turnId).toBe(states[2].myId);
         expect(states[2].hand).toHaveLength(14);
         await pages[2].setViewportSize({ width: 1180, height: 820 });
-        await pages[2].waitForTimeout(1100);
+        await expect(pages[2].locator(".table-canvas canvas")).toHaveAttribute(
+          "aria-busy",
+          "false",
+          { timeout: 10000 },
+        );
         await pages[2].screenshot({ path: "artifacts/meld-ipad.png" });
         await expect(pages[1].getByLabel("牌桌动态")).toContainText("碰");
         await pages[2]
@@ -681,7 +713,7 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   const box = (await page.locator("canvas").last().boundingBox())!;
   await page.waitForTimeout(1100);
   const from = project(box, 0, 8),
-    to = project(box, 1.4, -0.6, 0.52);
+    to = project(box, 1.4, -0.6, 0.48);
   const drag = async () => {
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
@@ -693,6 +725,7 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
       const p = (window as any).testScene.meshes.get("tile").position;
       return { x: p.x, y: p.y, z: p.z };
     });
+  const resting = await position();
   await drag();
   await expect
     .poll(() => page.evaluate(() => !!(window as any).testCommand))
@@ -702,13 +735,11 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   expect(c.z).toBeCloseTo(-0.6, 1);
   for (const delay of [50, 300, 1100]) {
     await page.waitForTimeout(delay);
-    expect(await position()).toEqual({ x: c.x, y: 0.28, z: c.z });
+    expect(await position()).toEqual({ x: c.x, y: 0.24, z: c.z });
   }
   // Rejection restores the original hand without mutating the authoritative snapshot.
   await page.evaluate(() => (window as any).testDone(false));
-  await expect
-    .poll(async () => Math.abs((await position()).z - NEAR_RACK))
-    .toBeLessThan(0.01);
+  await expect.poll(position).toEqual(resting);
   await drag();
   await page.waitForTimeout(100);
   const confirmed = await position();
@@ -756,4 +787,32 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
     ).toBe(true);
   }
   await page.evaluate(() => (window as any).testScene.dispose());
+});
+
+test("lobby observes reduced motion without downloading or playing the film", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const films: string[] = [];
+  // Vite serves a tiny URL-exporting JS module at window.mp4?import.
+  // Count the actual video request separately from that module.
+  page.on("request", (r) => {
+    const url = new URL(r.url());
+    if (url.pathname.endsWith(".mp4") && !url.searchParams.has("import"))
+      films.push(url.href);
+  });
+  await page.goto("/");
+  const video = page.locator("video.apartment");
+  await expect(video).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(await video.evaluate((v) => (v as HTMLVideoElement).paused)).toBe(
+    true,
+  );
+  expect(films).toHaveLength(0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(video).toHaveAttribute("src", /mp4/);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect
+    .poll(() => video.evaluate((v) => (v as HTMLVideoElement).paused))
+    .toBe(true);
 });

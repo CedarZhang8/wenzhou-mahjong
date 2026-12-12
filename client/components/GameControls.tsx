@@ -149,7 +149,10 @@ export function ActionFeed({ s }: { s: Snapshot }) {
   const g = s.game;
   if (!g) return null;
   const motions: Record<string, string> = {
-    deal: "发牌完成",
+    deal:
+      s.dice && g.luckyDice
+        ? `开牌 ${s.dice.join(" + ")} · 翻财 ${g.luckyDice.join(" + ")}`
+        : "发牌完成",
     draw: "摸了一张牌",
     discard: "打出",
     chow: "吃",

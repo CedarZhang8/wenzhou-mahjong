@@ -9,6 +9,8 @@ export default function TableView({
   onSelect,
   pitch,
   zoom,
+  yaw,
+  economy,
 }: {
   snapshot: Snapshot | null;
   active: boolean;
@@ -17,6 +19,8 @@ export default function TableView({
   onSelect: (id: string | null) => void;
   pitch: number;
   zoom: number;
+  yaw: number;
+  economy: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null),
     scene = useRef<TableScene | null>(null),
@@ -37,12 +41,13 @@ export default function TableView({
     }
     return () => scene.current?.dispose();
   }, []);
+  useEffect(() => scene.current?.setEconomy(economy), [economy]);
   useEffect(() => scene.current?.setActive(active), [active]);
   useEffect(() => {
     scene.current?.update(snapshot);
   }, [snapshot]);
   useEffect(() => scene.current?.setSelection(selected), [selected]);
-  useEffect(() => scene.current?.setView(pitch, zoom), [pitch, zoom]);
+  useEffect(() => scene.current?.setView(pitch, zoom, yaw), [pitch, zoom, yaw]);
   return (
     <div className="table-canvas" ref={ref}>
       {error && (

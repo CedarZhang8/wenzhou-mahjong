@@ -1,7 +1,12 @@
+import { readFile } from "node:fs/promises";
 import { chromium } from "@playwright/test";
 const browser = await chromium.launch({
-  channel: process.env.CI ? "chromium" : "chrome",
-  args: ["--enable-unsafe-swiftshader"],
+  channel:
+    process.env.BROWSER_CHANNEL || (process.env.CI ? "chromium" : "chrome"),
+  args: [
+    "--enable-unsafe-swiftshader",
+    ...(process.env.SOFTWARE ? ["--use-angle=swiftshader"] : []),
+  ],
 });
 try {
   const page = await browser.newPage({
@@ -16,6 +21,7 @@ try {
   await page.waitForLoadState("networkidle");
   for (const size of [0, 24, 52]) {
     const stats = await page.evaluate(async (size) => {
+      document.querySelector("video")?.pause();
       const { TableScene } = await import("/client/TableScene.ts");
       const kind = (i) =>
         [
@@ -99,6 +105,8 @@ try {
         durations.push((performance.now() - start) / 50);
       }
       const sorted = frames.sort((a, b) => a - b);
+      const gl = s.renderer.getContext();
+      const info = gl.getExtension("WEBGL_debug_renderer_info");
       const out = {
         discards: size,
         calls,
@@ -107,12 +115,112 @@ try {
         frameMedianMs: sorted[30],
         frameP95Ms: sorted[56],
         updateMedianMs: durations.sort((a, b) => a - b)[3],
-        gpu: s.renderer.getContext().getParameter(7937),
+        gpu: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
       };
       s.dispose();
       host.remove();
       return out;
     }, size);
+    console.log(JSON.stringify(stats));
+  }
+  if (process.env.BENCH_REPLAY) {
+    const replay = JSON.parse(await readFile(process.env.BENCH_REPLAY, "utf8"));
+    const states = ["after26", "play27", "after27"].map((k) => {
+      if (!replay[k])
+        throw new Error("Missing snapshot " + k + " in the test replay");
+      return replay[k];
+    });
+    const stats = await page.evaluate(async ([initial, play, after]) => {
+      const { TableScene } = await import("/client/TableScene.ts");
+      const { rowLayout } = await import("/shared/hand-row.ts");
+      for (const s of [initial, play, after]) {
+        const me = s.players.find((p) => p.id === s.myId);
+        rowLayout(
+          s.hand,
+          s.game.melds
+            .filter((m) => m.seat === me.seat)
+            .map((m) => m.tiles.length),
+        );
+      }
+      const host = document.createElement("div");
+      host.style.cssText =
+        "position:fixed;inset:0;z-index:200;width:1249px;height:585px";
+      document.body.append(host);
+      const table = new TableScene(
+        host,
+        () => {},
+        () => {},
+      );
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      try {
+        table.setActive(true);
+        table.update(initial);
+        await wait(1700);
+        const intervals = [],
+          actors = new Set(),
+          stalls = [];
+        let peakCalls = 0,
+          peakTriangles = 0;
+        // Sample actual rendered frames on the unmodified browser clock.
+        // The 24 fps capture clock would only measure the recorder.
+        let last = performance.now(),
+          previousFrame = table.renderer.info.render.frame;
+        const start = last;
+        table.update(play);
+        let advanced = false;
+        for (;;) {
+          await new Promise(requestAnimationFrame);
+          const now = performance.now();
+          if (!advanced && now - start > 390) {
+            table.update(after);
+            advanced = true;
+          }
+          const { frame, calls, triangles } = table.renderer.info.render;
+          if (previousFrame !== frame) {
+            if (table.actor.side >= 0) {
+              actors.add(table.actor.side);
+              intervals.push(now - last);
+              if (now - last > 33.4)
+                stalls.push({
+                  side: table.actor.side,
+                  at: Math.round(now - start),
+                  ms: Math.round((now - last) * 10) / 10,
+                });
+              peakCalls = Math.max(peakCalls, calls);
+              peakTriangles = Math.max(peakTriangles, triangles);
+            }
+            previousFrame = frame;
+            last = now;
+          }
+          if (advanced && !table.movements.busy) break;
+          if (now - start > 12000) throw new Error("Animation did not settle");
+        }
+        if (!actors.has(0) || actors.size < 2 || !intervals.length)
+          throw new Error("Missing discard/draw in benchmark");
+        intervals.sort((a, b) => a - b);
+        const percentile = (p) =>
+          intervals[Math.ceil(p * intervals.length) - 1];
+        await wait(1900);
+        const idle = table.renderer.info.render.frame;
+        await wait(600);
+        return {
+          motion: "discard+draw",
+          actors: [...actors],
+          peakCalls,
+          peakTriangles,
+          frames: intervals.length,
+          frameMedianMs: percentile(0.5),
+          frameP95Ms: percentile(0.95),
+          frameP99Ms: percentile(0.99),
+          longFrames: stalls.length,
+          stalls,
+          idlePassesIn600ms: table.renderer.info.render.frame - idle,
+        };
+      } finally {
+        table.dispose();
+        host.remove();
+      }
+    }, states);
     console.log(JSON.stringify(stats));
   }
 } finally {

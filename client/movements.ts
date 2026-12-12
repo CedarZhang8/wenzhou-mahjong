@@ -1,0 +1,371 @@
+import * as T from "three";
+import type { Hands } from "./hands";
+import type { TileBatch } from "./tile-batch";
+import type { Pose } from "../shared/protocol";
+import { progress } from "./transfer";
+
+export type Transfer = {
+  side: number;
+  draw: boolean;
+  claim?: boolean;
+  target: string;
+  from: T.Vector3;
+  to: T.Vector3;
+  startYaw: number;
+  endYaw: number;
+  startTilt: number;
+  endTilt: number;
+  kind?: string;
+  startTone?: number;
+  endTone?: number;
+  slide?: Pose;
+  neighbors?: readonly Pose[];
+};
+type Take = Transfer & { start: number; end: number; piece: T.Object3D };
+
+const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
+const smooth = (t: number, a = 0, b = 1) => T.MathUtils.smoothstep(t, a, b);
+const shortest = (start: number, end: number) =>
+  start + Math.atan2(Math.sin(end - start), Math.cos(end - start));
+
+// A discard and the next draw can arrive in ONE snapshot. Keep a physical
+// timeline for them without delaying the network, controls or acknowledgments.
+export class Movements {
+  private queue: Take[] = [];
+  constructor(private actor: Hands) {}
+  clear() {
+    this.queue = [];
+    this.actor.hide();
+  }
+  has(id: string) {
+    return this.queue.some((x) => x.target === id);
+  }
+  get busy() {
+    return this.queue.length > 0;
+  }
+  cancel(id: string) {
+    this.queue = this.queue.filter((x) => x.target !== id);
+  }
+  reconcile(visible: ReadonlySet<string>) {
+    this.queue = this.queue.filter((op) => visible.has(op.target));
+  }
+  enqueue(op: Transfer, now: number) {
+    // A discard that is immediately claimed is the *same* tile in transit.
+    // Preserve its first landing, even if both messages arrived in one frame.
+    if (!op.claim) this.cancel(op.target);
+    if ((this.queue.at(-1)?.end ?? now) - now > 2000) this.clear();
+    const start = Math.max(now, this.queue.at(-1)?.end ?? now);
+    const distance = op.from.distanceTo(op.to);
+    const end =
+      start +
+      (op.draw ? (op.side === 0 ? 1530 : 1220) : 960) +
+      Math.min(460, distance * 25);
+    const piece = new T.Object3D();
+    piece.userData.kind = op.kind;
+    this.queue.push({ ...op, start, end, piece });
+    return end - now;
+  }
+  advance(now: number) {
+    this.actor.hide();
+    let changed = false;
+    while (this.queue[0] && this.queue[0].end <= now) {
+      this.queue.shift();
+      changed = true;
+    }
+    for (const op of this.queue) this.pose(op, now);
+    return changed;
+  }
+  submit(factory: TileBatch) {
+    for (const op of this.queue) {
+      if (this.queue.find((piece) => piece.target === op.target) === op)
+        factory.add(op.piece);
+    }
+  }
+  private pose(op: Take, now: number) {
+    const {
+      from,
+      to,
+      startYaw,
+      endYaw,
+      startTilt,
+      endTilt,
+      side,
+      draw,
+      piece,
+    } = op;
+    const t = (now - op.start) / (op.end - op.start);
+    const near = side === 0 && draw && !op.claim;
+    const { contact, release, u, along, lift, pressure, landing } = progress(
+      draw,
+      t,
+      near,
+    );
+    const homeAngle = (-side * Math.PI) / 2;
+    const c = Math.cos(homeAngle),
+      s = Math.sin(homeAngle);
+    const reach = from.distanceTo(to);
+    const mirror =
+      side === 3
+        ? -1
+        : op.claim || side === 1
+          ? 1
+          : from.x * c - from.z * s < -1.9
+            ? -1
+            : 1;
+    // Briefly turn the new face toward its owner above the rack. The
+    // hidden hands of the other players never have a face in this pose.
+    const inspect = near
+      ? smooth(u, 0.11, 0.54) * (1 - smooth(u, 0.65, 0.994))
+      : 0;
+    const turnPalm = near
+      ? smooth(u, 0.015, 0.53) * (1 - smooth(u, 0.61, 0.94))
+      : 0;
+    const bias = draw ? -0.28 : side === 1 ? 0.218 : -0.218;
+    piece.userData.travel = u > 0.01 && u < 0.99;
+    piece.userData.patina = op.endTone ?? 0.5;
+    piece.userData.before = op.startTone ?? 0.5;
+    piece.userData.transition = smooth(u, 0.17, 0.68);
+    piece.position.copy(from).lerp(to, along);
+    piece.position.x += lift * bias * c;
+    piece.position.z -= lift * bias * s;
+    piece.position.y += lift * (1.13 + Math.min(0.94, reach * 0.094));
+    const turn = near
+      ? smooth(u, 0.11, 0.556)
+      : smooth(u, draw ? 0.235 : 0.125, draw ? 0.87 : 0.8);
+    let tilt = T.MathUtils.lerp(startTilt, endTilt, turn);
+    let yaw = T.MathUtils.lerp(startYaw, shortest(startYaw, endYaw), turn);
+    piece.position.x -= inspect * 1.48 * mirror;
+    piece.position.z -= inspect * 0.41;
+    piece.position.y += inspect * 0.46;
+    yaw -= inspect * 0.21 * mirror;
+    tilt += inspect * (-0.526 - endTilt);
+    // On a long return of the arm, roll the opposing fingertips around
+    // the corner at different times. At the near edge let the thumb go
+    // first so the index can still guide the discard along the cloth.
+    piece.userData.longReach = side === 2 && draw && !op.claim;
+    piece.userData.setting = !draw && side === 1;
+    piece.userData.release = !draw ? side : 0;
+    piece.userData.neighbors = op.neighbors;
+    const guide = near && mirror > 0 ? smooth(u, 0.525, 0.868) : 0;
+    // Roll the index over the top corner on the way down. The thumb
+    // finishes seating the piece while both fingers still have purchase.
+    piece.userData.guide = guide;
+    piece.userData.inspect = near;
+    piece.userData.clearThumb =
+      near && mirror < 0 ? smooth(t, 0.734, 0.807) : 0;
+    // Pause on the outside corner before the forefinger nudges the
+    // new end tile flush. Keep the row still until the wrist leaves.
+    const settle = near
+      ? 1 -
+        0.81 * smooth(landing, 0.061, 0.704) -
+        0.19 * smooth(landing, 0.69, 1)
+      : 1 -
+        0.855 * smooth(landing, 0.052, 0.749) -
+        0.145 * smooth(landing, 0.73, 0.98);
+    const stop = draw ? settle : (1 - landing) ** 2;
+    const bounce = Math.sin(landing * Math.PI * 2.4) * stop;
+    if (op.claim) {
+      tilt += 0.056 * lift;
+      piece.position.y += 0.045 * Math.abs(bounce);
+    } else if (draw) {
+      const into = smooth(u, 0.62, 0.91) * stop;
+      // Touch down outside the row, seat the bottom edge, then nudge
+      // flush with the rack before the thumb and index let go.
+      const align = side <= 1 ? 1 : -1;
+      // Reaching across with the left hand puts the thumb on the
+      // inside. Approach just in front of that neighbour until release.
+      const gap =
+        side === 0
+          ? (mirror < 0 ? 0.492 : 0.156) * (1 - Math.abs(Math.sin(endTilt)))
+          : 0.196;
+      piece.position.x +=
+        (s * gap + c * (0.311 - 0.067 * guide) * align) * into;
+      piece.position.z +=
+        (c * gap - s * (0.311 - 0.067 * guide) * align) * into;
+      yaw += align * (0.229 - 0.06 * guide) * into;
+      tilt += (0.136 - 0.078 * guide) * into + 0.046 * bounce;
+      piece.position.y += 0.034 * Math.abs(bounce) + 0.013 * into;
+    } else if (op.slide) {
+      const coast = smooth(u, 0.32, 0.94);
+      const slide = coast * (1 - landing) ** 2;
+      piece.position.x += op.slide.x * slide;
+      piece.position.z += op.slide.z * slide;
+      piece.position.y += 0.068 * Math.abs(bounce);
+      tilt += 0.121 * bounce;
+      yaw -= op.slide.angle * slide;
+    }
+    piece.rotation.set(tilt, yaw, -0.119 * lift - 0.059 * bounce, "YXZ");
+    if (t < 0) return;
+    // The fingers begin closing before contact. Release precedes the
+    // withdrawal, so no piece follows the wrist back into the air.
+    const grasp = op.slide
+      ? pressure * (1 - smooth(t, release, release + 0.048))
+      : pressure;
+    const approach = T.MathUtils.clamp(t / contact, 0, 1);
+    const lag = near ? 0.132 : draw ? 0.066 : 0.008;
+    const withdraw = T.MathUtils.clamp(
+      (t - release - lag) / (1 - release - lag),
+      0,
+      1,
+    );
+    const retreat = 1 - approach + withdraw;
+
+    const pivot = piece.position.clone();
+    if (op.slide && t > release) {
+      const slip = 0.92 * (1 - stop);
+      pivot.x += op.slide.x * slip;
+      pivot.z += op.slide.z * slip;
+    }
+    const flat = Math.abs(Math.sin(tilt));
+    pivot.y += 0.286 - 0.182 * flat + 0.229 * inspect;
+    pivot.x += 0.116 * mirror * inspect;
+    const extension = 1 - retreat;
+    const outside = smooth(extension, 0, 0.203);
+    const arm = near
+      ? vec(5.71 * mirror + 0.28 * pivot.x, -3.66, 13.2)
+      : vec(
+          (3.23 + 0.28 * outside) * mirror,
+          -3.66,
+          8.66 + 2.74 * outside,
+        ).applyAxisAngle(vec(0, 1, 0), homeAngle);
+    const palm = pivot.clone().lerp(arm, 1 - smooth(extension, 0.29, 1));
+    const liftOverEdge = smooth(extension, 0.024, 0.51);
+    palm.y = T.MathUtils.lerp(-3.63, 2.21, liftOverEdge);
+    palm.y += 0.51 * Math.sin(extension * Math.PI);
+    palm.y = T.MathUtils.lerp(palm.y, pivot.y, smooth(extension, 0.5, 1));
+    // From the player's own viewpoint, roll the wrist out so the face
+    // is visible. Clear the next tile before relaxing the thumb.
+    const showing = near
+      ? smooth(u, 0.11, 0.85) * (1 - smooth(withdraw, 0.13, 0.84))
+      : 0;
+    const lettingGo = showing * (1 - pressure);
+    palm.z += lettingGo * 0.81;
+    palm.x += 0.45 * lettingGo * mirror;
+    palm.y += 0.44 * lettingGo;
+    const across = pivot.x * c - pivot.z * s;
+    const twist = Math.atan2(
+      4.04 * mirror - across,
+      Math.max(3, 13.9 - pivot.x * s - pivot.z * c),
+    );
+    const bearing =
+      homeAngle + twist * extension * 0.74 + (0.05 + 0.14 * retreat) * mirror;
+    const swing = draw ? -0.23 : 0.198;
+    // Turn the forearm with the tile. The index extends to start the
+    // turn, then the thumb rolls the new face towards the eye.
+    const flip = near ? Math.sin(2.0 * Math.PI * smooth(u, 0.025, 0.746)) : 0;
+    // Let the forearm help, then pivot the tile inside the grasp while
+    // the eye reads it. The last quarter turn comes from the thumb.
+    const regrasp = near
+      ? smooth(t, 0.402, 0.508) * (1 - smooth(t, 0.561, 0.676))
+      : 0;
+    const steady = near
+      ? smooth(t, 0.567, 0.641) * (1 - smooth(t, 0.711, 0.794))
+      : 0;
+    const seatTile =
+      near && mirror > 0
+        ? smooth(u, 0.56, 0.92) * (1 - smooth(withdraw, 0.12, 0.81))
+        : 0;
+    const gripAngle = T.MathUtils.lerp(
+      bearing +
+        mirror *
+          (swing * lift +
+            0.155 * withdraw -
+            0.162 * Math.sin(approach * Math.PI) +
+            0.506 * showing),
+      mirror * (mirror > 0 ? 0.952 : 1.295),
+      turnPalm,
+    );
+    const wrist =
+      T.MathUtils.lerp(gripAngle, 1.148 + 0.181 * landing, seatTile) +
+      mirror * (0.119 * regrasp - 0.093 * steady);
+    palm.x += seatTile * (0.159 + 0.29 * (1 - grasp));
+    palm.y += seatTile * (0.255 + 0.259 * (1 - grasp));
+    const pat = near
+      ? smooth(landing, 0.19, 0.55) * (1 - smooth(landing, 0.73, 1.14))
+      : 0;
+    if (near) {
+      palm.x += 0.14 * pat;
+      palm.z += 0.119 * pat;
+      palm.y -= 0.102 * pat;
+    }
+    const spread =
+      side === 3 && !draw
+        ? smooth(t, 0.553, 0.684) * (1 - smooth(t, 0.77, 0.94))
+        : 0;
+    // A deliberate release is not simultaneous. The thumb peels
+    // away, the wrist turns out and the fingers uncurl one at a time.
+    const turnOut = !draw
+      ? smooth(t, 0.573, 0.697) * (1 - smooth(t, 0.73, 0.88))
+      : 0;
+    const open =
+      0.12 +
+      0.33 * retreat -
+      0.13 * Math.sin(Math.PI * withdraw) +
+      0.38 * showing;
+    const curl =
+      T.MathUtils.lerp(
+        open,
+        1.018 - 0.197 * flat - 0.074 * inspect - 0.118 * flip,
+        grasp,
+      ) -
+      0.31 * spread;
+    let roll =
+      (0.023 +
+        0.206 * lift -
+        0.39 * withdraw +
+        0.221 * Math.sin(approach * Math.PI) +
+        0.254 * showing -
+        0.129 * turnPalm -
+        0.312 * flip -
+        0.35 * seatTile +
+        0.235 * spread) *
+      mirror;
+    let tip =
+      -0.26 -
+      0.237 * retreat +
+      0.169 * lift +
+      0.117 * Math.sin(withdraw * Math.PI) -
+      0.068 * inspect +
+      0.136 * flip +
+      0.198 * seatTile;
+    roll += mirror * (0.157 * regrasp - 0.17 * steady);
+    tip += 0.064 * steady - 0.048 * regrasp;
+    if (!draw) {
+      roll += mirror * (side === 3 ? -0.245 : 0.089) * turnOut;
+      if (side === 3) {
+        const peel = smooth(t, 0.644, 0.716) * (1 - smooth(t, 0.74, 0.854));
+        roll -= mirror * 0.294 * peel;
+        palm.y += 0.336 * peel;
+        palm.z += 0.21 * peel;
+      }
+      tip -= 0.149 * turnOut;
+      palm.y += 0.17 * turnOut;
+    }
+    if (piece.userData.longReach) {
+      const rock = smooth(u, 0, 0.32) * (1 - smooth(u, 0.49, 0.89));
+      roll +=
+        mirror *
+        (-0.127 * Math.sin(Math.PI * approach) + 0.243 * rock - 0.092 * lift);
+      tip += 0.066 * rock;
+      palm.y += 0.047 * lift;
+    }
+    if (piece.userData.setting) {
+      const peel = smooth(u, 0.79, 1) * (1 - smooth(withdraw, 0.36, 0.89));
+      roll -= mirror * peel * 0.279;
+      tip += peel * 0.064;
+    }
+    this.actor.hold(
+      palm,
+      side,
+      wrist,
+      curl,
+      tip,
+      roll,
+      mirror,
+      smooth(extension, 0, 0.36),
+      piece,
+      pressure,
+      t,
+    );
+  }
+}

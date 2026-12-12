@@ -16,6 +16,16 @@ export default function App() {
   const s = room.snapshot;
   const [selected, setSelected] = useState<string | null>(null),
     [viewOpen, setViewOpen] = useState(false),
+    [immersive, setImmersive] = useState(false),
+    [economy, setEconomy] = useState(
+      () => localStorage.getItem("oujian.economy") === "1",
+    ),
+    [yaw, setYaw] = useState(() =>
+      Math.min(
+        9,
+        Math.max(-9, Number(localStorage.getItem("oujian.yaw")) || 0),
+      ),
+    ),
     [pitch, setPitch] = useState(() => {
       const n = Number(localStorage.getItem("oujian.pitch") ?? 33);
       return Number.isFinite(n) ? Math.max(25, Math.min(80, n)) : 33;
@@ -44,6 +54,7 @@ export default function App() {
         setViewOpen(false);
         setInvite(false);
         setAudit(false);
+        setImmersive(false);
       }
     };
     document.addEventListener("fullscreenchange", changed);
@@ -59,6 +70,7 @@ export default function App() {
     setViewOpen(false);
     setAudit(false);
     setInvite(false);
+    setImmersive(false);
   }, [s?.roundId, s?.roomId]);
   useEffect(() => {
     if (s?.phase !== "playing" || s.game?.phase === "response") {
@@ -156,7 +168,9 @@ export default function App() {
     }
   }
   return (
-    <main className="app-shell">
+    <main
+      className={`app-shell${immersive && s?.phase === "playing" && !s.paused && canAct && !s.game?.options.length ? " immersive" : ""}`}
+    >
       {s && (
         <header className="topbar">
           <div className="room-brand">
@@ -234,8 +248,20 @@ export default function App() {
                 onSelect={setSelected}
                 pitch={pitch}
                 zoom={zoom}
+                yaw={yaw}
+                economy={economy}
               />
             </Suspense>
+            {immersive && (
+              <button
+                className="show-interface"
+                aria-label="显示操作栏"
+                title="显示操作栏 (Esc)"
+                onClick={() => setImmersive(false)}
+              >
+                <Icon name="view" size={21} />
+              </button>
+            )}
             <div className="opponents">
               {[1, 2, 3].map((relative) => {
                 const seat = ((me?.seat ?? 0) + relative) % 4;
@@ -440,10 +466,45 @@ export default function App() {
               localStorage.setItem("oujian.pitch", String(value));
             }}
           />
-          <div>
-            <span>低视角</span>
-            <span>俯视</span>
-          </div>
+          <label htmlFor="yaw">
+            水平转角 <b>{yaw}°</b>
+          </label>
+          <input
+            id="yaw"
+            type="range"
+            min="-9"
+            max="9"
+            step=".5"
+            value={yaw}
+            onChange={(e) => {
+              setYaw(+e.target.value);
+              localStorage.setItem("oujian.yaw", e.target.value);
+            }}
+          />
+          <button
+            className="energy-option"
+            role="switch"
+            aria-checked={economy}
+            title="降低分辨率，限制非拖动动画帧率，开房页使用静态背景"
+            onClick={() => {
+              localStorage.setItem("oujian.economy", economy ? "0" : "1");
+              setEconomy(!economy);
+            }}
+          >
+            省电模式
+            <i aria-hidden="true" />
+          </button>
+          {s?.phase === "playing" && (
+            <button
+              className="outline scene-mode"
+              onClick={() => {
+                setImmersive(!immersive);
+                setViewOpen(false);
+              }}
+            >
+              {immersive ? "显示操作栏" : "沉浸牌桌"}
+            </button>
+          )}
           <button
             className="text-button"
             onClick={() => {
@@ -451,6 +512,8 @@ export default function App() {
               localStorage.setItem("oujian.zoom", "98");
               setPitch(33);
               localStorage.setItem("oujian.pitch", "33");
+              setYaw(0);
+              localStorage.removeItem("oujian.yaw");
             }}
           >
             恢复默认

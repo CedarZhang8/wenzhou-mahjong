@@ -2,13 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   WALL_SCALE,
-  WALL_Z,
-  wallStackX,
   NEAR_RACK,
   tableRow,
   reorderHand,
   rowLayout,
 } from "../shared/hand-row.js";
+import { wallPlacement, concealedRack, rackTilt } from "../client/placement.js";
+import { overlap } from "../shared/tile-overlap.js";
 import { resolveTiles, PUBLIC_BOUNDS } from "../server/physics.js";
 type Box = { x: number; z: number; w: number; h: number };
 const intersects = (a: Box, b: Box) =>
@@ -16,15 +16,19 @@ const intersects = (a: Box, b: Box) =>
   Math.abs(a.z - b.z) < (a.h + b.h) / 2 - 0.001;
 function boxes(count: number, sizes: number[], seat = 0) {
   const r = tableRow(count, sizes);
+  r.melds.forEach((xs, i) => {
+    if (sizes[i] === 4)
+      assert.equal(xs[3], xs[1], "upper kong tile should rest on the middle");
+  });
   return [
     ...r.hand.map((x) => ({
       x,
-      z: seat === 0 ? NEAR_RACK : 8,
+      z: NEAR_RACK,
       w: 0.85,
       h: seat === 0 ? Math.hypot(1.14, 0.48) : 0.48,
     })),
     ...r.melds.flatMap((xs) =>
-      xs.map((x) => ({ x, z: 8, w: 0.85 * 0.69, h: 1.16 * 0.69 })),
+      xs.slice(0, 3).map((x) => ({ x, z: NEAR_RACK, w: 0.85, h: 1.16 })),
     ),
   ].map((b) => {
     for (let i = 0; i < seat; i++) b = { x: -b.z, z: b.x, w: b.h, h: b.w };
@@ -33,21 +37,20 @@ function boxes(count: number, sizes: number[], seat = 0) {
 }
 test("up to five chow/pung/kong groups share one row without touching the wall or adjacent players", () => {
   const wall: Box[] = [];
-  for (let side = 0; side < 4; side++)
-    for (let i = 0; i < 16; i++) {
-      let b = {
-        x: wallStackX(i),
-        z: WALL_Z,
-        w: 0.85 * WALL_SCALE,
-        h: 1.14 * WALL_SCALE,
-      };
-      for (let j = 0; j < side; j++) b = { x: -b.z, z: b.x, w: b.h, h: b.w };
-      assert.ok(
-        wall.every((other) => !intersects(other, b)),
-        "adjacent wall stacks overlap",
-      );
-      wall.push(b);
-    }
+  for (let i = 0; i < 128; i++) {
+    const p = wallPlacement(i);
+    const c = Math.abs(Math.cos(p.angle)),
+      s = Math.abs(Math.sin(p.angle));
+    let box = {
+      x: p.x,
+      z: p.z,
+      w: (0.84 * c + 1.14 * s) * WALL_SCALE,
+      h: (1.14 * c + 0.84 * s) * WALL_SCALE,
+    };
+    for (let j = 0; j < Math.floor(i / 32); j++)
+      box = { x: -box.z, z: box.x, w: box.h, h: box.w };
+    wall.push(box);
+  }
   for (let m = 0; m <= 5; m++)
     for (let mask = 0; mask < 2 ** m; mask++) {
       const sizes = Array.from({ length: m }, (_, i) =>
@@ -98,4 +101,50 @@ test("discard collisions preserve the exact dropped pose while moving neighborin
   assert.equal(tiles[1].x, tile.x);
   assert.equal(tiles[1].z, tile.z);
   assert.notEqual(tiles[0].x, tiles[1].x);
+});
+
+test("each physical wall layer has support and clears adjacent tiles, the public area and racks", () => {
+  const layers = [[], []] as { x: number; z: number; angle: number }[][];
+  const within = (p: number, min: number, max: number) =>
+    assert.ok(p >= min && p <= max, String(p) + " outside " + min + ".." + max);
+  for (let i = 0; i < 128; i++) {
+    const p = wallPlacement(i);
+    const edge = 0.42 * Math.abs(Math.sin(p.angle)) + 0.57 * Math.cos(p.angle);
+    within(p.z - edge, 5.8 + Math.hypot(0.42, 0.57), 6.9);
+    within(p.z + edge, 7.4, NEAR_RACK - Math.hypot(0.57, 0.24) - 0.04);
+    if (i % 2) {
+      const upper = wallPlacement(i - 1);
+      within(Math.hypot(p.x - upper.x, p.z - upper.z), 0, 0.21);
+    }
+    const side = Math.floor(i / 32);
+    let { x, z } = p;
+    for (let j = 0; j < side; j++) [x, z] = [-z, x];
+    const placed = { x, z, angle: p.angle + (side * Math.PI) / 2 };
+    const layer = layers[i % 2];
+    for (const other of layer)
+      assert.equal(overlap(other, placed, 0.84, 1.14), null);
+    layer.push(placed);
+  }
+});
+
+test("the concealed rack keeps a free draw slot and clears its neighbours even with small turns", () => {
+  const width = 0.84 * Math.cos(0.052) + 0.48 * Math.sin(0.052) + 0.022;
+  for (let seat = 0; seat < 4; seat++)
+    for (let groups = 0; groups <= 5; groups++) {
+      const sizes = Array.from({ length: groups }, () => 3);
+      const slots = tableRow(17 - 3 * groups, sizes).hand;
+      const row = concealedRack(slots, seat);
+      assert.equal(row[0], slots[0]);
+      assert.equal(row.at(-1), slots.at(-1));
+      for (let i = 1; i < row.length; i++)
+        assert.ok(row[i] - row[i - 1] > width);
+    }
+});
+
+test("moving a seated camera never tips the rack in unison", () => {
+  for (const variation of [-0.5, 0, 0.5]) {
+    assert.equal(rackTilt(25, variation), rackTilt(39, variation));
+    assert.ok(rackTilt(80, variation) < -0.9);
+    assert.ok(rackTilt(55, variation) < rackTilt(39, variation));
+  }
 });

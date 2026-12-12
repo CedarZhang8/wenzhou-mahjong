@@ -1,20 +1,23 @@
 import type { HandTile } from "./protocol.js";
 // Offsetting each bank gives the wall four clear corners. Keep the logical
 // rack at z=8 and allow for the tilted face on the viewer's side only.
-export const WALL_SCALE = 0.86,
-  WALL_Z = 7.01,
-  NEAR_RACK = 8.15;
-export const wallStackX = (index: number) => (index - 7.5) * 0.742 - 0.33;
+export const WALL_SCALE = 1,
+  WALL_Z = 7.18,
+  NEAR_RACK = 8.62;
 export const rackIndex = (first: number, length: number, x: number) =>
   Math.max(0, Math.min(length - 1, Math.round((x - first) / 0.94)));
 /** A player's upright hand and face-up melds share the space outside their wall. */
 export function tableRow(count: number, meldSizes: readonly number[] = []) {
-  const handWidth = count ? 0.85 + (count - 1) * 0.94 : 0;
-  const meldWidths = meldSizes.map((n) => 0.85 * 0.69 + (n - 1) * 0.61);
+  // A short rack keeps the rightmost draw position free. Appending one
+  // tile must not move the player's entire hand or their exposed groups.
+  const span = count + (count + 3 * meldSizes.length === 16 ? 1 : 0);
+  const handWidth = span ? 0.85 + (span - 1) * 0.94 : 0;
+  // A kong has three positions, with the fourth tile resting on the middle.
+  const meldWidths = meldSizes.map(() => 0.85 + 2 * 0.87);
   const meldWidth =
     meldWidths.reduce((s, n) => s + n, 0) +
-    Math.max(0, meldSizes.length - 1) * 0.3;
-  const gap = count && meldSizes.length ? 0.35 : 0;
+    Math.max(0, meldSizes.length - 1) * 0.22;
+  const gap = count && meldSizes.length ? 0.27 : 0;
   const left = -(handWidth + meldWidth + gap) / 2;
   let start = left + handWidth + gap;
   return {
@@ -22,9 +25,9 @@ export function tableRow(count: number, meldSizes: readonly number[] = []) {
     melds: meldSizes.map((n, j) => {
       const xs = Array.from(
         { length: n },
-        (_, i) => start + (0.85 * 0.69) / 2 + i * 0.61,
+        (_, i) => start + 0.85 / 2 + (i === 3 ? 1 : i) * 0.87,
       );
-      start += meldWidths[j] + 0.3;
+      start += meldWidths[j] + 0.22;
       return xs;
     }),
   };

@@ -1,0 +1,279 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Vector3, Object3D, PerspectiveCamera } from "three";
+import { approachVector, progress } from "../client/transfer.js";
+import { overlap } from "../shared/tile-overlap.js";
+import { frameTable } from "../client/camera.js";
+import { Movements, type Transfer } from "../client/movements.js";
+import { NEAR_RACK, tableRow } from "../shared/hand-row.js";
+
+test("the lens keeps the near and far racks visible at the extremes of the controls", () => {
+  const cam = new PerspectiveCamera();
+  const p = new Vector3();
+  for (const [w, h] of [
+    [1440, 808],
+    [1249, 584],
+    [1180, 700],
+    [820, 516],
+    [810, 1030],
+    [844, 288],
+  ]) {
+    for (const yaw of [-9, 0, 9])
+      for (const pitch of [25, 33, 55, 80]) {
+        frameTable(cam, w, h, pitch, 100, yaw);
+        for (const x of [-8.08, 8.08])
+          for (const z of [-NEAR_RACK - 0.24, NEAR_RACK + 0.54])
+            for (const y of [0, 1.17]) {
+              p.set(x, y, z).project(cam);
+              assert.ok(
+                Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1,
+                `${w}×${h}, pitch ${pitch}, yaw ${yaw}, corner ${x}, ${y}, ${z}: ${p.toArray()}`,
+              );
+            }
+      }
+  }
+});
+
+test("remote tile friction stops short of its neighbours, preserving the server pose", () => {
+  const target = Object.freeze({ x: 0, z: 0, angle: 0 });
+  const player = { x: -7, z: 0 };
+  const free = approachVector(player, target, []);
+  assert.ok(free.x < -0.3);
+  const block = { x: -1, z: 0, angle: 0.05 };
+  const slide = approachVector(player, target, [block]);
+  assert.ok(slide.x > free.x && slide.x < 0);
+  for (let i = 0; i <= 100; i++) {
+    const t = i / 100;
+    assert.equal(
+      overlap(
+        { x: t * slide.x, z: t * slide.z, angle: slide.angle * t },
+        block,
+        0.84,
+        1.14,
+      ),
+      null,
+    );
+  }
+  assert.deepEqual(target, { x: 0, z: 0, angle: 0 });
+});
+
+test("the hand picks up and releases the tile before withdrawing", () => {
+  for (const draw of [false, true]) {
+    const { contact, release } = progress(draw, 0);
+    assert.equal(progress(draw, -1).along, 0);
+    assert.equal(progress(draw, 0).pressure, 0);
+    assert.ok(progress(draw, contact).pressure > 0.9);
+    const middle = progress(draw, (contact + release) * 0.5);
+    assert.ok(middle.lift > 0.99 && middle.pressure === 1);
+    for (const end of [release, 1, 2]) {
+      const step = progress(draw, end);
+      assert.ok(Math.abs(step.lift) < 1e-5);
+      assert.equal(step.along, 1);
+    }
+    assert.equal(progress(draw, 1).pressure, 0);
+  }
+});
+
+test("an incoming tile never makes the neighbouring pieces open a gap by themselves", () => {
+  for (let n = 0; n <= 5; n++) {
+    const melds = Array.from({ length: n }, (_, k) => (k % 2 ? 4 : 3));
+    const before = tableRow(16 - 3 * n, melds);
+    const after = tableRow(17 - 3 * n, melds);
+    assert.deepEqual(before.hand, after.hand.slice(0, -1));
+    assert.deepEqual(before.melds, after.melds);
+  }
+});
+
+function actor() {
+  const queue = new Movements({ hide() {}, hold() {} } as any);
+  const visible = () => {
+    const list: Object3D[] = [];
+    queue.submit({ add: (obj: Object3D) => list.push(obj) } as any);
+    return list;
+  };
+  const move: Transfer = {
+    side: 1,
+    draw: false,
+    target: "piece",
+    from: new Vector3(-8, 0.57, 0),
+    to: new Vector3(0, 0.24, 1),
+    startYaw: Math.PI / 2,
+    endYaw: 0.5,
+    startTilt: 0,
+    endTilt: -Math.PI / 2,
+  };
+  return { queue, visible, move };
+}
+
+test("one physical piece throughout a fast discard → pung, even in a delayed snapshot", () => {
+  const { queue, visible, move } = actor();
+  const end = queue.enqueue(move, 1000) + 1000;
+  const finish =
+    queue.enqueue(
+      {
+        ...move,
+        claim: true,
+        draw: true,
+        side: 2,
+        from: move.to,
+        to: new Vector3(3, 0.24, -8),
+        startTilt: -Math.PI / 2,
+      },
+      1100,
+    ) + 1100;
+  assert.ok(finish > end);
+  for (let t = 1100; t < finish; t += 10) {
+    queue.advance(t);
+    const pieces = visible();
+    assert.equal(pieces.length, 1);
+    if (Math.abs(t - end) < 45)
+      assert.ok(pieces[0].position.distanceTo(move.to) < 0.005);
+  }
+  assert.ok(queue.advance(finish + 1));
+  assert.equal(visible().length, 0);
+});
+
+test("the authoritative layout supersedes a stale queued motion", () => {
+  const { queue, visible, move } = actor();
+  queue.enqueue(move, 0);
+  queue.enqueue({ ...move, side: 0, draw: true, target: "self" }, 0);
+  queue.reconcile(new Set(["self"]));
+  assert.ok(!queue.has("piece"));
+  queue.cancel("self");
+  assert.equal(visible().length, 0);
+  assert.equal(queue.busy, false);
+});
+
+import { diePose, faceValues } from "../client/dice.js";
+
+test("the opening dice land on the committed sides from every seat", () => {
+  const normals = [
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, -1, 0],
+    [0, 0, 1],
+    [0, 0, -1],
+  ];
+  for (let seat = 0; seat < 4; seat++)
+    for (let face = 1; face <= 6; face++) {
+      for (let i = 0; i < 2; i++) {
+        const { center, rotation } = diePose(i, face, seat, 1000);
+        const normal = new Vector3()
+          .fromArray(normals[faceValues.indexOf(face)])
+          .applyQuaternion(rotation);
+        assert.ok(normal.y > 0.999999);
+        assert.ok(Math.abs(center.y - 0.307) < 1e-6);
+      }
+      for (let ms = 0; ms < 1000; ms += 20) {
+        const a = diePose(0, face, seat, ms),
+          b = diePose(1, 7 - face, seat, ms);
+        assert.ok(a.center.y >= 0.307 - 1e-6 && b.center.y >= 0.307 - 1e-6);
+        assert.ok(a.center.distanceTo(b.center) > 0.85);
+      }
+    }
+});
+
+import { Sleeve } from "../client/sleeve.js";
+import { Posture } from "../client/posture.js";
+import { Vector4 } from "three";
+
+test("a reaching sleeve ends at a shoulder inside the corresponding jacket", () => {
+  const rig = new Posture(),
+    lean = new Vector4();
+  for (const seat of [1, 2, 3]) {
+    for (const mirror of [-1, 1])
+      for (let step = 0; step <= 50; step++) {
+        const t = step / 50;
+        lean.set(seat, mirror, Math.sin(t * Math.PI), t);
+        rig.update(t * 18, lean);
+        const anchor = rig.shoulder(lean);
+        const local = anchor
+          .clone()
+          .applyAxisAngle(new Vector3(0, 1, 0), (seat * Math.PI) / 2);
+        assert.ok(local.x * mirror > 1.4 && local.x * mirror < 5.31);
+        assert.ok(
+          local.z > 8 && local.z < 17.9 && local.y > 1.7 && local.y < 7.4,
+        );
+      }
+  }
+});
+
+test("a folded arm stays by the chest while the wrist leaves the lap", () => {
+  const sleeve = new Sleeve();
+  const axis = new Vector3(0, 1, 0),
+    through = new Vector3(0, 0, -1),
+    pole = new Vector3(0.529, -1, -0.645);
+  const wrist = new Vector3(),
+    shoulder = new Vector3(3.49, 4.8, -15.42);
+  const probe = new Vector3();
+  for (const seat of [1, 2, 3]) {
+    const turn = (2 - seat) * Math.PI * 0.5;
+    for (let t = 0; t <= 1.01; t += 0.04) {
+      wrist.set(
+        5.2 - t * 0.83,
+        0.51 + 2.15 * t + 1.8 * Math.sin(Math.PI * t),
+        -14.9 + 3.7 * t,
+      );
+      sleeve.fit(
+        wrist.applyAxisAngle(axis, turn),
+        through.clone().applyAxisAngle(axis, turn),
+        shoulder.clone().applyAxisAngle(axis, turn),
+        pole.clone().applyAxisAngle(axis, turn),
+        1,
+        seat,
+      );
+      const points = sleeve.geometry.getAttribute("position");
+      for (let j = 0; j < points.count; j++) {
+        probe.fromBufferAttribute(points, j).applyAxisAngle(axis, -turn);
+        assert.ok(probe.y < shoulder.y + 1.98 && probe.z > shoulder.z - 3.05);
+      }
+    }
+  }
+  sleeve.geometry.dispose();
+});
+
+test("the transported sleeve seam is orthonormal from the shoulder to a lifting wrist", () => {
+  const rig = new Posture(),
+    arm = new Sleeve(),
+    unit = (v: Vector4) => new Vector3(v.x, v.y, v.z);
+  for (const seat of [1, 2, 3])
+    for (const sign of [-1, 1]) {
+      const turn = (2 - seat) * Math.PI * 0.5;
+      const axis = new Vector3(0, 1, 0);
+      const local = (x: number, y: number, z: number) =>
+        new Vector3(x * sign, y, z).applyAxisAngle(axis, turn);
+      for (let step = 0; step <= 20; step++) {
+        const reach = step / 20;
+        const lean = new Vector4(seat, -sign, 1, reach);
+        rig.update(step * 0.142, lean);
+        const shoulder = rig.shoulder(lean);
+        const wrist = local(
+          4.9 - 3.7 * reach,
+          1.63 + Math.sin(reach * 3.142),
+          -14 + 11.1 * reach,
+        );
+        arm.fit(
+          wrist,
+          local(0.12, 0.19, -0.9).normalize(),
+          shoulder,
+          local(0.53, -1, -0.64),
+          1,
+          seat,
+          rig.sleeve,
+        );
+        assert.ok(unit(rig.sleeve[0]).distanceTo(shoulder) < 1e-5);
+        assert.ok(unit(rig.sleeve[45]).distanceTo(wrist) < 0.19);
+        for (let i = 0; i < 48; i += 3) {
+          const a = unit(rig.sleeve[i + 1]),
+            b = unit(rig.sleeve[i + 2]);
+          assert.ok(Math.abs(a.dot(b)) < 0.00001);
+          assert.ok(
+            Math.abs(a.length() - 1) < 0.00001 &&
+              Math.abs(b.length() - 1) < 0.00001,
+          );
+        }
+      }
+    }
+  arm.geometry.dispose();
+});

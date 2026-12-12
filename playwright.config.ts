@@ -6,21 +6,26 @@ export default defineConfig({
   expect: { timeout: 15000 },
   workers: 1,
   use: {
-    baseURL: "http://127.0.0.1:5173",
+    baseURL: process.env.PLAYWRIGHT_TEST_ORIGIN || "http://127.0.0.1:5173",
     viewport: { width: 1440, height: 960 },
     launchOptions: {
-      channel: process.env.CI ? "chromium" : "chrome",
+      channel:
+        process.env.BROWSER_CHANNEL || (process.env.CI ? "chromium" : "chrome"),
       args: [
         "--enable-unsafe-swiftshader",
-        ...(process.env.CI ? ["--use-angle=swiftshader"] : []),
+        ...(process.env.CI || process.env.SOFTWARE
+          ? ["--use-angle=swiftshader"]
+          : []),
       ],
     },
   },
-  webServer: {
-    command: "npm run dev",
-    url: "http://127.0.0.1:5173",
-    reuseExistingServer: true,
-    timeout: 30000,
-  },
+  webServer: process.env.PLAYWRIGHT_TEST_ORIGIN
+    ? undefined
+    : {
+        command: "npm run dev",
+        url: "http://127.0.0.1:5173",
+        reuseExistingServer: true,
+        timeout: 30000,
+      },
   reporter: "list",
 });
