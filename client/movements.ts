@@ -29,6 +29,31 @@ const smooth = (t: number, a = 0, b = 1) => T.MathUtils.smoothstep(t, a, b);
 const shortest = (start: number, end: number) =>
   start + Math.atan2(Math.sin(end - start), Math.cos(end - start));
 
+// Approach an exposed wall tile from the open end of its row. These
+// offsets are measured along the wall, towards the rack, and up. They
+// position the palm while the thumb and index find the two bevels.
+// Yaw is relative to the viewer, with roll mirrored by the hand.
+type Pickup = readonly [
+  along: number,
+  out: number,
+  height: number,
+  yaw: number,
+  tilt: number,
+  roll: number,
+];
+const rightBank: Pickup = [-0.68, -0.251, 0.443, -0.389, -0.24, 0.113];
+const leftBank: Pickup = [-0.68, -0.38, 0.513, 0.059, -1.103, 0.097];
+const nearRight: Pickup = [-0.387, -0.672, 0.53, 0.18, -0.727, 0.097];
+const nearLeft: Pickup = [-0.712, -0.661, 0.413, 0.032, -1.103, -0.385];
+const farRight: Pickup = [-0.68, -0.672, 0.416, 0.048, -0.23, -0.385];
+const farLeft: Pickup = [-0.11, -0.795, 0.526, -0.071, -0.17, 0.333];
+function pickupPose(bank: number, mirror: number): Pickup {
+  if (bank === 1) return rightBank;
+  if (bank === -1) return leftBank;
+  if (bank === 0) return mirror > 0 ? nearRight : nearLeft;
+  return mirror > 0 ? farRight : farLeft;
+}
+
 // Project a rounded tile onto the row axis, including its tilt. Only
 // the rendering pose reacts to the arriving edge. Hand order and the
 // pointer hit mesh always stay on the authoritative rack.
@@ -165,6 +190,13 @@ export class Movements {
     piece.position.x += lift * bias * c;
     piece.position.z -= lift * bias * s;
     piece.position.y += lift * (1.13 + Math.min(0.94, reach * 0.094));
+    if (near) {
+      // Start a lower draw vertically. Clear the high edge of the next
+      // stack before turning the face toward the player.
+      const bottom = 1 - smooth(from.y, 0.24, 0.72);
+      const liftOut = smooth(t, contact, 0.38) * (1 - smooth(t, 0.398, 0.49));
+      piece.position.y += 0.302 * bottom * liftOut;
+    }
     const turn = near
       ? smooth(u, 0.11, 0.556)
       : smooth(u, draw ? 0.235 : 0.125, draw ? 0.87 : 0.8);
@@ -508,6 +540,9 @@ export class Movements {
         palm.x += 0.273 * readFace;
         palm.z += 0.213 * readFace;
         roll += 0.351 * readFace;
+        const cradle = smooth(t, 0.317, 0.383) * (1 - smooth(t, 0.411, 0.521));
+        palm.y -= 0.182 * cradle;
+        tip += 0.101 * cradle;
         palm.y += (0.685 + 0.262 * low) * arc + (0.172 + 0.137 * low) * corner;
         palm.z += (0.324 * corner + 0.199 * arc) * low;
         palm.x -= (0.181 + 0.108 * low) * corner;
@@ -610,6 +645,32 @@ export class Movements {
         tip -= 0.758 * over;
         roll -= 0.315 * mirror * over;
       }
+    }
+    if (near && t < 0.447) {
+      // Infer the bank from the initial yaw. A stack near a corner
+      // can lie farther from the centre on the other axis.
+      const bank = Math.round(
+        (Math.atan2(Math.sin(startYaw), Math.cos(startYaw)) * 2) / Math.PI,
+      );
+      const [alongWall, out, height, yaw, pitch, bankRoll] = pickupPose(
+        bank,
+        mirror,
+      );
+      const axis = (bank * Math.PI) / 2;
+      const a = Math.cos(axis),
+        b = Math.sin(axis);
+      const enter = smooth(t, 0.134, 0.223);
+      const hold = enter * (1 - smooth(t, 0.347, 0.447));
+      const rise =
+        1.361 * (1 - smooth(t, 0.173, 0.247)) +
+        0.595 * (1 - smooth(t, 0.229, 0.299));
+      palm.x += hold * (piece.position.x + a * alongWall + b * out - palm.x);
+      palm.z += hold * (piece.position.z - b * alongWall + a * out - palm.z);
+      palm.y += hold * (piece.position.y + height + rise - palm.y);
+      wrist = T.MathUtils.lerp(wrist, yaw, hold);
+      tip = T.MathUtils.lerp(tip, pitch, hold);
+      roll = T.MathUtils.lerp(roll, mirror * bankRoll, hold);
+      if (bank === 1) piece.userData.clearStack = hold;
     }
     this.actor.hold(
       palm,

@@ -799,18 +799,21 @@ void adjustCup(out vec3 fore,out vec3 middle,out vec3 ring,out vec3 little){
   float hook=motion(t,.124,.69,.973,1.426);
   // The rim is unloaded before the wrist bends. The middle pair keep
   // supporting the cup while the index finger slips up and regrips.
-  float catchRim=motion(t,.311,.756,.841,1.318);
-  float rock=motion(t,.721,1.016,1.082,1.426);
+  float catchRim=motion(t,.278,.623,.729,1.118);
+  float rock=motion(t,.814,1.113,1.167,1.607);
+  // The index finds a lower hold just before weight transfers to
+  // the tray. The shorter fingers bear the weight until it settles.
+  float slide=motion(t,.826,1.128,1.367,1.713);
   float pull=motion(t,1.464,1.794,2.047,2.629);
   float slip=motion(t,1.562,1.822,2.157,2.38);
   float press=motion(t,1.453,1.709,1.851,2.26);
   float raise=motion(t,15.44,15.86,16.1,16.93);
   float breathe=.35*sin(2.96*tick+1.08)+.18*sin(4.2*tick-.77);
-  fore=vec3(.138*hook+.113*catchRim+.116*pull-.053*press+.027*breathe+.1*raise,
-            .038*hook+.194*catchRim+.101*pull+.052*raise,
-            .084*hook+.105*catchRim+.109*pull-.061*press+.015*breathe);
-  middle=vec3(-.055*hook+.081*tip+.037*pull-.103*slip,.038*slip,
-              -.035*hook+.068*pull+.047*slip);
+  fore=vec3(.117*hook+.208*catchRim-.126*slide+.116*pull-.053*press+.027*breathe+.1*raise,
+            .038*hook+.268*catchRim+.074*pull+.052*raise,
+            .084*hook+.156*catchRim-.072*slide+.109*pull-.061*press+.015*breathe);
+  middle=vec3(-.11*hook+.139*tip+.037*pull-.103*slip,.038*slip,
+              -.052*hook+.068*pull+.047*slip-.053*slide);
   ring=vec3(-.057*tip+.092*slip-.094*press+.012*breathe,.023*tip+.061*press,
             -.092*tip-.037*slip+.011*breathe);
   little=vec3(.114*tip+.12*rock+.103*slip-.045*press+.025*breathe,.108*tip+.143*rock+.081*slip+.047*raise,
@@ -1432,7 +1435,7 @@ void main(){
         // Rotate the mandible about the hinge under the ear. A
         // restrained smile lifts the cheeks after the lips part.
         float jaw=(1.-smoothstep(7.99,8.71,position.y))*smoothstep(.49,1.87,position.z);
-        float gap=.079*look.z+.068*(nape.x-nape.y)+.019*breathing+.044*nape.w;
+        float gap=.036*look.z+.032*(nape.x-nape.y)+.011*breathing+.027*nape.w;
         // Round the transition from the mandible to the soft throat
         // below the ear as she looks down.
         float underside=jaw*(1.-smoothstep(7.46,8.21,position.y));
@@ -1519,14 +1522,23 @@ void main(){
           // the mouth bunch under the lower eyelid before it relaxes.
           float mandible=(1.-smoothstep(7.72,8.49,position.y))*smoothstep(.31,1.85,position.z);
           vec3 pivot=vec3(.0,8.795,.432);
-          float gape=(.083+.037*sin(11.13*tick)-.031*mood.x)*laugh*mandible;
+          // One corner moves first in a restrained, closed-mouth
+          // smile. Let the jaw settle later as the cheek releases.
+          float late=nape.x-nape.y;
+          float nearSide=smoothstep(-.671,.34,position.x);
+          float asym=look.z*(1.-look.z)*(.24+nearSide);
+          float tighten=smoothstep(.1,.68,look.z);
+          p.y+=.127*asym*lip-.042*late*lip;
+          p.x+=.052*asym*lip;
+          p.z-=.097*asym*lip;
+          float gape=(.049*laugh+.027*tighten-.033*mood.z+.024*late)*mandible;
           p=pivot+rotate(p-pivot,x,gape);
           N=rotate(N,x,gape);
           vec2 centre=(face-vec2(1261.,331.))/vec2(65.,61.);
           float pad=exp(-dot(centre,centre))*(look.z+.231*mood.z);
           // Lips meet first and gather on the cheek side. Keep
           // this small compared with the turn about the jaw hinge.
-          float press=mood.z*lip;
+          float press=(mood.z*(1.-.756*look.z)-.076*late)*lip;
           p.z+=.132*press;
           p.y+=.096*press*(1.-2.*smoothstep(8.12,8.38,position.y));
           p.x-=.071*press*sideLip;
@@ -1538,7 +1550,7 @@ void main(){
           N.y+=.31*pad*centre.y+.11*ridge*crease;
           cavity*=1.-.24*crease+.092*pad;
         }
-        float open=.073+.043*sin(13.57*tick+.92*s);
+        float open=s>.5?.029:.073+.043*sin(13.57*tick+.92*s);
         p.y-=freeJaw*open*laugh;
         p.z-=freeJaw*open*.579*laugh;
         float lowerLid=exp(-.24*dot(lid-vec2(.0,1.67),lid-vec2(.0,1.67)));
@@ -2317,7 +2329,7 @@ void main(){
        vec3 smile=mix(smileDown,smileUp,abs(s)*look.x);
        float corner=1.-smoothstep(.39,1.24,length((cheek+vec2(.0,47.))/vec2(57.,64.)));
        float mouth=1.-smoothstep(.69,1.44,length((chart-lipCenter)/lipScale));
-       float jaw=smoothstep(.509,1.,grin)*(s<-.5?.783:.924);
+       float jaw=s>.5?smoothstep(.608,.981,grin)*.793:smoothstep(.509,1.,grin)*(s<-.5?.783:.924);
        front=mix(front,smile,max(jaw*mouth,.87*corner*joy*(1.-area)));
     }
     if(s<-.5){
@@ -2810,6 +2822,10 @@ void main(){
        float gleam=window*panes*(.428+.48*smoothstep(6.2,12.54,glass.y));
        float edgeLight=smoothstep(-.03,.55,ray.y)*smoothstep(.146,.425,-ray.z);
        float indirect=smoothstep(.55,.93,ray.y)*(.61+.36*ray.x);
+       // A pale moving streak from the curtained side of the window.
+       // Its width and position are driven by the liquid's normal.
+       float strip=exp(-36.*(ray.x-.267)*(ray.x-.267))*smoothstep(.16,.53,-ray.z);
+       rgb+=vec3(.158,.171,.184)*strip*(.31+.69*panes)*smoothstep(-.14,.34,ray.y);
        rgb+=vec3(.027,.034,.044)*indirect;
        rgb+=vec3(.184,.205,.235)*meniscus*edgeLight*(.38+.62*panes);
        float glancing=pow(1.-clamp(dot(v,N),.0,1.),5.);

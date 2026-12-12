@@ -321,6 +321,14 @@ export class Fingers {
       shape[3] += 0.257 * clear - 0.381 * flick;
       curl[2] -= 0.26 * clear;
       curl[3] += 0.104 * clear - 0.361 * flick;
+      // Keep the short fingers curled in while the index finishes
+      // the push, then straighten each in turn on the way back.
+      const late = phase(0.539, 0.659, 0.714, 0.778);
+      const trailing = phase(0.604, 0.703, 0.762, 0.881);
+      shape[2] = T.MathUtils.lerp(shape[2], 0.146, late);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.402, trailing);
+      curl[3] += 0.189 * trailing;
+      curl[1] += 0.107 * late;
     }
     if (turn) {
       // Wrap the free fingers back along the palm on the initial
@@ -400,7 +408,7 @@ export class Fingers {
     // The ring finger trails in extension, then folds in for landing.
     const unhook =
       drop === 1
-        ? phase(0.294, 0.397, 0.444, 0.555)
+        ? phase(0.335, 0.421, 0.462, 0.568)
         : turn
           ? phase(0.468, 0.535, 0.591, 0.68)
           : inspect
@@ -415,7 +423,7 @@ export class Fingers {
             ? phase(0.396, 0.504, 0.568, 0.643)
             : 0;
     if (unhook || followIndex) {
-      curl[1] = T.MathUtils.lerp(curl[1], drop ? 0.364 : 0.283, unhook);
+      curl[1] = T.MathUtils.lerp(curl[1], drop ? 0.459 : 0.283, unhook);
       curl[2] = T.MathUtils.lerp(curl[2], drop ? 0.406 : 0.421, followIndex);
       shape[2] *= 1 - followIndex;
       curl[3] = T.MathUtils.lerp(curl[3], drop ? 0.387 : 0.527, followIndex);
@@ -428,6 +436,13 @@ export class Fingers {
       curl[1] += 0.26 * cradle;
       shape[2] = T.MathUtils.lerp(shape[2], 0.591, tuck);
       shape[3] = T.MathUtils.lerp(shape[3], 0.754, cradle);
+      const reachPast = piece?.userData.clearStack
+        ? 0.62 * phase(0.145, 0.254, 0.317, 0.451)
+        : 0;
+      curl[2] -= 0.41 * reachPast;
+      curl[3] -= 0.385 * reachPast;
+      shape[2] = T.MathUtils.lerp(shape[2], -0.157, reachPast);
+      shape[3] = T.MathUtils.lerp(shape[3], -0.094, reachPast);
     }
     if (drop === 1) {
       const tuck = phase(0.22, 0.301, 0.334, 0.414);
@@ -443,6 +458,14 @@ export class Fingers {
       const fold = phase(0.37, 0.433, 0.473, 0.57);
       shape[3] = T.MathUtils.lerp(shape[3], 0.61, fold);
       curl[1] += 0.106 * tuck - 0.051 * arc;
+      // The player taking an upright end tile steadies its top with
+      // the middle finger. Curl the last two fingers against the palm
+      // instead of reaching into the next tile with all four.
+      const cradle = phase(0.118, 0.224, 0.411, 0.573);
+      const loose = phase(0.151, 0.266, 0.347, 0.46);
+      shape[2] = T.MathUtils.lerp(shape[2], 0.417, loose);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.531, cradle);
+      curl[1] -= 0.183 * loose;
     }
     if (inspect) {
       // The middle finger rests against the index during the first
@@ -588,9 +611,23 @@ export class Fingers {
           if (i === 4) {
             start.lerp(this.world.set(-0.018, -0.707, -0.089), top);
           } else if (i === 0) {
-            start.lerp(this.world.set(-0.218, 0.595, -0.206), top);
+            start.lerp(
+              this.world.set(
+                inspect ? -0.236 : -0.218,
+                inspect ? 0.585 : 0.595,
+                inspect ? -0.16 : -0.206,
+              ),
+              top,
+            );
           } else if (i === 1) {
-            start.lerp(this.world.set(0.112, 0.532, -0.251), top);
+            start.lerp(
+              this.world.set(
+                inspect ? -0.033 : 0.112,
+                inspect ? 0.54 : 0.532,
+                inspect ? -0.19 : -0.251,
+              ),
+              top,
+            );
           }
         }
         if (inspect && i === 0 && hand.scale.x > 0) {

@@ -100,8 +100,8 @@ void main(){
  float wrinkles=(fold+.68*joints)*smoothstep(.45,.985,narrow)*(.62+.71*smoothstep(.09,.921,articulation.x));
  float bed=1.-smoothstep(.82,1.15,nail);
  float ridge=pow(.5+.5*marks,4.)*fold;
- albedo*=mix(.955,1.045,micro)+warmth*.069-.124*freckle;
- albedo*=mix(vec3(1.),vec3(.89,.951,.98),veins);
+ albedo*=mix(.954,1.046,micro)+warmth*.131-.158*freckle;
+ albedo*=mix(vec3(1.),vec3(.801,.941,.981),veins);
  float mottle=grain(surface*29.)-.5;
  albedo*=vec3(1.+.068*mottle,1.+.097*mottle,1.+.159*mottle);
  float thumbJoint=skinCrease(p,vec3(.345,.29,.042));
@@ -132,8 +132,26 @@ void main(){
  float flush=clamp(thumbJoint+.65*fold+.53*joints,0.,1.);
  albedo+=vec3(.035,.009,.007)*flush;
  albedo=mix(albedo,vec3(dot(albedo,vec3(.27,.63,.1))),.126);
- albedo*=mix(vec3(1.),vec3(.91,.68,.60),(fold+joints*.66)*features.x);
- albedo*=1.-features.x*(.24*ridge+.24*wrinkles);
+ albedo*=mix(vec3(1.),vec3(.871,.625,.548),(fold+joints*.66)*features.x);
+ albedo*=1.-features.x*(.29*ridge+.304*wrinkles);
+ // Between the wrist and each knuckle the extensor tendon lifts
+ // the skin, widening into a hood where the finger begins. Project
+ // the slope along the hand, not the camera or a fixed light.
+ vec3 dx=dFdx(w),dy=dFdy(w);
+ vec3 tx=cross(dy,N)*dFdx(p.x)+cross(N,dx)*dFdy(p.x);
+ tx*=inversesqrt(max(dot(tx,tx),1.e-14));
+ float knuckle=1.-smoothstep(.02,.14,abs(p.y-.287));
+ float sleeveEnd=smoothstep(-.302,-.116,p.y)*(1.-smoothstep(.305,.428,p.y));
+ float extensor=sleeveEnd*dorsal*(1.-smoothstep(.134,.232,p.x))*
+            smoothstep(-.405,-.28,p.x)*smoothstep(.001,.113,p.z);
+ float across=(p.x+.075-.058*(p.y-.34))/(.119+.088*(p.y+.21));
+ across+=.053*sin(p.y*11.2+features.z+3.4*p.x);
+ float wave=6.283185*(across+.035);
+ float peak=cos(wave);
+ float relief=extensor*(.76+.29*foldIn+.39*knuckle)*features.y;
+ N=normalize(N+tx*relief*(.155*sin(wave)+.031*sin(2.*wave)));
+ albedo*=1.+relief*(.064*peak-.048+.033*warmth);
+ albedo*=1.-.14*extensor*knuckle*(1.-peak);
  albedo+=.024*fold*max(0.,-narrow);
  albedo+=.042*strain*vec3(.45,.28,.22);
  albedo*=mix(vec3(1.),vec3(1.07,.91,.85),strain);
@@ -221,7 +239,15 @@ void main(){
    N=normalize(N+.23*fade*sin(course)*vec3(.41,.78,.53));
    fibres*=.955+.053*cos(rows*4.+.86*sin(st.y*2.5));
  }
- vec3 color=tint*(.96-.12*cuff)*fibres;
+ // The turned hem has a row of narrow ribs with a dark welt
+ // behind it. Filter the knit down to a broad weave at distance.
+ float ribs=6.2831853*st.x*36.+.8*sin(12.566*st.x+st.y);
+ float detail=1.-smoothstep(1.58,4.27,fwidth(ribs));
+ float welt=1.-smoothstep(.012,.082,abs(st.y-.572));
+ float herring=cos(ribs)+.34*cos(2.*ribs+.43);
+ fibres*=1.+.184*detail*cuff*herring-.326*welt;
+ fibres*=1.+.071*detail*cuff*sin(47.*st.y+.69*herring);
+ vec3 color=tint*(.97-.042*cuff)*fibres;
  color*=illumination(w,N,ao,k);
  color+=vec3(.054,.057,.061)*rim*rim*(.54+.46*pile)*ao;
  gl_FragColor=vec4(photograph(color,w).rgb,movingFocus(w));
@@ -235,8 +261,8 @@ const tones = [0xdad3cd, 0xb5b0b8, 0xb6bacc, 0xcbd3d5];
 // and skin texture fixed to the corresponding seat's bind coordinates.
 const details = [
   vector(1.14, 1.18, 0),
-  vector(1.35, 0.93, 1.55),
-  vector(0.92, 1.29, -0.82),
+  vector(1.43, 1.28, 1.55),
+  vector(1.22, 1.46, -0.82),
   vector(0.63, 0.54, 4.13),
 ];
 const wristLocal = vector(0.052, -0.029, 0.45);

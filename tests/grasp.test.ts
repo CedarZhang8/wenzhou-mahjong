@@ -190,7 +190,12 @@ test("fingertips keep contact throughout a turn without crossing the shell", () 
   }
 });
 
-function checkWallDraws(side: 1 | 2 | 3, slots: number[], times: number[]) {
+function checkWallDraws(
+  side: 0 | 1 | 2 | 3,
+  slots: number[],
+  times: number[],
+  quarterTurns = 0,
+) {
   const data = readFileSync(
     new URL("../client/art/grasp.bin", import.meta.url),
   );
@@ -200,15 +205,24 @@ function checkWallDraws(side: 1 | 2 | 3, slots: number[], times: number[]) {
   const hand = new Object3D(),
     point = new Vector3();
   const sign = side === 1 ? -1 : 1;
-  const bearing = (side === 1 ? -0.5 : -1.5) * Math.PI;
+  const bearing =
+    side === 0
+      ? (-quarterTurns * Math.PI) / 2
+      : (side === 1 ? -0.5 : -1.5) * Math.PI;
+  const c = Math.round(Math.cos(bearing)),
+    s = Math.round(Math.sin(bearing));
+  function stackPosition(index: number) {
+    const wall = wallPlacement(index);
+    return new Vector3(
+      c * wall.x + s * wall.z,
+      index % 2 ? 0.24 : 0.72,
+      c * wall.z - s * wall.x,
+    );
+  }
   const obstacles = Array.from({ length: 128 }, (_, index) => {
     const neighbor = wallPlacement(index);
     const tile = new Object3D();
-    tile.position.set(
-      sign * neighbor.z,
-      index % 2 ? 0.24 : 0.72,
-      -sign * neighbor.x,
-    );
+    tile.position.copy(stackPosition(index));
     tile.rotation.set(Math.PI / 2, bearing - neighbor.angle, 0, "YXZ");
     tile.updateMatrix();
     return tile.matrix.clone().invert();
@@ -237,8 +251,9 @@ function checkWallDraws(side: 1 | 2 | 3, slots: number[], times: number[]) {
     const opposed = side === 2 && t >= 0.351 && t <= 0.38;
     let thumb = false,
       fingersAcross = false;
-    if (opposed) piece.updateMatrix();
-    const inverse = opposed ? piece.matrix.clone().invert() : null;
+    const checkPads = side === 0 && t >= 0.309;
+    if (opposed || checkPads) piece.updateMatrix();
+    const inverse = opposed || checkPads ? piece.matrix.clone().invert() : null;
     for (let i = 0; i < position.count; i++) {
       point.fromBufferAttribute(position, i).applyMatrix4(hand.matrix);
       if (inverse) {
@@ -251,17 +266,18 @@ function checkWallDraws(side: 1 | 2 | 3, slots: number[], times: number[]) {
             Math.max(0, Math.abs(local.y) - 0.51),
             Math.max(0, Math.abs(local.z) - 0.18),
           ) - 0.06;
-        if (gap < 0.014) {
+        if (gap < (checkPads ? 0.025 : 0.014)) {
           const rest = fingers.geometry.attributes.rest;
           const x = rest.getX(i);
-          if (x > 0.195 + 0.06 * rest.getY(i)) thumb ||= local.y < -0.54;
-          else if (x > -0.155) fingersAcross ||= local.y > 0.51;
+          if (x > 0.195 + 0.06 * rest.getY(i))
+            thumb ||= checkPads || local.y < -0.54;
+          else if (x > -0.155) fingersAcross ||= checkPads || local.y > 0.51;
         }
       }
       // Use the whole occupied strip, including the slot jitter and
       // the width of a turned edge. No tile faces are needed here.
       const rack = Math.max(
-        Math.abs(point.x - sign * NEAR_RACK) - 0.427,
+        Math.abs(s * point.x + c * point.z - NEAR_RACK) - 0.427,
         point.y - 1.14,
       );
       worst = Math.min(worst, point.y, rack);
@@ -277,7 +293,12 @@ function checkWallDraws(side: 1 | 2 | 3, slots: number[], times: number[]) {
         worst = Math.min(worst, gap);
       }
     }
-    if (opposed) {
+    if (checkPads) {
+      assert.ok(
+        thumb && fingersAcross,
+        "lost grip during a local draw at " + t + ", rotation " + quarterTurns,
+      );
+    } else if (opposed) {
       assert.ok(thumb && fingersAcross, "lost opposing grip at " + t);
     }
     samples++;
@@ -295,15 +316,17 @@ function checkWallDraws(side: 1 | 2 | 3, slots: number[], times: number[]) {
         side,
         draw: true,
         target: "new",
-        from: new Vector3(sign * wall.z, lower ? 0.24 : 0.72, -sign * wall.x),
+        from: stackPosition(index),
         to:
-          side !== 2
-            ? new Vector3(sign * NEAR_RACK, 0.57, 7.52)
-            : new Vector3(7.52, 0.57, -NEAR_RACK),
+          side === 0
+            ? new Vector3(7.52, 0.59, NEAR_RACK)
+            : side !== 2
+              ? new Vector3(sign * NEAR_RACK, 0.57, 7.52)
+              : new Vector3(7.52, 0.57, -NEAR_RACK),
         startYaw: bearing - wall.angle,
-        endYaw: side !== 2 ? bearing : -Math.PI,
+        endYaw: side === 0 ? 0.02 : side !== 2 ? bearing : -Math.PI,
         startTilt: Math.PI / 2,
-        endTilt: 0,
+        endTilt: side === 0 ? -0.165 : 0,
       },
       0,
     );
@@ -315,6 +338,8 @@ function checkWallDraws(side: 1 | 2 | 3, slots: number[], times: number[]) {
             -worst +
             " at wall position " +
             index +
+            ", rotation " +
+            quarterTurns +
             ", t " +
             t,
         );
@@ -323,6 +348,22 @@ function checkWallDraws(side: 1 | 2 | 3, slots: number[], times: number[]) {
   assert.equal(samples, slots.length * times.length);
   fingers.geometry.dispose();
 }
+
+test("first-person draws keep contact and clear the rack after a change of seats", () => {
+  // Each of the four real banks has a different distribution of
+  // offsets. Any of them can be on any side after seating.
+  for (let rotation = 0; rotation < 4; rotation++) {
+    checkWallDraws(
+      0,
+      Array.from({ length: 128 }, (_, i) => i),
+      [
+        0.235, 0.266, 0.272, 0.281, 0.298, 0.309, 0.324, 0.348, 0.371, 0.388,
+        0.402, 0.418, 0.434, 0.451, 0.491, 0.546,
+      ],
+      rotation,
+    );
+  }
+});
 
 test("a lower tile can be lifted past the upright rack and the adjacent stack", () => {
   checkWallDraws(

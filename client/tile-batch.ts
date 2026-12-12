@@ -190,7 +190,7 @@ void main(){
   slope+=vec2(dust-.5,wear-.5)*.005;
   n=normalize(n+(across*slope.x+along*slope.y)*coated*mix(.46,1.,green));
   // Resin yellows more along handled sides and sun-exposed corners.
-  float age=amber*.42+seed*.24+.24*edge+.16*stain;
+  float age=amber*.493+seed*.24+.214*edge+.16*stain;
   vec3 bone=vec3(.95,.906,.81)-vec3(.085,.158,.253)*age;
   bone*=.913+.146*offset;
   // A few dull edges break up the long row of grazing reflections.
@@ -222,9 +222,15 @@ void main(){
   float scuff=.29+1.31*glaze;
   float bow=p.x*(.141+.142*taper)+.141*(batch-.58)+.017*sin(p.x*17.+12.*polish);
   float form=p.z*(.12+.16*offset)+.137*(polish-.52)+.034*cos(p.x*8.+13.*glaze);
-  n=normalize(n+crown*(across*bow+acrossFace*form));
+  // Repeated thumb contact buffs a small patch at one end of the
+  // top rail. The rubbed strip interrupts the grazing highlight,
+  // including on the rounded corners. Its location follows the tile.
+  float track=length(vec2(p.x-.56*(batch-.5),p.z-.18*(taper-.5))*vec2(3.6,6.1));
+  float burnish=(1.-smoothstep(.21,1.1,track))*(.23+.77*polish)*crown;
+  float scratch=sin((p.x+glaze)*17.83+2.17*p.z+offset);
+  n=normalize(n+crown*(across*(bow*1.28+.041*scratch)+acrossFace*(form*1.43+.093*(offset-.5)*scratch)));
   float rough=.226+glaze*.177+.115*green+(wear-.5)*.041+stain*.119+green*(cloud*.117-.063*edge);
-  rough+=.098*lipWear+.083*bevel*dust+.081*scuff*crown;
+  rough+=.098*lipWear+.083*bevel*dust+.121*scuff*crown-.156*burnish;
   // The corners that are rubbed by the thumb polish unevenly.
   // In grazing light a worn corner loses the long strip of white
   // specular reflection, but the support plane remains unchanged.
@@ -286,8 +292,8 @@ void main(){
      spec*=.12+.192*glaze+.132*oil;
      spec+=image*visibility*film*(1.-rough*.84)*coated;
   }
-  spec*=1.-.641*buff*rim;
-  diffuse*=1.-.138*handling*rim;
+  spec*=(1.-.71*buff*rim)*(1.+.544*burnish-.44*glaze*crown);
+  diffuse*=1.-.19*handling*rim-.079*glaze*crown+.029*burnish;
   vec3 total=diffuse+spec*(1.+.44*recess);
   total+=max(.0,tile.y)*vec3(.046,.032,.011);
   gl_FragColor=photograph(total,w);

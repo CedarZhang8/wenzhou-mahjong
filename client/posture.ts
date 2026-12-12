@@ -147,8 +147,10 @@ export class Posture {
         0.661 * gesture(phase, 2.623, 3.328, 4.04, 5.13) +
         (s === 0
           ? 0.534 * gesture(phase, 11.346, 12.352, 12.507, 13.671)
-          : (s > 0 ? 0.713 : 0.956) *
-            gesture(phase, 11.25, 11.84, 12.09, 13.41)) +
+          : s > 0
+            ? 0.568 * gesture(phase, 11.095, 11.581, 11.826, 12.663) +
+              0.171 * gesture(phase, 11.954, 12.148, 12.264, 12.978)
+            : 0.956 * gesture(phase, 11.25, 11.84, 12.09, 13.41)) +
         (s > 0 ? 0.895 : 0.63) * gesture(phase, 18.79, 19.22, 19.74, 20.49);
       // The eyes reach their target first. The shoulder under the
       // raised cheek then follows, and settles a little after the chin.
@@ -370,7 +372,7 @@ export class Posture {
           response(0.078),
           response(0.263),
           response(0.414),
-          nodBack,
+          0.676 * nodBack,
         );
         // Keep the centre of gravity on the chair while the eyes
         // follow a discard. The collar and projected arm will move
@@ -380,7 +382,7 @@ export class Posture {
         // A little movement remains in the shoulders as the eyes
         // return to the rack. A lip press fades before the collar settles.
         const relaxJaw = quiet * gesture(phase, 12.21, 12.5, 12.654, 12.973);
-        this.expression[i].z += relaxJaw * 0.81;
+        this.expression[i].z += relaxJaw * 0.315;
         this.ribs[i].y +=
           quiet * 0.122 * gesture(phase, 12.762, 13.133, 13.313, 13.956);
         seated.z += 0.032 * nodBack - 0.012 * relaxJaw;

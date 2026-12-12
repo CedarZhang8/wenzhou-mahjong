@@ -335,8 +335,19 @@ export class Sleeve {
         const slack =
           0.13 * Math.sin(distance * 1.94 + phi * 2) +
           0.078 * Math.cos(phi * 3 + distance * 0.167);
+        // The free edge of the player's cuff sags below the wrist.
+        // Twisting the wrist pulls its upper edge back along the arm.
+        const cuff =
+          seat === 0 ? 1 - T.MathUtils.smoothstep(distance, 0.49, 1.38) : 0;
+        const up = a.y * Math.cos(phi) + b.y * Math.sin(phi);
+        const drape =
+          cuff *
+          (0.071 * Math.sin(2 * phi + 0.69 - 0.74 * through.y) - 0.059 * up);
+        const slip =
+          cuff * (0.118 * up - 0.051 + 0.047 * Math.cos(3 * phi - through.y));
         const r =
           (broad +
+            drape +
             (i >= 6 ? ripple + slack : 0) +
             0.033 * Math.cos(phi * 4 + distance * 0.7)) *
           Math.cos(cap);
@@ -345,9 +356,9 @@ export class Sleeve {
         const jn = i * (SIDES + 1) + j;
         this.p.setXYZ(
           jn,
-          c.x + a.x * cos + b.x * sin,
-          c.y + a.y * cos + b.y * sin,
-          c.z + a.z * cos + b.z * sin,
+          c.x + a.x * cos + b.x * sin + slip * dir.x,
+          c.y + a.y * cos + b.y * sin + slip * dir.y - 0.038 * cuff,
+          c.z + a.z * cos + b.z * sin + slip * dir.z,
         );
         if (!shadowOnly) this.uv.setXY(jn, u, distance + cap);
       }
