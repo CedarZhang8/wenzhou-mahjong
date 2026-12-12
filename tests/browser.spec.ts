@@ -531,9 +531,16 @@ test("an idle table stops GPU redraws and wakes after a view change", async ({
     // tile atlas. Waiting a fixed interval from the room code can sample
     // the upload itself on cold connections.
     const assets = new Set<import("@playwright/test").Request>();
+    const transfers: string[] = [];
     const failures: string[] = [];
     page.on("request", (req) => {
-      if (/\.(webp|bin)(\?|$)/.test(req.url())) assets.add(req);
+      if (req.resourceType() === "script") return;
+      if (/\.(webp|bin)(\?|$)/.test(req.url())) {
+        transfers.push(
+          new URL(req.url()).pathname.split("/").pop()!.split(/[.-]/)[0],
+        );
+        assets.add(req);
+      }
     });
     page.on("requestfinished", (req) => assets.delete(req));
     page.on("requestfailed", (req) => {
@@ -549,6 +556,13 @@ test("an idle table stops GPU redraws and wakes after a view change", async ({
     await page.locator('canvas[aria-busy="false"]').waitFor();
     await expect.poll(() => assets.size, { timeout: 30000 }).toBe(0);
     expect(failures).toEqual([]);
+    for (const name of ["faces", "resin", "baize", "interior"])
+      expect(
+        transfers.filter((n) => n === name),
+        name,
+      ).toHaveLength(1);
+    expect(transfers).not.toContain("grasp");
+    expect(transfers).not.toContain("portraits");
     // Allow the decoded images and the final shader warmup to draw.
     await page.waitForTimeout(900);
     const before = await page.evaluate(() => (window as any).__draws);
@@ -560,6 +574,22 @@ test("an idle table stops GPU redraws and wakes after a view change", async ({
     await expect
       .poll(() => page.evaluate(() => (window as any).__draws))
       .toBeGreaterThan(before);
+    const visitor = await browser.newPage({ deviceScaleFactor });
+    try {
+      const code = await page.getByTestId("room-code").innerText();
+      await visitor.goto(`/?room=${code}`);
+      await visitor.getByLabel("你的称呼").fill("邻座");
+      await visitor
+        .getByRole("button", { name: "加入房间", exact: true })
+        .click();
+      await expect.poll(() => transfers).toContain("portraits");
+      await expect.poll(() => transfers).toContain("grasp");
+      await expect.poll(() => assets.size, { timeout: 30000 }).toBe(0);
+      expect(transfers.filter((n) => n === "grasp")).toHaveLength(1);
+      expect(failures).toEqual([]);
+    } finally {
+      await visitor.close();
+    }
   } finally {
     await context.close();
   }
@@ -671,7 +701,8 @@ for (const scenario of ["claims", "win"] as const)
         await expect(pages[2].locator(".table-canvas canvas")).toHaveAttribute(
           "aria-busy",
           "false",
-          { timeout: 10000 },
+          // On CI all three WebGL contexts run in software.
+          { timeout: process.env.CI ? 45000 : 10000 },
         );
         await pages[2].screenshot({ path: "artifacts/meld-ipad.png" });
         await expect(pages[1].getByLabel("牌桌动态")).toContainText("碰");
@@ -731,7 +762,7 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
     w.testScene.setActive(true);
   });
   const box = (await page.locator("canvas").last().boundingBox())!;
-  await page.waitForTimeout(1100);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
   const from = project(box, 0, 8),
     to = project(box, 1.4, -0.6, 0.48);
   const drag = async () => {

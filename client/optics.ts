@@ -140,7 +140,7 @@ export class Optics {
   private lastSide = -1;
   private guests: ReturnType<typeof makeGuests>;
   private textures: T.Texture[];
-  constructor(scene: T.Scene, loaded: () => void, hand: Promise<ArrayBuffer>) {
+  constructor(scene: T.Scene, loaded: () => void) {
     const small = matchMedia("(pointer:coarse)").matches;
     this.light = new Daylight(small ? 768 : 1024);
     this.standardSamples = small ? 2 : 4;
@@ -159,7 +159,7 @@ export class Optics {
       t.colorSpace = T.SRGBColorSpace;
       return t;
     });
-    this.guests = makeGuests(scene, loaded, hand);
+    this.guests = makeGuests(scene, loaded);
     this.light.uniforms.reflectedSet.value = this.textures[0];
     this.light.uniforms.neighborhood.value = this.textures[2];
     this.light.uniforms.roomProjection.value.copy(reference);
@@ -208,6 +208,9 @@ export class Optics {
       this.buffer.dispose();
       this.buffer.samples = samples;
     }
+  }
+  loadGuests(hand: Promise<ArrayBuffer>) {
+    this.guests.load(hand);
   }
   setSkin(skin: T.Texture) {
     this.guests.uniforms.palmColor.value = skin;

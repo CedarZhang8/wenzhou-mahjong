@@ -1909,11 +1909,7 @@ void main(){
   gl_FragColor=vec4(pow(max(rgb,vec3(.00015)),vec3(.4545)),(part==2.&&card.z>.62)||(part==3.&&stress.y>.5)||part>=10.?movingFocus(world):defocus(world));
 }`;
 
-export function makeGuests(
-  scene: T.Scene,
-  loaded: () => void,
-  source: Promise<ArrayBuffer>,
-) {
+export function makeGuests(scene: T.Scene, loaded: () => void) {
   const loader = new T.TextureLoader();
   const rig = new Posture();
   const uniforms = {
@@ -1948,56 +1944,61 @@ export function makeGuests(
   });
   const controller = new AbortController();
   let geometry: T.BufferGeometry | undefined;
-  const textures = [
-    seated,
-    portraits,
-    wardrobe,
-    sleeves,
-    expressions,
-    laughing,
-  ].map((url) =>
-    loader.loadAsync(url).then((t) => {
-      if (controller.signal.aborted) t.dispose();
-      t.colorSpace = T.SRGBColorSpace;
-      return t;
-    }),
-  );
+  const owned = new Set<T.Texture>();
+  const release = () => {
+    controller.abort();
+    for (const texture of owned) texture.dispose();
+    owned.clear();
+  };
   const binary = async (path: string) => {
     const res = await fetch(path, { signal: controller.signal });
     if (!res.ok) throw Error("Models unavailable");
     return res.arrayBuffer();
   };
-  Promise.all([binary(mesh), binary(palm), source, ...textures] as const)
-    .then(([buf, hand, data, fabric, faces, portrait, elbows, gaze, joy]) => {
-      if (controller.signal.aborted) return;
-      uniforms.portrait.value = portrait;
-      uniforms.elbows.value = elbows;
-      uniforms.expressions.value = gaze;
-      uniforms.laugh.value = joy;
-      uniforms.textile.value = fabric;
-      uniforms.faces.value = faces;
-      geometry = build(buf, hand, data);
-      rig.dressed = true;
-      const model = new T.Mesh(geometry, material);
-      model.renderOrder = 52;
-      model.frustumCulled = false;
-      scene.add(model);
-      loaded();
-    })
-    .catch(() => {
-      /* Keep the table available on a partial asset download. */
-    });
+  function load(source: Promise<ArrayBuffer>) {
+    const textures = [
+      seated,
+      portraits,
+      wardrobe,
+      sleeves,
+      expressions,
+      laughing,
+    ].map((url) =>
+      loader.loadAsync(url).then((texture) => {
+        if (controller.signal.aborted) texture.dispose();
+        else owned.add(texture);
+        texture.colorSpace = T.SRGBColorSpace;
+        return texture;
+      }),
+    );
+    Promise.all([binary(mesh), binary(palm), source, ...textures] as const)
+      .then(([buf, hand, data, fabric, faces, portrait, elbows, gaze, joy]) => {
+        if (controller.signal.aborted) return;
+        uniforms.portrait.value = portrait;
+        uniforms.elbows.value = elbows;
+        uniforms.expressions.value = gaze;
+        uniforms.laugh.value = joy;
+        uniforms.textile.value = fabric;
+        uniforms.faces.value = faces;
+        geometry = build(buf, hand, data);
+        rig.dressed = true;
+        const model = new T.Mesh(geometry, material);
+        model.renderOrder = 52;
+        model.frustumCulled = false;
+        scene.add(model);
+        loaded();
+      })
+      .catch(() => {
+        // A failed portrait must not retain the rest of the textures.
+        release();
+      });
+  }
   return {
     uniforms,
     rig,
+    load,
     dispose() {
-      controller.abort();
-      uniforms.portrait.value?.dispose();
-      uniforms.elbows.value?.dispose();
-      uniforms.expressions.value?.dispose();
-      uniforms.laugh.value?.dispose();
-      uniforms.textile.value?.dispose();
-      uniforms.faces.value?.dispose();
+      release();
       geometry?.dispose();
       material.dispose();
     },

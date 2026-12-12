@@ -9,11 +9,32 @@ import { Seat } from "./components/Seat";
 import { Lobby } from "./components/Lobby";
 import { Icon } from "./components/Icon";
 import { tileAsset, tileName } from "./tile-names";
-const TableView = lazy(() => import("./TableView"));
+import { preload } from "react-dom";
+import faces from "./art/faces.webp";
+import resin from "./art/resin.webp";
+import felt from "./art/baize.webp";
+import interior from "./art/interior.webp";
+
+const loadTable = () => import("./TableView");
+const TableView = lazy(loadTable);
 const AuditPanel = lazy(() => import("./components/AuditPanel"));
 export default function App() {
   const room = useRoom();
   const s = room.snapshot;
+  useEffect(() => {
+    // Overlap the server handshake with downloading the table. Match
+    // ImageLoader's CORS mode so each image is transferred only once.
+    if (room.status !== "connecting") return;
+    for (const url of [faces, resin, felt, interior])
+      preload(url, {
+        as: "image",
+        crossOrigin: "anonymous",
+        fetchPriority: url === faces || url === resin ? "high" : "auto",
+      });
+    void loadTable().catch(() => {
+      // A failed connection may never mount the table.
+    });
+  }, [room.status]);
   const [selected, setSelected] = useState<string | null>(null),
     [viewOpen, setViewOpen] = useState(false),
     [immersive, setImmersive] = useState(false),

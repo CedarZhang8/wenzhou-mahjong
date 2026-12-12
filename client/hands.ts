@@ -211,10 +211,8 @@ export class Hands {
   constructor(
     scene: T.Scene,
     private light: Daylight,
-    loaded: () => void,
-    data: Promise<ArrayBuffer>,
   ) {
-    this.skin = new T.TextureLoader().load(skinURL, loaded);
+    this.skin = new T.Texture();
     this.skin.colorSpace = T.SRGBColorSpace;
     this.skin.flipY = false;
     this.skin.anisotropy = 4;
@@ -246,6 +244,14 @@ export class Hands {
       m.layers.enable(1);
       scene.add(m);
     }
+  }
+  load(data: Promise<ArrayBuffer>, loaded: () => void) {
+    new T.ImageLoader().load(skinURL, (image) => {
+      if (this.disposed) return;
+      this.skin.image = image;
+      this.skin.needsUpdate = true;
+      loaded();
+    });
     data
       .then((buf) => {
         if (this.disposed) return;

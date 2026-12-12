@@ -290,9 +290,9 @@ export class TileBatch {
   private facesChanged = true;
   constructor(scene: T.Scene, ready: () => void, light: Daylight) {
     const loader = new T.TextureLoader();
+    this.prints = loader.load(facesURL, ready);
     this.resin = loader.load(resinURL, ready);
     this.resin.colorSpace = T.SRGBColorSpace;
-    this.prints = loader.load(facesURL, ready);
     this.prints.colorSpace = T.SRGBColorSpace;
     this.prints.anisotropy = 4;
     const geo = shell();

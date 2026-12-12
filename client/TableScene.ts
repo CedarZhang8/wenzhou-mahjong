@@ -42,6 +42,7 @@ export type SceneCommand = (
 ) => void;
 export class TableScene {
   private models = new AbortController();
+  private loadPlayers?: () => void;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(42, 1, 0.1, 150);
@@ -112,16 +113,23 @@ export class TableScene {
     this.renderer.domElement.setAttribute("role", "img");
     this.host.append(this.renderer.domElement);
     const loaded = () => this.invalidate(0);
-    const hand = fetch(gripURL, { signal: this.models.signal }).then((r) => {
-      if (!r.ok) throw Error("Hand geometry unavailable");
-      return r.arrayBuffer();
-    });
-    this.optics = new Optics(this.scene, loaded, hand);
-    this.actor = new Hands(this.scene, this.optics.light, loaded, hand);
+    this.optics = new Optics(this.scene, loaded);
+    this.factory = new TileBatch(this.scene, loaded, this.optics.light);
+    this.table = makeTable(loaded, this.optics.light);
+    this.actor = new Hands(this.scene, this.optics.light);
     this.optics.setSkin(this.actor.skin);
     this.movements = new Movements(this.actor);
-    this.table = makeTable(loaded, this.optics.light);
-    this.factory = new TileBatch(this.scene, loaded, this.optics.light);
+    // A host can spend several minutes alone at the table. Load both
+    // rigs together on the first join and share one hand mesh download.
+    this.loadPlayers = () => {
+      const hand = fetch(gripURL, { signal: this.models.signal }).then((r) => {
+        if (!r.ok) throw Error("Hand geometry unavailable");
+        return r.arrayBuffer();
+      });
+      this.actor.load(hand, loaded);
+      this.optics.loadGuests(hand);
+      this.loadPlayers = undefined;
+    };
     this.dice = new Dice(this.optics.light);
     this.scene.add(this.table.mesh, this.dice.mesh);
     const canvas = this.renderer.domElement;
@@ -309,6 +317,7 @@ export class TableScene {
       this.movements.clear();
     const seated = (side: number) =>
       !!snapshot?.players.some((p) => p.seat === (side + this.seat()) % 4);
+    if (snapshot && snapshot.players.length > 1) this.loadPlayers?.();
     this.optics.setSeats(seated(1), seated(2), seated(3));
     const next: Item[] = [];
 
@@ -909,21 +918,28 @@ export class TableScene {
                   1,
                 ),
             ease = t * t * (3 - 2 * t);
-          mesh.position.copy(flight.from).lerp(to, ease);
-          if (flight.deal) {
-            handTilt = THREE.MathUtils.lerp(-Math.PI / 2, handTilt, ease);
-            mesh.position.y += Math.sin(t * Math.PI) * 0.29;
-          } else
-            mesh.position.y +=
-              Math.sin(t * Math.PI) *
-              (item.type === "meld"
-                ? 2.2
-                : item.type === "public"
-                  ? 1.45
-                  : 1.2);
-          if (t >= 1) this.flights.delete(id);
-        } else
-          mesh.position.lerp(to, finalFrame ? 1 : 1 - Math.exp(-seconds * 18));
+          if (t >= 1) {
+            mesh.position.copy(to);
+            this.flights.delete(id);
+          } else {
+            mesh.position.copy(flight.from).lerp(to, ease);
+            if (flight.deal) {
+              handTilt = THREE.MathUtils.lerp(-Math.PI / 2, handTilt, ease);
+              mesh.position.y += Math.sin(t * Math.PI) * 0.29;
+            } else
+              mesh.position.y +=
+                Math.sin(t * Math.PI) *
+                (item.type === "meld"
+                  ? 2.2
+                  : item.type === "public"
+                    ? 1.45
+                    : 1.2);
+          }
+        } else if (finalFrame) {
+          // A blend of 1 can differ by an ulp, especially when a
+          // rejected drop returns to a slot near the center line.
+          mesh.position.copy(to);
+        } else mesh.position.lerp(to, 1 - Math.exp(-seconds * 18));
       } else this.flights.delete(id);
       mesh.rotation.set(0, -item.angle + grainZ * 0.08, 0);
       const drag = dragging.get(id);
@@ -984,7 +1000,10 @@ export class TableScene {
       canvas.getAttribute("aria-busy") !== "false"
     )
       canvas.setAttribute("aria-busy", "false");
-    if (!finalFrame && !this.frame)
+    if (
+      !this.frame &&
+      (!finalFrame || this.flights.size > 0 || this.movements.busy)
+    )
       this.frame = requestAnimationFrame(this.animate);
   };
   dispose() {
