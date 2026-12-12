@@ -394,7 +394,7 @@ export class Hands {
       this.mesh.visible =
         active > 0.035;
   }
-  fitSleeve(posture: Posture) {
+  fitSleeve(posture: Posture, time: number) {
     if (this.side < 0 || !this.mesh.visible) return;
     const m = this.mesh;
     const { x: side, y: mirror, w: extension } = this.lean;
@@ -423,6 +423,7 @@ export class Hands {
     // other seats. Its proxy only needs positions for shadow casting.
     const shadowOnly = side !== 0 && posture.dressed;
     this.sleeve.visible = !shadowOnly;
+    if (shadowOnly) posture.cuff.step(time, side, wrist, through, m.rotation.z);
     this.cuff.fit(
       wrist,
       through,

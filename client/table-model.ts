@@ -41,7 +41,12 @@ void main(){
     // green channel contains only the silhouettes touching the cloth.
     float coverage=textureLod(overhead,w.xz/24.+.5,level+1.49).g;
     float contact=smoothstep(.008,.72,coverage);
-    color*=(1.+wear*.09)*(1.-.57*contact);
+    color*=(1.+wear*.09)*(1.-.637*contact);
+    // The fingers block more of the sky as they descend. This penumbra
+    // remains on the felt when a palm moves over an existing tile.
+    vec2 air=textureLod(overhead,w.xz/24.+.5,level+4.44).ba;
+    float height=air.x*8./max(air.y,.001);
+    color*=1.-air.y*(.36-.227*smoothstep(.7,3.7,height));
     if(area.x>0.){
       vec2 d=abs(w.xz)-area;
       float distance=max(d.x,d.y);

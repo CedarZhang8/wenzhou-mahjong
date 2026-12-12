@@ -45,6 +45,14 @@ export class Daylight {
   private material = new T.ShaderMaterial({
     vertexShader: shadowVertex,
     fragmentShader: shadowFrag,
+    // Each channel pair has its own upper envelope. A single depth
+    // buffer would let a passing palm erase the contact underneath it.
+    depthTest: false,
+    depthWrite: false,
+    blending: T.CustomBlending,
+    blendEquation: T.MaxEquation,
+    blendSrc: T.OneFactor,
+    blendDst: T.OneFactor,
     side: T.DoubleSide,
     uniforms: { shift: { value: new T.Vector2() } },
   });
@@ -134,9 +142,10 @@ float occluders(sampler2D field, vec2 uv, float y, float lod){
  float margin=.5-max(abs(uv.x-.5),abs(uv.y-.5));
  // A raised forearm occludes a smaller part of the sky. Suppress the
  // narrow lobes as the distance from the receiver grows.
- float width=mix(.77,.19,smoothstep(1.3,5.2,lod));
+ float width=mix(.679,.11,smoothstep(1.3,5.2,lod));
  float suspended=1.-width*smoothstep(.207,.96,depth.y);
- return (blocked.x+blocked.y*suspended)*smoothstep(.0,.04,margin);
+ float unionCoverage=blocked.x+(1.-blocked.x)*blocked.y*suspended;
+ return unionCoverage*smoothstep(.0,.04,margin);
 }
 float ambientExposure(vec3 w,vec3 n){
  vec2 a=w.xz/24.+.5;

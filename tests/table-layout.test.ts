@@ -7,7 +7,12 @@ import {
   reorderHand,
   rowLayout,
 } from "../shared/hand-row.js";
-import { wallPlacement, concealedRack, rackTilt } from "../client/placement.js";
+import {
+  wallPlacement,
+  concealedRack,
+  rackTilt,
+  rackOffset,
+} from "../client/placement.js";
 import { overlap } from "../shared/tile-overlap.js";
 import { resolveTiles, PUBLIC_BOUNDS } from "../server/physics.js";
 type Box = { x: number; z: number; w: number; h: number };
@@ -128,7 +133,7 @@ test("each physical wall layer has support and clears adjacent tiles, the public
 });
 
 test("the concealed rack keeps a free draw slot and clears its neighbours even with small turns", () => {
-  const width = 0.84 * Math.cos(0.052) + 0.48 * Math.sin(0.052) + 0.022;
+  const width = 0.84 * Math.cos(0.078) + 0.48 * Math.sin(0.078) + 0.012;
   for (let seat = 0; seat < 4; seat++)
     for (let groups = 0; groups <= 5; groups++) {
       const sizes = Array.from({ length: groups }, () => 3);
@@ -139,6 +144,40 @@ test("the concealed rack keeps a free draw slot and clears its neighbours even w
       for (let i = 1; i < row.length; i++)
         assert.ok(row[i] - row[i - 1] > width);
     }
+});
+
+test("concealed slot variation clears walls and neighbours and is stable across draws", () => {
+  for (let seat = 0; seat < 4; seat++) {
+    for (let m = 0; m < 6; m++) {
+      const row = concealedRack(
+        tableRow(17 - m * 3, Array(m).fill(3)).hand,
+        seat,
+      );
+      let edge = -Infinity;
+      const turns = new Set<number>();
+      for (const [i, x] of row.entries()) {
+        const id = "other-guest-" + i;
+        const pose = rackOffset(id, seat, i);
+        assert.deepEqual(pose, rackOffset(id, seat, i));
+        assert.ok(
+          Math.abs(pose.x) <= 0.006 &&
+            Math.abs(pose.z) <= 0.177 &&
+            Math.abs(pose.turn) <= 0.078,
+        );
+        const c = Math.cos(pose.turn),
+          s = Math.abs(Math.sin(pose.turn));
+        const w = 0.42 * c + 0.24 * s,
+          h = 0.24 * c + 0.42 * s;
+        assert.ok(x + pose.x - w > edge);
+        edge = x + pose.x + w;
+        assert.ok(
+          NEAR_RACK + pose.z - h > 8.06 && NEAR_RACK + pose.z + h < 9.39,
+        );
+        turns.add(Math.round(pose.turn * 1000));
+      }
+      assert.ok(turns.size >= Math.min(4, row.length));
+    }
+  }
 });
 
 test("moving a seated camera never tips the rack in unison", () => {

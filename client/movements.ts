@@ -84,9 +84,16 @@ export class Movements {
     if ((this.queue.at(-1)?.end ?? now) - now > 2000) this.clear();
     const start = Math.max(now, this.queue.at(-1)?.end ?? now);
     const distance = op.from.distanceTo(op.to);
+    // Lifting a nearby tile takes less travel but still requires a
+    // full reach and release. A local drop never enters this queue.
+    const close = 1 - smooth(distance, 3, 9);
     const end =
       start +
-      (op.draw ? (op.side === 0 ? 1530 : 1220) : 960) +
+      (op.draw
+        ? op.side === 0
+          ? 1530
+          : 1240 + 146 * close
+        : 990 + 48 * close) +
       Math.min(460, distance * 25);
     const piece = new T.Object3D();
     piece.userData.kind = op.kind;
@@ -171,6 +178,7 @@ export class Movements {
     // On a long return of the arm, roll the opposing fingertips around
     // the corner at different times. At the near edge let the thumb go
     // first so the index can still guide the discard along the cloth.
+    piece.userData.sideDraw = (side === 3 || side === 1) && draw && !op.claim;
     piece.userData.longReach = side === 2 && draw && !op.claim;
     piece.userData.setting = !draw && side === 1;
     piece.userData.release = !draw ? side : 0;
@@ -266,7 +274,13 @@ export class Movements {
       ? pressure * (1 - smooth(t, release, release + 0.048))
       : pressure;
     const approach = T.MathUtils.clamp(t / contact, 0, 1);
-    const lag = near ? 0.132 : draw ? 0.066 : 0.008;
+    const lag = near
+      ? 0.132
+      : piece.userData.sideDraw
+        ? 0.045
+        : draw
+          ? 0.066
+          : 0.008;
     const withdraw = T.MathUtils.clamp(
       (t - release - lag) / (1 - release - lag),
       0,
@@ -339,11 +353,16 @@ export class Movements {
       mirror * (mirror > 0 ? 0.952 : 1.295),
       turnPalm,
     );
+    // Roll the heel out of the line of sight while the two pads
+    // continue opposing each other across the tile.
+    const reveal = near
+      ? smooth(t, 0.434, 0.509) * (1 - smooth(t, 0.578, 0.656))
+      : 0;
     const wrist =
       T.MathUtils.lerp(gripAngle, 1.148 + 0.181 * landing, seatTile) +
-      mirror * (0.119 * regrasp - 0.093 * steady);
+      mirror * (0.119 * regrasp - 0.093 * steady + 0.068 * reveal);
     palm.x += seatTile * (0.159 + 0.29 * (1 - grasp));
-    palm.y += seatTile * (0.255 + 0.259 * (1 - grasp));
+    palm.y += 0.06 * reveal + seatTile * (0.255 + 0.259 * (1 - grasp));
     const pat = near
       ? smooth(landing, 0.19, 0.55) * (1 - smooth(landing, 0.73, 1.14))
       : 0;
@@ -392,7 +411,7 @@ export class Movements {
       0.068 * inspect +
       0.136 * flip +
       0.198 * seatTile;
-    roll += mirror * (0.157 * regrasp - 0.17 * steady);
+    roll += mirror * (0.157 * regrasp - 0.17 * steady - 0.089 * reveal);
     tip += 0.064 * steady - 0.048 * regrasp;
     if (!draw) {
       roll += mirror * (side === 3 ? -0.245 : 0.089) * turnOut;
@@ -413,10 +432,70 @@ export class Movements {
       tip += 0.066 * rock;
       palm.y += 0.047 * lift;
     }
+    if (piece.userData.sideDraw) {
+      // Clear the upright edge first. Start turning the forearm back
+      // before letting the hand drop beside the rail.
+      const seat = smooth(u, 0.32, 0.81) * (1 - smooth(t, 0.672, 0.752));
+      const peel = smooth(t, 0.715, 0.809) * (1 - smooth(t, 0.835, 0.949));
+      roll += mirror * (0.114 * seat - 0.297 * peel);
+      tip += 0.079 * seat - 0.104 * peel;
+      palm.y += 0.159 * peel;
+      palm.x += s * 0.359 * peel;
+      palm.z += c * 0.359 * peel;
+    }
     if (piece.userData.setting) {
       const peel = smooth(u, 0.79, 1) * (1 - smooth(withdraw, 0.36, 0.89));
       roll -= mirror * peel * 0.279;
       tip += peel * 0.064;
+    }
+    if (side !== 0) {
+      // Reach around the outside of the upper arm, then extend the
+      // fingers over the wood. On the way back the elbow clears the
+      // ribs first. A raised hand aligned with the upper arm would
+      // appear to come out of the shirt in a low oblique view.
+      const gate = 1 - smooth(extension, 0.49, 0.918);
+
+      const wide = smooth(Math.abs(across), 1.86, 6.92);
+      const swingOut =
+        smooth(extension, 0.008, 0.337) * (1 - smooth(extension, 0.435, 0.844));
+      const flare = (2.78 + 0.94 * wide) * swingOut * mirror;
+      const clearRail =
+        0.31 *
+        smooth(extension, 0.063, 0.136) *
+        (1 - smooth(extension, 0.332, 0.454));
+      const beyond =
+        0.937 *
+          smooth(extension, 0.339, 0.531) *
+          (1 - smooth(extension, 0.55, 0.772)) -
+        clearRail;
+      palm.x -= s * beyond;
+      palm.z -= c * beyond;
+      palm.x += c * flare;
+      palm.z -= s * flare;
+      tip = T.MathUtils.lerp(
+        tip,
+        -0.048 + 0.26 * smooth(extension, 0.16, 0.438),
+        gate,
+      );
+      roll *= 1 - 0.36 * gate;
+      if (draw && !op.claim) {
+        // The thumb has to reach down between the live wall and the
+        // row of upright tiles. Arc over the rack before closing, then
+        // release that wrist angle only once the tile is clear.
+        const homeWall = smooth(from.x * s + from.z * c, 6.4, 6.975);
+        const over =
+          homeWall * smooth(t, 0.163, 0.269) * (1 - smooth(t, 0.412, 0.557));
+        palm.x -= 0.652 * s * over;
+        palm.z -= 0.652 * c * over;
+        // At the lower level the next stack also rises above the
+        // thumb. Approach from the clear lateral edge of the stack.
+        const lateral = (side === 3 ? 0.663 : 0.413) * over * mirror;
+        palm.x += lateral * c;
+        palm.z -= lateral * s;
+        palm.y += 0.363 * over;
+        tip -= 0.758 * over;
+        roll -= 0.315 * mirror * over;
+      }
     }
     this.actor.hold(
       palm,

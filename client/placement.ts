@@ -76,6 +76,20 @@ export function concealedRack(slots: readonly number[], seat: number) {
   return x;
 }
 
+// Variation belongs to a public slot. It does not depend on the
+// concealed value or its private position inside the owner's hand.
+// Small groups stand a little closer to the rail than their neighbours.
+export function rackOffset(id: string, seat: number, slot: number) {
+  const group = Math.floor((slot + (seat % 3)) / 3);
+  return {
+    x: (grain(id) - 0.5) * 0.012,
+    z:
+      (grain(id + "-z") - 0.5) * 0.217 +
+      (grain("group" + seat + "-" + group) - 0.5) * 0.137,
+    turn: (grain(id + "-yaw") - 0.5) * 0.156,
+  };
+}
+
 // In a seated view the same tiles stand on the table while the eye moves.
 // Tip them back only at steeper overhead angles to preserve legibility.
 export function rackTilt(pitch: number, variation: number) {

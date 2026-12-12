@@ -70,6 +70,11 @@ export class Fingers {
   private finger: Uint8Array;
   private weight: Float32Array;
   private pressed: Float32Array;
+  // These vertex sets depend on the bind pose only. The palm and
+  // proximal links never need a hinge rotation or a contact query.
+  private distal: Uint32Array;
+  private mobile: Uint32Array;
+  private padWeight: Float64Array;
   private thenar: Float32Array;
   private centers = Array.from({ length: 5 }, () => [v(), v()]);
   private pads = Array.from({ length: 5 }, () => v());
@@ -116,6 +121,9 @@ export class Fingers {
     this.finger = new Uint8Array(n);
     this.weight = new Float32Array(n);
     this.pressed = new Float32Array(n);
+    this.padWeight = new Float64Array(n);
+    const distal: number[] = [],
+      mobile: number[] = [];
     this.thenar = new Float32Array(n);
     const count = [0, 0, 0, 0, 0];
     const point = v();
@@ -143,6 +151,12 @@ export class Fingers {
         T.MathUtils.smoothstep(x, 0.013, 0.159);
       this.finger[i] = digit;
       this.weight[i] = T.MathUtils.smoothstep(y, roots[digit], pads[digit]);
+      const w = this.weight[i];
+      if (w > 0) mobile.push(i);
+      if (digit < 2 || digit === 4) {
+        this.padWeight[i] = w ** 3;
+        if (w > 0.069) distal.push(i);
+      }
       if (Math.abs(y - (pads[digit] - 0.128)) < 0.034)
         this.rings[2 * digit].push(i);
       if (y < pads[digit]) continue;
@@ -151,6 +165,8 @@ export class Fingers {
       this.centers[digit][0].add(point.fromArray(this.open, i * 3));
       this.centers[digit][1].add(point.fromArray(this.closed, i * 3));
     }
+    this.distal = Uint32Array.from(distal);
+    this.mobile = Uint32Array.from(mobile);
     for (let i = 0; i < 5; i++)
       for (const ctr of this.centers[i])
         ctr.multiplyScalar(1 / (32767 * count[i]));
@@ -299,6 +315,37 @@ export class Fingers {
       shape[3] += 0.257 * clear - 0.381 * flick;
       curl[2] -= 0.26 * clear;
       curl[3] += 0.104 * clear - 0.361 * flick;
+    }
+    if (turn) {
+      // Wrap the free fingers back along the palm on the initial
+      // lift. Open the ring finger as the index leads the hand home.
+      const cradle = phase(0.302, 0.385, 0.437, 0.554);
+      const extend = phase(0.403, 0.531, 0.583, 0.694);
+      const reach = phase(0.526, 0.609, 0.699, 0.794);
+      curl[2] += 0.105 * cradle - 0.313 * extend - 0.22 * free;
+      curl[3] -= 0.313 * reach + 0.24 * free;
+      shape[2] = 0.387 * cradle - 0.536 * extend + 0.198 * reach - 0.364 * free;
+      shape[3] = -0.341 * cradle + 0.381 * extend - 0.53 * reach + 0.062 * free;
+    }
+    if (piece?.userData.sideDraw) {
+      // The two free digits keep the exposed corner clear. The little
+      // finger unfolds ahead of the ring finger as the thumb slips off.
+      const catchEdge = phase(0.368, 0.461, 0.503, 0.587);
+      const follow = phase(0.478, 0.596, 0.644, 0.711);
+      const uncurl = phase(0.627, 0.725, 0.813, 0.921);
+      const release = phase(0.712, 0.785, 0.841, 0.967);
+      curl[2] -= 0.217 * catchEdge + 0.47 * release;
+      curl[3] -= 0.19 * follow + 0.52 * uncurl;
+      shape[2] =
+        0.32 * lift - 0.376 * catchEdge + 0.353 * follow - 0.62 * release;
+      shape[3] =
+        -0.181 * lift +
+        0.153 * catchEdge -
+        0.473 * follow -
+        0.661 * uncurl +
+        0.213 * release;
+      curl[1] -= 0.117 * uncurl;
+      curl[4] -= 0.146 * release;
     }
     const inspect = piece?.userData.inspect;
     const pivot = inspect ? phase(0.392, 0.507, 0.556, 0.659) : 0;
@@ -499,8 +546,6 @@ export class Fingers {
         )
         .multiplyScalar(ease);
     }
-    const a = this.position.array,
-      b = this.normal.array;
     // A pinch fixes points on the tile, not the direction of each
     // phalanx. Roll the last joints about the moving pad centres as
     // the thumb crosses the bevel and the middle finger takes weight.
@@ -549,64 +594,8 @@ export class Fingers {
       ((0.003 + 0.017 * curl[4] + 0.009 * pivot - 0.007 * roll + 0.005 * flex) *
         32767) /
       127;
-    for (let j = 0; j < this.finger.length; j++) {
-      const i = j * 3,
-        d = this.finger[j],
-        k = curl[d],
-        v = this.pads[d];
-      const weight = this.weight[j];
-      // Local tissue compresses under pressure, not at the knuckle.
-      const compression = (this.pressed[j] =
-        d < 2 || d === 4 ? ease * weight ** 3 : 0);
-      const extent = shape[d];
-      const bend = Math.abs(extent) * Math.min(1, weight * 2.4);
-      const flexPosition = extent > 0 ? this.fist : this.spread;
-      const flexNormal = extent > 0 ? this.fistNormal : this.spreadNormal;
-      for (let l = i; l < i + 3; l++) {
-        const x = this.open[l] + (this.closed[l] - this.open[l]) * k;
-        const n = this.straight[l] + (this.bent[l] - this.straight[l]) * k;
-        a[l] = x + (flexPosition[l] - x) * bend;
-        b[l] = T.MathUtils.clamp(n + (flexNormal[l] - n) * bend, -127, 127);
-      }
-      if (this.thenar[j] > 0.001) {
-        const tissue = oppose * this.thenar[j];
-        a[i] += b[i] * tissue;
-        a[i + 1] += b[i + 1] * tissue;
-        a[i + 2] += b[i + 2] * tissue;
-      }
-      const length = 32767 * weight * (1 - bend);
-      a[i] += length * v.x;
-      a[i + 1] += length * v.y;
-      a[i + 2] += length * v.z;
-      if (rolling && (d < 2 || d === 4) && weight > 0.069) {
-        const { pad, rotation } = this.knuckles[d];
-        const influence = T.MathUtils.smoothstep(weight, 0.069, 0.732);
-        const pt = this.joint
-          .fromArray(a, i)
-          .sub(pad)
-          .applyMatrix3(rotation)
-          .add(pad);
-        const normal = this.surface.fromArray(b, i).applyMatrix3(rotation);
-        a[i] += influence * (pt.x - a[i]);
-        a[i + 1] += influence * (pt.y - a[i + 1]);
-        a[i + 2] += influence * (pt.z - a[i + 2]);
-        b[i] = T.MathUtils.clamp(
-          b[i] + influence * (normal.x - b[i]),
-          -127,
-          127,
-        );
-        b[i + 1] = T.MathUtils.clamp(
-          b[i + 1] + influence * (normal.y - b[i + 1]),
-          -127,
-          127,
-        );
-        b[i + 2] = T.MathUtils.clamp(
-          b[i + 2] + influence * (normal.z - b[i + 2]),
-          -127,
-          127,
-        );
-      }
-    }
+    this.flexSkin(curl, shape, ease, oppose);
+    if (rolling) this.rollPads();
     if (piece && ease > 0)
       this.contact(
         ease,
@@ -630,6 +619,81 @@ export class Fingers {
       this.position.needsUpdate =
       this.normal.needsUpdate =
         true;
+  }
+
+  // Keep the full mesh pass identical on either side of first
+  // contact. Switching code paths inside this hot loop used to
+  // interrupt the first pinch while the browser re-optimised it.
+  private flexSkin(
+    curl: number[],
+    shape: number[],
+    ease: number,
+    oppose: number,
+  ) {
+    const a = this.position.array,
+      b = this.normal.array;
+    for (let j = 0; j < this.finger.length; j++) {
+      const i = j * 3,
+        d = this.finger[j],
+        k = curl[d],
+        v = this.pads[d];
+      const weight = this.weight[j];
+      // Local tissue compresses under pressure, not at the knuckle.
+      this.pressed[j] = ease * this.padWeight[j];
+      const extent = shape[d];
+      const bend = Math.abs(extent) * Math.min(1, weight * 2.4);
+      const flexPosition = extent > 0 ? this.fist : this.spread;
+      const flexNormal = extent > 0 ? this.fistNormal : this.spreadNormal;
+      for (let l = i; l < i + 3; l++) {
+        const x = this.open[l] + (this.closed[l] - this.open[l]) * k;
+        const n = this.straight[l] + (this.bent[l] - this.straight[l]) * k;
+        a[l] = x + (flexPosition[l] - x) * bend;
+        b[l] = T.MathUtils.clamp(n + (flexNormal[l] - n) * bend, -127, 127);
+      }
+      if (this.thenar[j] > 0.001) {
+        const tissue = oppose * this.thenar[j];
+        a[i] += b[i] * tissue;
+        a[i + 1] += b[i + 1] * tissue;
+        a[i + 2] += b[i + 2] * tissue;
+      }
+      const length = 32767 * weight * (1 - bend);
+      a[i] += length * v.x;
+      a[i + 1] += length * v.y;
+      a[i + 2] += length * v.z;
+    }
+  }
+
+  private rollPads() {
+    const a = this.position.array,
+      b = this.normal.array;
+    for (let h = 0; h < this.distal.length; h++) {
+      const j = this.distal[h],
+        i = j * 3,
+        d = this.finger[j],
+        weight = this.weight[j];
+      const { pad, rotation } = this.knuckles[d];
+      const influence = T.MathUtils.smoothstep(weight, 0.069, 0.732);
+      const pt = this.joint
+        .fromArray(a, i)
+        .sub(pad)
+        .applyMatrix3(rotation)
+        .add(pad);
+      const normal = this.surface.fromArray(b, i).applyMatrix3(rotation);
+      a[i] += influence * (pt.x - a[i]);
+      a[i + 1] += influence * (pt.y - a[i + 1]);
+      a[i + 2] += influence * (pt.z - a[i + 2]);
+      b[i] = T.MathUtils.clamp(b[i] + influence * (normal.x - b[i]), -127, 127);
+      b[i + 1] = T.MathUtils.clamp(
+        b[i + 1] + influence * (normal.y - b[i + 1]),
+        -127,
+        127,
+      );
+      b[i + 2] = T.MathUtils.clamp(
+        b[i + 2] + influence * (normal.z - b[i + 2]),
+        -127,
+        127,
+      );
+    }
   }
 
   private avoid = new Float32Array(5);
@@ -706,7 +770,8 @@ export class Fingers {
     gap.fill(0.19);
     this.load.fill(0);
     for (const p of this.push) p.set(0, 0, 0);
-    for (let j = 0; j < this.finger.length; j++) {
+    for (let h = 0; h < this.distal.length; h++) {
+      const j = this.distal[h];
       if (this.pressed[j] < 0.33) continue;
       const d = this.finger[j];
       point
@@ -731,8 +796,8 @@ export class Fingers {
         -shift * strength * T.MathUtils.smoothstep(strength, 0.55, 0.97),
       );
     }
-    for (let j = 0; j < this.finger.length; j++) {
-      if (this.weight[j] === 0) continue;
+    for (let h = 0; h < this.mobile.length; h++) {
+      const j = this.mobile[h];
       const d = this.finger[j],
         i = 3 * j;
       const push = this.push[d];

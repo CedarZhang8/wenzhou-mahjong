@@ -3,6 +3,67 @@ const vector = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const SIDES = 32,
   RINGS = 52;
 
+// Ribbing stays around the wrist while the fabric behind it catches
+// up. Drive the elastic response from the carpus, not the tile clock.
+// Integrate the same bounded spring across refresh rates and reset it
+// when the active hand changes or a suspended tab resumes.
+export class CuffMotion {
+  readonly state = new T.Vector4(0, 0, 0, 0);
+  private hand = -1;
+  private time = -1;
+  private previous = vector();
+  private delta = vector();
+  private velocity = new T.Vector4(0, 0, 0, 0);
+  private target = new T.Vector4(0, 0, 0, 0);
+  step(
+    time: number,
+    seat: number,
+    wrist: T.Vector3,
+    direction: T.Vector3,
+    roll: number,
+  ) {
+    const gap = time - this.time;
+    const { state, velocity, target } = this;
+    if (seat !== this.hand || gap < 0 || gap > 0.16) {
+      state.set(0, 0, 0, 0);
+      velocity.set(0, 0, 0, 0);
+    } else if (gap > 0) {
+      const speed = this.delta
+        .subVectors(wrist, this.previous)
+        .multiplyScalar(1 / gap);
+      const rate = speed.dot(direction);
+      const stretch = Math.tanh(rate / 18);
+      const falling = Math.tanh(speed.y / 13);
+      // Axial slip, pronation, compression and the trailing fold.
+      // Loose knit follows the turn more slowly than the woven shirts.
+      target.set(
+        0.114 * stretch,
+        -0.53 * roll,
+        0.52 * stretch - 0.48 * falling,
+        0.15 * falling,
+      );
+      const count = Math.ceil(180 * gap);
+      const dt = gap / count;
+      const omega = seat === 3 ? 16 : 21;
+      const damp = Math.exp(-1.21 * omega * dt);
+      for (let k = 0; k < count; k++) {
+        velocity
+          .addScaledVector(target, dt * omega * omega)
+          .addScaledVector(state, -dt * omega * omega)
+          .multiplyScalar(damp);
+        state.addScaledVector(velocity, dt);
+      }
+      state.x = T.MathUtils.clamp(state.x, -0.128, 0.128);
+      state.y = T.MathUtils.clamp(state.y, -0.46, 0.46);
+      state.z = T.MathUtils.clamp(state.z, -1, 1);
+      state.w = T.MathUtils.clamp(state.w, -0.176, 0.176);
+    }
+    this.previous.copy(wrist);
+    this.hand = seat;
+    this.time = time;
+  }
+}
+
 export class Sleeve {
   readonly geometry = new T.BufferGeometry();
   readonly shadow = new T.BufferGeometry();
@@ -95,6 +156,15 @@ export class Sleeve {
         0.5 * withdraw * (left + Math.sqrt(left * left + 0.08)),
       );
       elbow.addScaledVector(lateral, 0.496 * withdraw);
+      // The upper arm swings behind the rib cage as the hand passes
+      // the edge of the table. Keep enough length in the forearm for
+      // a rounded bend from the elbow to the wrist.
+      const clearRibs =
+        T.MathUtils.smoothstep(behind, 10.93, 13.76) *
+        T.MathUtils.smoothstep(wrist.y, -1.94, 1.35);
+      const extra = Math.max(0, shoulder.dot(away) + 0.734 - elbow.dot(away));
+      elbow.addScaledVector(away, Math.min(0.693, extra * 0.832) * clearRibs);
+      elbow.addScaledVector(lateral, -0.327 * clearRibs);
       // Raise the elbow to clear the wood when extending forward.
       // In every pose keep it below its own shoulder.
       // The forearm passes over a 1.14-high rack before the wrist

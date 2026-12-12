@@ -727,6 +727,27 @@ for (const scenario of ["claims", "win"] as const)
     }
   });
 
+test("development shadows keep the planted tile and elevated hand in either draw order", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const p = await page.evaluate(async () => {
+    const url = "/tests/light-fixture.ts";
+    const { measureShadows }: typeof import("./light-fixture") = await import(
+      url
+    );
+    return measureShadows();
+  });
+  expect(p.ground[0]).toBeGreaterThan(55);
+  expect(p.raised[2]).toBeGreaterThan(55);
+  expect(p.ground.slice(1)).toEqual([255, 0, 0]);
+  expect(p.raised.slice(0, 2)).toEqual([0, 0]);
+  expect(p.raised[3]).toEqual(255);
+  expect(p.both).toEqual([...p.ground.slice(0, 2), ...p.raised.slice(2)]);
+  expect(p.reverse).toEqual(p.both);
+  expect(p.empty).toEqual([0, 0, 0, 0]);
+});
+
 test("development scene: a dropped tile stays put through delayed acknowledgement and rolls back on rejection", async ({
   page,
 }) => {

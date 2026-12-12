@@ -37,9 +37,9 @@ export function hairAtNape(first: number, tri: number[], add: AddVertex) {
       8.613 +
       0.386 * short +
       0.107 * Math.cos(3.7 * a) -
-      (free ? 0.511 : 0.126) * seed(tag + 91);
+      (free ? 0.318 : 0.126) * seed(tag + 91);
     const arc = a + side * (1 - 0.877 * f) - wind * Math.cos(a);
-    const width = r + curl + (free ? 0.18 : 0.059) * lifted * t;
+    const width = r + curl + (free ? 0.126 : 0.059) * lifted * t;
     p.set(
       Math.cos(arc) * width,
       MathUtils.lerp(10.79, end, t),
@@ -60,7 +60,7 @@ export function hairAtNape(first: number, tri: number[], add: AddVertex) {
       }
     }
   first += (steps + 1) * (count + 1);
-  for (let i = 0; i < 132; i++) {
+  for (let i = 0; i < 82; i++) {
     const u = (i * 0.618033989) % 1;
     for (let k = 0; k <= steps; k++) {
       const t = k / steps;
@@ -116,15 +116,15 @@ export function hairAtNape(first: number, tri: number[], add: AddVertex) {
     }
     first += (points + 1) * rows;
   }
-  for (let i = 0; i < 47; i++) {
+  for (let i = 0; i < 21; i++) {
     const a = tau * seed(i + 231);
-    const lift = 0.039 + 0.106 * seed(i + 12) ** 3;
+    const lift = 0.021 + 0.065 * seed(i + 12) ** 3;
     const amount = 0.39 + 0.773 * seed(i + 197);
     for (let j = 0; j <= steps; j++) {
       const t = j / steps,
         k = a + amount * t;
       const arc = Math.sin(Math.PI * t);
-      const r = 0.886 + (0.081 + lift) * arc + 0.076 * Math.cos(k * 3 + 2);
+      const r = 0.87 + (0.058 + lift) * arc + 0.076 * Math.cos(k * 3 + 2);
       const behind =
         -1.737 - 0.172 * Math.cos(k + 0.36) + 0.39 * (seed(i + 54) - 0.5);
       for (const sign of [-1, 1]) {
@@ -132,7 +132,7 @@ export function hairAtNape(first: number, tri: number[], add: AddVertex) {
         p.set(
           0.079 + 0.946 * d * Math.cos(k),
           9.091 + 0.912 * d * Math.sin(k),
-          behind - 0.122 * arc,
+          behind - 0.079 * arc,
         );
         add(p, 8, 1.56 + seed(i + 73) * 0.36, (830 * k) / tau, 415 * t);
       }

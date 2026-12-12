@@ -391,10 +391,15 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
         // The source scan included a hard lock of hair under the
         // near ear. Tuck its base inside the neck, leaving the layered
         // geometry to describe the part of the bob below the ear.
-        const low = 1 - T.MathUtils.smoothstep(y, 8.385, 9.353);
-        const back = 1 - T.MathUtils.smoothstep(depthAt, 1.335, 1.835);
+        // The jaw slopes from the ear to the chin. Following that
+        // line keeps a horizontal ledge from forming over the neck.
+        const cheek = T.MathUtils.smoothstep(depthAt, 0.39, 1.72);
+        const angle = 8.97 - 0.683 * cheek;
+        const low = 1 - T.MathUtils.smoothstep(y, angle - 0.538, angle + 0.673);
+        const back = 1 - T.MathUtils.smoothstep(depthAt, 1.214, 1.923);
         const d = Math.hypot(p.x, depthAt - 0.32);
-        const shrink = low * back * Math.max(0, 1 - 0.539 / Math.max(0.03, d));
+        const root = 0.828 + 0.147 * cheek;
+        const shrink = low * back * Math.max(0, 1 - root / Math.max(0.03, d));
         p.x *= 1 - shrink;
         depthAt -= (depthAt - 0.32) * shrink;
       }
@@ -859,7 +864,7 @@ vec3 twist(vec4 q,vec3 p){
 uniform vec3 present,locks[7];
 uniform vec4 nape;
 uniform vec4 sight[3];
-uniform vec4 ribs[3],spine[3],section[48],support,relaxed[69];
+uniform vec4 ribs[3],spine[3],section[48],support,relaxed[69],wristCloth;
 varying vec3 bind;
 varying vec2 stress;
 uniform vec4 lean;
@@ -1413,7 +1418,11 @@ void main(){
         // Round the transition from the mandible to the soft throat
         // below the ear as she looks down.
         float underside=jaw*(1.-smoothstep(7.46,8.21,position.y));
-        p.y-=.118*underside*(1.-smoothstep(.84,1.84,position.z));
+        p.y-=.087*underside*(1.-smoothstep(.84,1.84,position.z));
+        float chin=smoothstep(1.58,2.19,position.z)*(1.-smoothstep(8.08,8.54,position.y));
+        p.y+=.045*chin;
+        p.x*=1.+.116*chin;
+        p.z-=.058*chin;
         N.y-=.184*underside;
         vec3 hinge=vec3(0.,8.92,.361);
         p=hinge+rotate(p-hinge,x,gap*jaw);
@@ -2077,6 +2086,20 @@ void main(){
     vec3 elbowAxis=normalize(cross(horizontal,radial));
     destination+=elbowAxis*pinch*.077*cos(gather);
     normal2=normalize(normal2-elbowAxis*pinch*.725*(cos(gather)-.64*cos(2.*gather+.69)));
+    // The forearm is already on its way back when the loose cloth
+    // catches up. Torquing the section carries the weave with it.
+    float hem=smoothstep(.42,.966,along);
+    float drag=(s>.5?1.:.64)*hem;
+    float twistAngle=wristCloth.y*drag;
+    destination=center.xyz+rotate(destination-center.xyz,elbowAxis,twistAngle);
+    normal2=rotate(normal2,elbowAxis,twistAngle);
+    float recoil=drag*(1.-.91*cuff);
+    float wave=along*45.+sheet.z*1.286+sheet.w*1.86-wristCloth.z*4.36;
+    destination+=elbowAxis*drag*wristCloth.x*(1.47-.88*cuff);
+    destination+=normal2*recoil*wristCloth.z*.107*sin(wave);
+    destination.y-=recoil*wristCloth.w;
+    normal2=normalize(normal2-elbowAxis*recoil*wristCloth.z*.39*cos(wave));
+    ripples+=.164*recoil*wristCloth.z*sin(wave);
     float blend=smoothstep(.035,.64-.45*along,lifting)*(.82+.18*pace);
     blend=mix(blend,smoothstep(.035,.235,lifting),smoothstep(.81,.965,along));
     if(s>.5){
@@ -2085,7 +2108,7 @@ void main(){
       vec3 axis=normalize(cross(horizontal,radial));
       float bias=.123*sheet.z-.093*sheet.w+.046*sheet.z*sheet.w;
       float pull=.26*lean.w+.74*pace;
-      float crease=(along-.891)*55.+sheet.z*1.94+sheet.w*1.44-2.91*pull;
+      float crease=(along-.891)*55.+sheet.z*1.94+sheet.w*1.44-2.91*pull-1.92*wristCloth.z;
       float ridge=sin(crease)+.36*sin(2.37*crease);
       float zone=smoothstep(.683,.852,along)*(1.-smoothstep(.91,.979,along));
       float lip=smoothstep(.945,.981,along)*(1.-smoothstep(.982,1.,along));
@@ -2484,7 +2507,7 @@ void main(){
     // strip, using a shared tissue normal prevents a highlight at the cut.
     float ear=smoothstep(.32,1.03,bind.x);
     float throat=smoothstep(6.45,7.32,bind.y)*(1.-smoothstep(8.53,9.102,bind.y));
-    float near=1.-smoothstep(1.16,1.86,bind.z);
+    float near=1.-smoothstep(.954,1.92,bind.z);
     float bridge=throat*near;
     float forward=clamp(1.3*(bind.z-.035),0.,1.);
     vec4 tissue=cervical(bind,stress);
@@ -2520,7 +2543,15 @@ void main(){
     base*=.93+.128*tissue.x-.172*tendon-.19*tissue.z;
     base*=(1.-.43*chin-.16*underEar)*(.71+.37*collar);
     base*=1.+.115*sin(7.3*bind.y+3.63*theta+.638*stress.y)*down;
-    rgb=mix(rgb,base,bridge);
+    // Let the cheek shade into the same tissue as the throat.
+    // The unlit side of the hair scan ended just under the ear.
+    float edgeRoll=smoothstep(.22,1.16,bind.z)*(1.-smoothstep(1.22,1.84,bind.z));
+    float soft=smoothstep(7.41,8.05,bind.y)*(1.-smoothstep(8.44,8.84,bind.y))*edgeRoll;
+    vec3 tissueTone=vec3(.13,.077,.053)*(.96+.063*coarse+.06*(freckles-.5));
+    base=mix(base,tissueTone,.691*soft);
+    float lowCheek=smoothstep(.31,.82,bind.z)*(1.-smoothstep(1.45,2.15,bind.z))*
+        (1.-smoothstep(8.17,8.91,bind.y));
+    rgb=mix(rgb,mix(base,tissueTone,.286*lowCheek),max(bridge,lowCheek*.777));
     N=normalize(mix(N,muscle,bridge*.921));
   }
   if(s<.5&&((part>.5&&part<1.5)||(part>5.5&&part<6.5))){
@@ -2742,6 +2773,7 @@ export function makeGuests(scene: T.Scene, loaded: () => void) {
     attention: { value: rig.attention },
     expressions: { value: null as T.Texture | null },
     section: { value: rig.sleeve },
+    wristCloth: { value: rig.cuff.state },
     palmColor: { value: null as T.Texture | null },
     elbows: { value: null as T.Texture | null },
     expression: { value: rig.expression },

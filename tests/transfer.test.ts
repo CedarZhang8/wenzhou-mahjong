@@ -281,9 +281,10 @@ test("the opening dice land on the committed sides from every seat", () => {
     }
 });
 
-import { Sleeve } from "../client/sleeve.js";
+import { CuffMotion, Sleeve } from "../client/sleeve.js";
 import { Posture } from "../client/posture.js";
-import { Vector4 } from "three";
+import { Vector4, MathUtils } from "three";
+import { positionHand } from "../client/grasp.js";
 
 test("a reaching sleeve ends at a shoulder inside the corresponding jacket", () => {
   const rig = new Posture(),
@@ -338,6 +339,159 @@ test("a folded arm stays by the chest while the wrist leaves the lap", () => {
     }
   }
   sleeve.geometry.dispose();
+});
+
+test("a wrist moves outside the upper arm during pickup and the return to the lap", () => {
+  const v = (x = 0, y = 0, z = 0) => new Vector3(x, y, z);
+  const up = v(0, 1),
+    hand = new Object3D(),
+    wrist = v(),
+    cloth = new Sleeve();
+  const point = (x: Vector4) => v(x.x, x.y, x.z);
+  for (const [side, draw, source, destination, from, to] of [
+    [1, false, [-8.62, 0.57, 7.52], [-4.4, 0.24, 0.83], -Math.PI / 2, -1.26],
+    [
+      3,
+      false,
+      [8.62, 0.57, 7.52],
+      [4.78, 0.24, 1.29],
+      (-3 * Math.PI) / 2,
+      -1.29,
+    ],
+    [2, false, [7.52, 0.57, -8.62], [-0.5, 0.24, -3.9], -Math.PI, -0.63],
+    [
+      3,
+      true,
+      [7.27, 0.24, 5.588],
+      [8.62, 0.57, 7.52],
+      (-3 * Math.PI) / 2,
+      (-3 * Math.PI) / 2,
+    ],
+    [
+      2,
+      true,
+      [7.18, 0.72, 4.71],
+      [7.52, 0.57, -8.62],
+      (-3 * Math.PI) / 2,
+      -Math.PI,
+    ],
+  ] as const) {
+    const pose = new Posture();
+    let frames = 0;
+    const hold = (
+      pivot: Vector3,
+      side: number,
+      yaw: number,
+      _curl: number,
+      tilt: number,
+      roll: number,
+      mirror: number,
+      active: number,
+      piece: Object3D,
+      _force: number,
+      t: number,
+    ) => {
+      positionHand(hand, pivot, side, yaw, tilt, roll, mirror);
+      hand.updateMatrix();
+      const angle = -Math.PI * 0.5 * side;
+      wrist.set(0.052, -0.029, 0.45).applyMatrix4(hand.matrix);
+      const local = wrist.clone().applyAxisAngle(up, -angle);
+      const lean = new Vector4(
+        side,
+        mirror,
+        active,
+        MathUtils.smoothstep(12 - local.z, 2, 14),
+      );
+      pose.update(1.2 + t * 1.4, lean, piece.position);
+      if (active <= 0.46) return;
+      const through = v(0, 0, 1).applyQuaternion(hand.quaternion);
+      const pole = v(mirror * 0.529, -1, 0.645).applyAxisAngle(up, angle);
+      cloth.fit(
+        wrist,
+        through,
+        pose.shoulder(lean),
+        pole,
+        active,
+        side,
+        pose.sleeve,
+        true,
+      );
+      // Three vectors per cross section. Sample from the shoulder seam
+      // through the biceps, then compare the cuff axis near the hand.
+      for (let j = 9; j <= 21; j += 3) {
+        assert.ok(
+          point(pose.sleeve[j]).distanceTo(wrist) > 1.87,
+          "wrist inside sleeve on seat " + side + " at " + t,
+        );
+      }
+      assert.ok(
+        point(pose.sleeve[39]).sub(wrist).angleTo(through) < 1.15,
+        "folded cuff on seat " + side + " at " + t,
+      );
+      frames++;
+    };
+    const action = new Movements({ hide() {}, hold } as any);
+    const duration = action.enqueue(
+      {
+        side,
+        draw,
+        target: "tile",
+        from: v(...source),
+        to: v(...destination),
+        startYaw: from,
+        endYaw: to,
+        startTilt: draw ? Math.PI / 2 : 0,
+        endTilt: draw ? 0 : -Math.PI / 2,
+      },
+      0,
+    );
+    for (let i = 0; i < 100; i++) action.advance((duration * i) / 100);
+    assert.ok(frames > 74);
+  }
+  cloth.geometry.dispose();
+  cloth.shadow.dispose();
+});
+
+test("the cuff follows a wrist turn with inertia and resets at seat and clock changes", () => {
+  const sample = (fps: number) => {
+    const cuff = new CuffMotion(),
+      wrist = new Vector3(),
+      through = new Vector3(0, 0, 1);
+    const frames: number[][] = [];
+    for (let i = 0; i <= 2 * fps; i++) {
+      const t = i / fps;
+      const s = Math.sin(Math.min(0.5, t) * Math.PI);
+      wrist.set(4, 1.37 * s, 8 - 3 * s);
+      cuff.step(t, 3, wrist, through, 0.48 * s);
+      const state = cuff.state.toArray();
+      assert.ok(state.every(Number.isFinite));
+      assert.ok(Math.abs(state[0]) <= 0.128 && Math.abs(state[1]) <= 0.46);
+      cuff.step(t, 3, wrist, through, 0.48 * s);
+      assert.deepEqual(cuff.state.toArray(), state);
+      if (i % (fps / 4) === 0) frames.push(state);
+    }
+    assert.ok(frames[1][0] < -0.04 && frames[1][1] < -0.03);
+    assert.ok(frames[1][1] > -0.53 * 0.48 * Math.sin(Math.PI / 4));
+    assert.ok(
+      Math.abs(cuff.state.y + 0.53 * 0.48) < 0.001 &&
+        Math.abs(cuff.state.x) < 0.001,
+    );
+    cuff.step(2.01, 2, wrist, through, 0.2);
+    assert.deepEqual(cuff.state.toArray(), [0, 0, 0, 0]);
+    cuff.step(2.05, 2, wrist, through, 0.19);
+    assert.ok(cuff.state.y < 0);
+    cuff.step(2.55, 2, wrist, through, 0.19);
+    assert.deepEqual(cuff.state.toArray(), [0, 0, 0, 0]);
+    return frames;
+  };
+  const a = sample(24),
+    b = sample(60),
+    c = sample(120);
+  for (const [i, frame] of a.entries())
+    for (const k of [0, 1, 2, 3]) {
+      assert.ok(Math.abs(frame[k] - c[i][k]) < 0.05);
+      assert.ok(Math.abs(b[i][k] - c[i][k]) < 0.02);
+    }
 });
 
 test("sleeve shadows reuse the visible positions without displacing a joint", () => {

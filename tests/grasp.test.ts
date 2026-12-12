@@ -11,6 +11,8 @@ import {
   Raycaster,
   Vector3,
 } from "three";
+import { wallPlacement } from "../client/placement.js";
+import { NEAR_RACK } from "../shared/hand-row.js";
 import { frameTable } from "../client/camera.js";
 import { Fingers, positionHand } from "../client/grasp.js";
 import { Movements } from "../client/movements.js";
@@ -100,6 +102,22 @@ test("fingertips keep contact throughout a turn without crossing the shell", () 
       (-3 * Math.PI) / 2,
       -1.29,
     ],
+    [
+      3,
+      true,
+      [7.18, 0.24, 4.71],
+      [8.62, 0.57, 7.52],
+      -Math.PI * 1.5,
+      -Math.PI * 1.5,
+    ],
+    [
+      1,
+      true,
+      [-7.18, 0.72, 4.71],
+      [-8.62, 0.57, 7.52],
+      -Math.PI * 0.5,
+      -Math.PI * 0.5,
+    ],
     [0, true, [7.18, 0.24, 4.71], [7.52, 0.58, 8.62], (-3 * Math.PI) / 2, 0],
   ] as const) {
     const action = new Movements({ hide() {}, hold } as any);
@@ -125,7 +143,7 @@ test("fingertips keep contact throughout a turn without crossing the shell", () 
       for (const t of [0.765, 0.789, 0.812, 0.825, 0.838, 0.843])
         action.advance(duration * t);
   }
-  assert.equal(checked, 58);
+  assert.equal(checked, 84);
   for (const side of [0, 2]) {
     const angles = thumbFlexion.get(side)!;
     assert.ok(
@@ -133,6 +151,89 @@ test("fingertips keep contact throughout a turn without crossing the shell", () 
       "fixed thumb on seat " + side,
     );
   }
+});
+
+test("a lower tile can be lifted past the upright rack and the adjacent stack", () => {
+  const data = readFileSync(
+    new URL("../client/art/grasp.bin", import.meta.url),
+  );
+  const fingers = new Fingers(
+    data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+  );
+  const hand = new Object3D(),
+    point = new Vector3();
+  const right = -1.5 * Math.PI;
+  const wall = wallPlacement(101);
+  const next = [102, 103].map((index) => {
+    const neighbor = wallPlacement(index);
+    const tile = new Object3D();
+    tile.position.set(neighbor.z, index % 2 ? 0.24 : 0.72, -neighbor.x);
+    tile.rotation.set(Math.PI / 2, right - neighbor.angle, 0, "YXZ");
+    tile.updateMatrix();
+    return tile.matrix.clone().invert();
+  });
+  const { position } = fingers.geometry.attributes;
+  let samples = 0,
+    worst = Infinity;
+  const hold = (
+    pivot: Vector3,
+    side: number,
+    yaw: number,
+    curl: number,
+    tilt: number,
+    roll: number,
+    mirror: number,
+    active: number,
+    piece: Object3D,
+    force: number,
+    t: number,
+  ) => {
+    positionHand(hand, pivot, side, yaw, tilt, roll, mirror);
+    fingers.curl(curl, hand, piece, force, t);
+    hand.updateMatrix();
+    const local = new Vector3();
+    for (let i = 0; i < position.count; i++) {
+      point.fromBufferAttribute(position, i).applyMatrix4(hand.matrix);
+      // Use the whole occupied strip, including the slot jitter and
+      // the width of a turned edge. No tile faces are needed here.
+      const rack = Math.max(
+        Math.abs(point.x - NEAR_RACK) - 0.427,
+        point.y - 1.14,
+      );
+      worst = Math.min(worst, point.y, rack);
+      if (point.y > 1.03 || point.z > 5.23) continue;
+      for (const box of next) {
+        local.copy(point).applyMatrix4(box);
+        const gap =
+          Math.hypot(
+            Math.max(0, Math.abs(local.x) - 0.362),
+            Math.max(0, Math.abs(local.y) - 0.512),
+            Math.max(0, Math.abs(local.z) - 0.182),
+          ) - 0.058;
+        worst = Math.min(worst, gap);
+      }
+    }
+    samples++;
+  };
+  const m = new Movements({ hide() {}, hold } as any);
+  const duration = m.enqueue(
+    {
+      side: 3,
+      draw: true,
+      target: "new",
+      from: new Vector3(wall.z, 0.24, -wall.x),
+      to: new Vector3(NEAR_RACK, 0.57, 7.52),
+      startYaw: right - wall.angle,
+      endYaw: right,
+      startTilt: Math.PI / 2,
+      endTilt: 0,
+    },
+    0,
+  );
+  for (let i = 0; i < 65; i++) m.advance(duration * (0.215 + i * 0.0045));
+  assert.equal(samples, 65);
+  assert.ok(worst > 0, "finger touched an obstacle by " + -worst);
+  fingers.geometry.dispose();
 });
 
 test("the thumb lifts clear of the preceding upright tile during left- and right-hand draws", () => {
@@ -256,8 +357,8 @@ test("a player can see their new tile during the wrist turn from either side of 
         if (ray.intersectObject(palm).length === 0) visible++;
       }
     assert.ok(
-      visible >= 7,
-      "the palm covers more than two of nine face samples",
+      visible >= 8,
+      "the palm covers more than one of nine face samples",
     );
   };
   for (const [x, z, angle] of [

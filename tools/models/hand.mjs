@@ -176,6 +176,23 @@ function relax(positions, normals, holding = false) {
     }
     for (let i = 0; i < posed.length; i++) posed[i].copy(smooth[i]);
   }
+  if (!holding) {
+    // The first metacarpal sits under a continuous pad of tissue.
+    // Round its dorsal corner and retain fullness in the adjacent web.
+    // Work on welded positions before computing the new normals so
+    // both sides of a seam and every in-between shape still coincide.
+    for (let i = 0; i < posed.length; i++) {
+      const p = base[i];
+      const mound = Math.exp(
+        -(((p.y + 0.054) / 0.142) ** 2) - ((p.x - 0.327) / 0.145) ** 2,
+      );
+      const web = Math.exp(
+        -(((p.y - 0.123) / 0.108) ** 2) - ((p.x - 0.199) / 0.105) ** 2,
+      );
+      const skin = blend(-0.14, 0.075, p.z) * blend(0.015, 0.165, p.x);
+      posed[i].x += (0.046 * mound - 0.026 * web) * skin;
+    }
+  }
   const vectors = base.map(() => vec());
   const u = vec(),
     v = vec();

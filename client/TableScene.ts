@@ -10,7 +10,13 @@ import { Optics } from "./optics";
 import { frameTable } from "./camera";
 import { makeTable } from "./table-model";
 import type { Snapshot, Pose } from "../shared/protocol";
-import { grain, wallPlacement, concealedRack, rackTilt } from "./placement";
+import {
+  grain,
+  wallPlacement,
+  concealedRack,
+  rackTilt,
+  rackOffset,
+} from "./placement";
 // The renderer only sees a seat's physical state. A read-only replay
 // does not need room credentials, scores, wall faces or game options.
 export type TablePosition = Pick<
@@ -272,16 +278,7 @@ export class TableScene {
     const at = new THREE.Vector3(item.x, item.y, item.z);
     let yaw = -item.angle;
     let tilt = item.flat ? (item.hidden ? Math.PI / 2 : -Math.PI / 2) : 0;
-    if (item.type === "other") {
-      const shift = this.rotate(
-        (patina - 0.5) * 0.022,
-        jitter * 0.149,
-        item.angle,
-      );
-      at.x += shift.x;
-      at.z += shift.z;
-      yaw += jitter * 0.104;
-    } else if (item.type === "hand") {
+    if (item.type === "hand") {
       tilt = rackTilt(this.pitch, patina - 0.5);
       at.x += 0.043 * (patina - 0.5);
       at.z += jitter * 0.079;
@@ -469,17 +466,19 @@ export class TableScene {
         );
         for (let i = 0; i < full; i++) {
           if (short && i === pick) continue;
+          const id = `other-${player.id}-${i === pick ? "loose" : i}`;
+          const offset = rackOffset(id, player.seat, i);
           const p = this.rotate(
-            slots[i],
-            NEAR_RACK,
+            slots[i] + offset.x,
+            NEAR_RACK + offset.z,
             (player.seat * Math.PI) / 2,
           );
           const q = this.toLocal(p.x, p.z);
           next.push({
-            id: `other-${player.id}-${i === pick ? "loose" : i}`,
+            id,
             type: "other",
             ...q,
-            angle: ((player.seat - this.seat()) * Math.PI) / 2,
+            angle: ((player.seat - this.seat()) * Math.PI) / 2 - offset.turn,
             y: 0.57,
             flat: false,
             hidden: true,
@@ -1066,7 +1065,7 @@ export class TableScene {
       this.reduced.matches,
       this.actor.target,
     );
-    this.actor.fitSleeve(posture);
+    this.actor.fitSleeve(posture, now * 0.001);
     this.optics.render(
       this.renderer,
       this.scene,

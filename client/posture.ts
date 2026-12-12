@@ -1,6 +1,7 @@
 import { MathUtils, Vector3, Vector4 } from "three";
 
 import { Drape } from "./drape";
+import { CuffMotion } from "./sleeve";
 import { HairMotion } from "./hair";
 import { Tea } from "./teacup";
 import { SupportArm } from "./support-arm";
@@ -26,6 +27,7 @@ export class Posture {
   readonly cloth = new Drape();
   readonly support = new Vector4();
   readonly palm = new Vector3();
+  readonly cuff = new CuffMotion();
   readonly sleeve = Array.from({ length: 48 }, () => new Vector4());
   readonly attention = [new Vector4(), new Vector4(), new Vector4()];
   readonly expression = [new Vector4(), new Vector4(), new Vector4()];
