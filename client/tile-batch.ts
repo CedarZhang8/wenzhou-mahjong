@@ -298,6 +298,10 @@ void main(){
   total+=max(.0,tile.y)*vec3(.046,.032,.011);
   gl_FragColor=photograph(total,w);
   if(tile.y<-.5)gl_FragColor.a=movingFocus(w);
+  if(tile.y>1.5) {
+    float edge=max(abs(p.x)-.42,abs(p.y)-.57);
+    gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(1.,.72,.19),smoothstep(-.089,-.051,edge));
+  }
 }`;
 export class TileBatch {
   private face = new T.InstancedBufferAttribute(
@@ -381,7 +385,7 @@ export class TileBatch {
   begin() {
     this.count = this.staticCount;
   }
-  add(node: T.Object3D, lit = false) {
+  add(node: T.Object3D, lit: boolean | "winner" = false) {
     const i = this.count++;
     node.updateMatrixWorld();
     // Compare at upload precision. A camera-only change does not dirty
@@ -397,7 +401,13 @@ export class TileBatch {
       }
     }
     const kind = slots.get(node.userData.kind) ?? -1;
-    const light = node.userData.travel ? -1 : lit ? 1 : 0;
+    const light = node.userData.travel
+      ? -1
+      : lit === "winner"
+        ? 2
+        : lit
+          ? 1
+          : 0;
     const patina = Math.fround(node.userData.patina ?? 0.5);
     const before = Math.fround(node.userData.before ?? patina);
     const blend = Math.fround(node.userData.transition ?? 1);

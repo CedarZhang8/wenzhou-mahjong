@@ -929,3 +929,307 @@ input:focus {
 .energy-option[aria-checked="true"] i::before {
   justify-self: end;
 }
+
+/* The active camera and rack remain mounted for settlement. The two panels
+   share a split, while the physical table always keeps its square footprint. */
+.showdown {
+  --split: clamp(41vw, calc(100vw - 100dvh + 54px), 47vw);
+  --edge: clamp(25px, 3.8dvh, 39px);
+  --side: min(
+    calc(100vw - var(--split) - 2 * var(--edge)),
+    calc(100dvh - var(--bar) - var(--foot) - 2 * var(--edge))
+  );
+  background: radial-gradient(ellipse at 75% 50%, #1c4235, #061e1b 72%);
+}
+.showdown::before {
+  display: none;
+}
+.showdown .table-canvas,
+.result-compass {
+  width: var(--side);
+  height: var(--side);
+  top: 50%;
+  left: calc(50% + var(--split) / 2);
+  transform: translate(-50%, -50%);
+}
+.showdown .table-canvas {
+  overflow: hidden;
+  border-radius: 4%;
+  box-shadow: 0 9px 36px #0006;
+}
+.showdown .table-canvas canvas {
+  cursor: default !important;
+}
+.result-compass {
+  position: absolute;
+  pointer-events: none;
+}
+.result-seat {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #f3e8cd;
+  font: 600 clamp(12px, 1.7dvh, 18px)/1 var(--serif);
+  height: var(--edge);
+  white-space: nowrap;
+}
+.result-seat span {
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.result-seat b {
+  font: inherit;
+  color: #ecc77d;
+}
+.result-seat.side-0,
+.result-seat.side-2 {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.result-seat.side-0 {
+  top: 100%;
+  color: #ffdc92;
+}
+.result-seat.side-0 b,
+.shown-name b {
+  background: #a33523;
+  color: #ffefcc;
+  line-height: 1.35;
+  padding: 0 0.2em;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px #ffcb7e8f;
+}
+.result-seat.side-2 {
+  bottom: 100%;
+}
+.result-seat.side-1,
+.result-seat.side-3 {
+  writing-mode: vertical-rl;
+  height: auto;
+  width: var(--edge);
+  top: 50%;
+  transform: translateY(-50%);
+}
+.result-seat.side-1 {
+  right: 100%;
+}
+.result-seat.side-3 {
+  left: 100%;
+}
+.result-seat:is(.side-1, .side-3) span {
+  max-height: calc(var(--side) * 0.68);
+}
+.showdown .score-sheet {
+  inset: 0 auto 0 0;
+  transform: none;
+  width: var(--split);
+  max-height: none;
+  padding: clamp(12px, 2.7dvh, 32px) clamp(14px, 2.2vw, 42px);
+  border: none;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  background: linear-gradient(125deg, #11362e, #07241f 50%, #051c19);
+  box-shadow: 8px 0 28px #0002;
+  overscroll-behavior: contain;
+}
+.win-header {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 1.4vw, 24px);
+}
+.win-header > div {
+  flex: 1;
+  min-width: 0;
+}
+.win-header h2 {
+  display: flex;
+  text-align: left;
+  gap: 0.38em;
+  margin: 0 0 3px;
+  white-space: nowrap;
+  font: 600 clamp(20px, 2vw, 34px)/1.25 var(--serif);
+  color: #ffe2a5;
+}
+.win-header h2 span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.win-header p {
+  color: #d1dbc2;
+  font-size: clamp(13px, 1.05vw, 17px);
+  overflow-wrap: anywhere;
+}
+.win-header p b {
+  color: #ffe2ab;
+  margin-right: 0.85em;
+}
+.win-header > strong {
+  font: 600 clamp(32px, 3.2vw, 56px)/1 var(--serif);
+  color: #ffde95;
+}
+.win-header > strong small {
+  font-size: 0.47em;
+  color: inherit;
+}
+.win-header img,
+.shown-tiles img {
+  display: block;
+  object-fit: contain;
+  aspect-ratio: 3/4;
+  background: linear-gradient(138deg, #fffdf0, #eddfc4);
+  box-shadow:
+    inset 0 0 0 1px #fff9,
+    0 2px #b8a17b,
+    0 4px 4px #0006;
+  border-radius: 12%;
+  padding: 2px;
+}
+.win-header img {
+  width: clamp(40px, 5.6dvh, 70px);
+  outline: 1px solid #f5cc76;
+  outline-offset: 3px;
+}
+.showdown .score-sheet table {
+  margin: clamp(12px, 2.1dvh, 26px) 0;
+  font-variant-numeric: tabular-nums;
+  table-layout: fixed;
+}
+.showdown .score-sheet :is(th, td) {
+  padding: clamp(5px, 1.02dvh, 13px) 5px;
+}
+.showdown .score-sheet th:first-child {
+  width: 30%;
+  padding-left: 8px;
+}
+.showdown .score-sheet thead {
+  color: #c2cbb4;
+}
+.score-winner {
+  background: #eeb55513;
+  color: #ffdc91;
+}
+.score-winner th {
+  box-shadow: inset 3px 0 #ebbd6e;
+}
+.shown-hands {
+  container-type: inline-size;
+}
+.shown-row {
+  padding-bottom: clamp(9px, 1.45dvh, 21px);
+}
+.shown-name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: clamp(12px, 1vw, 17px);
+  margin-bottom: 5px;
+  color: #e7e7ce;
+}
+.shown-name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.shown-name span {
+  white-space: nowrap;
+  font-size: 0.88em;
+  color: #acd2af;
+}
+.shown-name b {
+  font-weight: 500;
+  font-size: 0.9em;
+}
+.won .shown-name {
+  color: #ffda90;
+}
+.shown-tiles,
+.shown-meld {
+  display: flex;
+  align-items: center;
+  gap: 0.06em;
+}
+.shown-tiles img {
+  width: 0.92em;
+  min-width: 0;
+  padding: 0.045em;
+}
+.shown-tiles .winning-tile {
+  margin-left: 0.27em;
+  outline: 2px solid #ffca5c;
+  outline-offset: 1px;
+  box-shadow:
+    0 0 13px #ffbb3688,
+    0 2px #ac7526;
+  background: #fff3c6;
+}
+.shown-meld {
+  position: relative;
+  margin-left: 0.24em;
+}
+.shown-meld img {
+  background: #e4f0dd;
+  box-shadow: 0 2px #9eb496;
+}
+.shown-meld small {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  color: #b1d4bf;
+  white-space: nowrap;
+}
+.showdown .score-sheet details {
+  margin: 4px 0 8px;
+  color: #dbcba5;
+}
+.showdown .score-sheet summary {
+  padding: 6px 0;
+  color: var(--gold);
+}
+.showdown .score-sheet details p {
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+@media (max-height: 680px), (max-width: 950px) {
+  .showdown .score-sheet {
+    padding: 12px 14px;
+  }
+  .showdown .score-sheet table {
+    font-size: 13px;
+    margin: 10px 0;
+  }
+  .showdown .score-sheet :is(th, td) {
+    padding: 4px 2px;
+  }
+  .shown-name {
+    margin-bottom: 3px;
+  }
+  .shown-row {
+    padding-bottom: 9px;
+  }
+  .result-seat {
+    font-size: 12px;
+  }
+}
+@media (max-height: 550px) {
+  .showdown {
+    --edge: 20px;
+  }
+  .win-header h2 {
+    font-size: 18px;
+  }
+  .win-header > strong {
+    font-size: 28px;
+  }
+  .win-header > img {
+    width: 32px;
+  }
+  .win-header p {
+    font-size: 12px;
+  }
+  .bottom-actions .replay-push span {
+    display: inline;
+  }
+}

@@ -7,6 +7,7 @@ import { approachVector } from "./transfer";
 import { Hands } from "./hands";
 import gripURL from "./art/grasp.bin?url";
 import { Optics } from "./optics";
+import type { Showdown } from "./showdown";
 import { frameTable } from "./camera";
 import { makeTable } from "./table-model";
 import type { Snapshot, Pose } from "../shared/protocol";
@@ -33,6 +34,8 @@ export type TablePosition = Pick<
   | "dice"
   | "cut"
 > & {
+  reveal?: Showdown;
+  replay?: number;
   players: Pick<Snapshot["players"][number], "id" | "seat" | "handCount">[];
   game?: Pick<
     NonNullable<Snapshot["game"]>,
@@ -51,6 +54,7 @@ type Item = {
   hidden?: boolean;
   owner?: string;
   scale?: number;
+  tipDelay?: number;
 };
 type Drag = {
   id: string;
@@ -104,6 +108,7 @@ export class TableScene {
   private frame = 0;
   private animateUntil = 0;
   private lastRender = 0;
+  private revealAt = 0;
   private invalidate = (duration = 350) => {
     if (this.disposed || document.hidden) return;
     this.animateUntil = Math.max(
@@ -209,6 +214,7 @@ export class TableScene {
   };
   private seat() {
     return (
+      this.snapshot?.reveal?.winner ??
       this.snapshot?.players.find((p) => p.id === this.snapshot?.myId)?.seat ??
       0
     );
@@ -247,7 +253,26 @@ export class TableScene {
     this.renderer.setDrawingBufferSize(w, h, scale);
     this.renderer.domElement.style.width = w + "px";
     this.renderer.domElement.style.height = h + "px";
-    frameTable(this.camera, w, h, this.pitch, this.zoom, this.yaw);
+    this.frameCamera(w, h);
+  }
+  private frameCamera(w: number, h: number) {
+    if (!w || !h) return;
+    if (!this.snapshot?.reveal) {
+      frameTable(this.camera, w, h, this.pitch, this.zoom, this.yaw);
+      return;
+    }
+    // Square-on view from above the winner. Keep the entire rail in frame,
+    // without changing the player's own saved camera or another seat's view.
+    const c = this.camera;
+    c.clearViewOffset();
+    c.aspect = w / h;
+    c.position.set(0, 72, 0);
+    c.rotation.set(-Math.PI / 2, 0, 0);
+    c.fov = THREE.MathUtils.radToDeg(
+      2 * Math.atan((10.15 / 72) * Math.max(1, h / w)),
+    );
+    c.updateProjectionMatrix();
+    c.updateMatrixWorld();
   }
   setEconomy(on: boolean) {
     if (this.economy === on) return;
@@ -260,14 +285,7 @@ export class TableScene {
     this.cancelAll();
     this.pitch = Math.max(25, Math.min(80, pitch));
     this.zoom = Math.max(75, Math.min(100, zoom));
-    frameTable(
-      this.camera,
-      this.host.clientWidth,
-      this.host.clientHeight,
-      this.pitch,
-      this.zoom,
-      this.yaw,
-    );
+    this.frameCamera(this.host.clientWidth, this.host.clientHeight);
     this.invalidate(0);
   }
   // Match the first and last animated transforms to the actual visible
@@ -334,12 +352,26 @@ export class TableScene {
       this.movements.clear();
     }
     this.snapshot = snapshot;
+    const reveal = snapshot?.reveal;
+    if (previous?.reveal !== reveal || previous?.replay !== snapshot?.replay) {
+      this.cancelAll();
+      this.lastDiscard = null;
+      this.revealAt = performance.now();
+      this.renderer.domElement.setAttribute(
+        "aria-label",
+        reveal ? "胡牌后各家亮牌俯视图" : "可拖动的三维麻将桌",
+      );
+      this.resize();
+      if (reveal) this.invalidate(1750);
+    }
     // Timer ticks and connection status updates don't change any physical tile.
     const key3d = snapshot
       ? JSON.stringify([
           snapshot.roomId,
           snapshot.roundId,
           snapshot.phase,
+          snapshot.reveal?.roundId,
+          snapshot.replay,
           this.seat(),
           snapshot.players.map((p) => [p.seat, p.handCount]),
           snapshot.wallPositions,
@@ -364,6 +396,7 @@ export class TableScene {
     if (this.reduced.matches || restoring || snapshot?.phase !== "playing")
       this.movements.clear();
     const seated = (side: number) =>
+      !reveal &&
       !!snapshot?.players.some((p) => p.seat === (side + this.seat()) % 4);
     if (snapshot && snapshot.players.length > 1) this.loadPlayers?.();
     this.optics.setSeats(seated(1), seated(2), seated(3));
@@ -398,8 +431,9 @@ export class TableScene {
       });
     }
     if (snapshot) {
-      for (const t of snapshot.hand)
-        next.push({ ...t, type: "hand", y: 0.57, z: NEAR_RACK, flat: false });
+      if (!reveal)
+        for (const t of snapshot.hand)
+          next.push({ ...t, type: "hand", y: 0.57, z: NEAR_RACK, flat: false });
       for (const t of snapshot.publicTiles) {
         const p = this.toLocal(t.x, t.z);
         next.push({
@@ -448,6 +482,32 @@ export class TableScene {
         groupIndices.set(meld.seat, group + 1);
       }
       for (const player of snapshot.players) {
+        if (reveal) {
+          const winner = player.seat === reveal.winner;
+          const angle = ((player.seat - reveal.winner) * Math.PI) / 2;
+          const slots = rowFor(player.seat).hand;
+          reveal.hands[player.seat].forEach((tile, i) => {
+            const winning = tile.id === reveal.tile.id;
+            // Reserve a visible gap before the winning tile, inside the
+            // original rack span, even with exposed melds on its right.
+            const x =
+              slots[i] -
+              (winner && !winning
+                ? (0.19 * i) / Math.max(1, slots.length - 2)
+                : 0);
+            const pos = this.rotate(x, 8.54, angle);
+            next.push({
+              ...tile,
+              ...pos,
+              angle,
+              type: "hand",
+              flat: true,
+              y: 0.24,
+              tipDelay: (winner ? 160 : 915) + i * 9,
+            });
+          });
+          continue;
+        }
         if (player.id === snapshot.myId) continue;
         // Only the public count drives a hidden rack. Draw against the
         // outside end, so the row never opens a gap by itself.
@@ -963,8 +1023,34 @@ export class TableScene {
     this.drags.forEach((d) => {
       if (d.moved) dragging.set(d.id, d);
     });
+    const reveal = this.snapshot?.reveal;
     for (const [id, mesh] of this.meshes) {
       const item = this.items.get(id)!;
+      if (item.tipDelay !== undefined) {
+        const t = this.reduced.matches
+          ? 1
+          : THREE.MathUtils.clamp(
+              (now - this.revealAt - item.tipDelay) / 585,
+              0,
+              1,
+            );
+        // Tip toward the felt. Speed up as gravity takes over and use
+        // the support radius of the rounded tile to keep its toe grounded.
+        const fall = Math.min(1, t / 0.84);
+        const turn = fall * fall * (1.65 - 0.65 * fall);
+        const tilt =
+          (-Math.PI / 2) * turn +
+          (t > 0.84 ? 0.044 * Math.sin(((t - 0.84) * Math.PI) / 0.16) : 0);
+        const lift = 0.058 + 0.512 * Math.cos(tilt) - 0.182 * Math.sin(tilt);
+        const shift = 0.28 * (1 - turn);
+        mesh.position.set(
+          item.x - Math.sin(item.angle) * shift,
+          lift,
+          item.z + Math.cos(item.angle) * shift,
+        );
+        mesh.rotation.set(tilt, -item.angle, 0, "YXZ");
+        continue;
+      }
       const drop = this.drops.get(id);
       if (drop) {
         mesh.position.set(drop.x, 0.24, drop.z);
@@ -1041,16 +1127,19 @@ export class TableScene {
           dragging.has(id) || id === this.selected || this.flights.has(id)
             ? mesh
             : this.movements.rackPose(id, mesh),
-          id === this.drawn ||
-            id === this.selected ||
-            (this.lastDiscard?.id === id && now - this.lastDiscard.at < 900),
+          id === reveal?.tile.id
+            ? "winner"
+            : id === this.drawn ||
+                id === this.selected ||
+                (this.lastDiscard?.id === id &&
+                  now - this.lastDiscard.at < 900),
         );
     this.movements.submit(this.factory);
     const updated = this.factory.flush();
     const dealerSide =
       ((this.snapshot?.game?.dealer ?? 0) - this.seat() + 4) % 4;
     this.dice.frame(
-      this.reduced.matches || this.snapshot?.publicTiles.length
+      this.reduced.matches || reveal || this.snapshot?.publicTiles.length
         ? null
         : this.snapshot?.dice,
       dealerSide,
@@ -1085,6 +1174,7 @@ export class TableScene {
     }
     const canvas = this.renderer.domElement;
     if (
+      (!reveal || this.reduced.matches || now - this.revealAt >= 1700) &&
       !this.flights.size &&
       !this.movements.busy &&
       canvas.getAttribute("aria-busy") !== "false"

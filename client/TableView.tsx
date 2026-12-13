@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { TableScene, type SceneCommand } from "./TableScene";
+import type { Showdown } from "./showdown";
 import type { Snapshot } from "../shared/protocol";
 export default function TableView({
   snapshot,
+  reveal,
+  replay,
   active,
   send,
   selected,
@@ -13,6 +16,8 @@ export default function TableView({
   economy,
 }: {
   snapshot: Snapshot | null;
+  reveal: Showdown | null;
+  replay: number;
   active: boolean;
   send: SceneCommand;
   selected: string | null;
@@ -44,8 +49,10 @@ export default function TableView({
   useEffect(() => scene.current?.setEconomy(economy), [economy]);
   useEffect(() => scene.current?.setActive(active), [active]);
   useEffect(() => {
-    scene.current?.update(snapshot);
-  }, [snapshot]);
+    scene.current?.update(
+      snapshot && reveal ? { ...snapshot, reveal, replay } : snapshot,
+    );
+  }, [snapshot, reveal, replay]);
   useEffect(() => scene.current?.setSelection(selected), [selected]);
   useEffect(() => scene.current?.setView(pitch, zoom, yaw), [pitch, zoom, yaw]);
   return (

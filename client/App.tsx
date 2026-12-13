@@ -4,6 +4,7 @@ import {
   GameStatus,
 } from "./components/GameControls";
 import { useEffect, useState, lazy, Suspense } from "react";
+import type { Showdown } from "./showdown";
 import { useRoom } from "./useRoom";
 import { Seat } from "./components/Seat";
 import { Lobby } from "./components/Lobby";
@@ -21,6 +22,31 @@ const AuditPanel = lazy(() => import("./components/AuditPanel"));
 export default function App() {
   const room = useRoom();
   const s = room.snapshot;
+  const [result, setResult] = useState<Showdown | null>(null);
+  const [replay, setReplay] = useState(0);
+  const won =
+    s?.phase === "exhausted" &&
+    s.audit?.status === "won" &&
+    s.game?.settlement?.winner != null;
+  const reveal = won && result?.roundId === s.roundId ? result : null;
+  useEffect(() => {
+    if (!won) {
+      setResult(null);
+      return;
+    }
+    if (reveal) return;
+    let valid = true;
+    // Load the replay engine only after settlement. Keep the original score
+    // sheet usable if an older archive or an interrupted download fails.
+    void import("./showdown")
+      .then(({ showdown }) => {
+        if (valid) setResult(showdown(s));
+      })
+      .catch(() => {});
+    return () => {
+      valid = false;
+    };
+  }, [s, won, reveal]);
   useEffect(() => {
     // Overlap the server handshake with downloading the table. Match
     // ImageLoader's CORS mode so each image is transferred only once.
@@ -94,6 +120,7 @@ export default function App() {
     setImmersive(false);
   }, [s?.roundId, s?.roomId]);
   useEffect(() => {
+    if (s?.phase !== "playing") setSelected(null);
     if (s?.phase !== "playing" || s.game?.phase === "response") {
       setTray(false);
       setViewOpen(false);
@@ -256,14 +283,16 @@ export default function App() {
       )}
       <div
         onPointerDown={viewOpen ? () => setViewOpen(false) : undefined}
-        className={`table-stage ${s ? "has-room" : ""}`}
+        className={`table-stage ${s ? "has-room" : ""}${reveal ? " showdown" : ""}`}
       >
         {s && (
           <>
             <Suspense fallback={<div className="loading-table">正在铺桌…</div>}>
               <TableView
                 snapshot={s}
-                active={canAct}
+                reveal={reveal}
+                replay={replay}
+                active={canAct && s.phase === "playing"}
                 send={room.send}
                 selected={selected}
                 onSelect={setSelected}
@@ -273,7 +302,7 @@ export default function App() {
                 economy={economy}
               />
             </Suspense>
-            {immersive && (
+            {immersive && s.phase === "playing" && (
               <button
                 className="show-interface"
                 aria-label="显示操作栏"
@@ -283,15 +312,19 @@ export default function App() {
                 <Icon name="view" size={21} />
               </button>
             )}
-            <div className="opponents">
-              {[1, 2, 3].map((relative) => {
-                const seat = ((me?.seat ?? 0) + relative) % 4;
-                return seat < s.capacity ? (
-                  <Seat key={seat} s={s} seat={seat} relative={relative} />
-                ) : null;
-              })}
-            </div>
-            <ActionFeed s={s} />
+            {!reveal && (
+              <>
+                <div className="opponents">
+                  {[1, 2, 3].map((relative) => {
+                    const seat = ((me?.seat ?? 0) + relative) % 4;
+                    return seat < s.capacity ? (
+                      <Seat key={seat} s={s} seat={seat} relative={relative} />
+                    ) : null;
+                  })}
+                </div>
+                <ActionFeed s={s} />
+              </>
+            )}
             {s.phase !== "playing" && !s.game?.settlement && (
               <section className="table-prompt" aria-live="polite">
                 <div className="prompt-title">
@@ -345,7 +378,13 @@ export default function App() {
               </section>
             )}
             {s.game?.settlement && (
-              <GameControls s={s} enabled={false} send={room.send} />
+              <GameControls
+                key={s.roundId}
+                s={s}
+                reveal={reveal}
+                enabled={false}
+                send={room.send}
+              />
             )}
             {(room.status === "reconnecting" ||
               room.status === "connecting" ||
@@ -428,17 +467,27 @@ export default function App() {
                 <span>手牌</span>
               </button>
             )}
-            <button
-              aria-label="视角"
-              aria-expanded={viewOpen}
-              onClick={() => {
-                setViewOpen(!viewOpen);
-                setTray(false);
-              }}
-            >
-              <Icon name="view" />
-              <span>视角</span>
-            </button>
+            {reveal ? (
+              <button
+                className="replay-push"
+                aria-label="重播推牌"
+                onClick={() => setReplay((n) => n + 1)}
+              >
+                <Icon name="rotate" /> <span>重播推牌</span>
+              </button>
+            ) : (
+              <button
+                aria-label="视角"
+                aria-expanded={viewOpen}
+                onClick={() => {
+                  setViewOpen(!viewOpen);
+                  setTray(false);
+                }}
+              >
+                <Icon name="view" />
+                <span>视角</span>
+              </button>
+            )}
             <button aria-label="牌墙校验" onClick={() => setAudit(true)}>
               <Icon name="shield" />
               <span>校验</span>

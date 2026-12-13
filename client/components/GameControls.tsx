@@ -1,12 +1,16 @@
+import type { Showdown } from "../showdown";
+import { RevealedHands, SeatLabels, WinHeader } from "./RevealedHands";
 import type { Snapshot } from "../../shared/protocol";
 import { tileAsset, tileName } from "../tile-names";
 export function GameControls({
   s,
   enabled,
+  reveal,
   send,
 }: {
   s: Snapshot;
   enabled: boolean;
+  reveal?: Showdown | null;
   send: (c: Record<string, unknown>) => void;
 }) {
   const g = s.game;
@@ -56,16 +60,22 @@ export function GameControls({
       )}
       {g.settlement && (
         <section className="score-sheet" aria-label="本局结算">
-          <h2>
-            {g.settlement.winner === null
-              ? "流局"
-              : `${s.players.find((p) => p.seat === g.settlement!.winner)?.name} 胡牌`}
-          </h2>
-          <p>
-            {g.win
-              ? `${g.win.multiplier} 倍 · ${g.win.patterns.join(" / ")}`
-              : "余牌 8 张 · 本局不计胡分、杠分"}
-          </p>
+          {reveal ? (
+            <WinHeader s={s} result={reveal} />
+          ) : (
+            <>
+              <h2>
+                {g.settlement.winner === null
+                  ? "流局"
+                  : `${s.players.find((p) => p.seat === g.settlement!.winner)?.name} 胡牌`}
+              </h2>
+              <p>
+                {g.win
+                  ? `${g.win.multiplier} 倍 · ${g.win.patterns.join(" / ")}`
+                  : "余牌 8 张 · 本局不计胡分、杠分"}
+              </p>
+            </>
+          )}
           <table>
             <thead>
               <tr>
@@ -79,7 +89,10 @@ export function GameControls({
             </thead>
             <tbody>
               {g.settlement.rows.map((r) => (
-                <tr key={r.seat}>
+                <tr
+                  key={r.seat}
+                  className={r.seat === reveal?.winner ? "score-winner" : ""}
+                >
                   <th>{s.players.find((p) => p.seat === r.seat)?.name}</th>
                   {[r.win, r.wild, r.kong, r.total, g.totals[r.seat]].map(
                     (v, i) => (
@@ -96,6 +109,7 @@ export function GameControls({
               ))}
             </tbody>
           </table>
+          {reveal && <RevealedHands s={s} result={reveal} />}
           <details>
             <summary>逐笔明细</summary>
             {g.settlement.transfers.map((t, i) => (
@@ -109,6 +123,7 @@ export function GameControls({
           <small>最高 4 倍不叠加；单吊、全球神、双财神归位暂不额外加番。</small>
         </section>
       )}
+      {reveal && <SeatLabels s={s} result={reveal} />}
     </>
   );
 }

@@ -644,6 +644,20 @@ for (const scenario of ["claims", "win"] as const)
         for (const p of pages)
           await expect(p.getByLabel("本局结算")).toBeVisible();
         await expect(pages[0].getByLabel("本局结算")).toContainText("硬八对");
+        for (const p of pages) {
+          await expect(
+            p.getByLabel("各家亮牌", { exact: true }).locator("img"),
+          ).toHaveCount(49);
+          await expect(p.locator(".winning-tile")).toHaveAttribute(
+            "alt",
+            "北风",
+          );
+          await expect(p.locator(".win-header")).toContainText("自摸");
+          await expect(p.getByLabel("胡牌后各家亮牌俯视图")).toHaveAttribute(
+            "aria-busy",
+            "false",
+          );
+        }
         expect(states[0].game!.totals.reduce((a, b) => a + b, 0)).toBe(0);
         await pages[0]
           .getByRole("button", { name: "校验本局", exact: true })
@@ -659,6 +673,41 @@ for (const scenario of ["claims", "win"] as const)
           "false",
         );
         await pages[0].screenshot({ path: "artifacts/settlement.png" });
+        await pages[0].getByRole("button", { name: "重播推牌" }).click();
+        if (process.env.RESULT_SHOTS) {
+          await pages[0].waitForTimeout(775);
+          await pages[0].screenshot({ path: "artifacts/tip.png" });
+        }
+        await expect(pages[0].locator("canvas")).toHaveAttribute(
+          "aria-busy",
+          "false",
+        );
+        await pages[1].setViewportSize({ width: 1024, height: 768 });
+        await expect(
+          pages[1].getByLabel("各家亮牌", { exact: true }),
+        ).toBeVisible();
+        if (process.env.RESULT_SHOTS)
+          await pages[1].screenshot({ path: "artifacts/result-ipad.png" });
+        await pages[1].getByText("逐笔明细").click();
+        await expect(pages[1].locator(".score-sheet details")).toHaveAttribute(
+          "open",
+          "",
+        );
+        await pages[0].getByRole("button", { name: "准备下一局" }).click();
+        await expect(
+          pages[2].getByLabel("各家亮牌", { exact: true }),
+        ).toContainText("已准备");
+        await Promise.all(
+          pages
+            .slice(1)
+            .map((p) => p.getByRole("button", { name: "准备下一局" }).click()),
+        );
+        for (const p of pages) {
+          await expect(p.getByLabel("各家亮牌", { exact: true })).toHaveCount(
+            0,
+          );
+          await expect(p.getByTestId("commitment-status")).toBeVisible();
+        }
       } else {
         const beforeCanvas = await pages[2].locator("canvas").boundingBox();
         await pages[0]
@@ -965,4 +1014,81 @@ test("table preview plays without joining or replacing a saved game", async ({
   await page.evaluate(() => localStorage.removeItem("oujian.session.v1"));
   await page.getByRole("link", { name: "去玩" }).click();
   await expect(page.getByLabel("你的称呼")).toBeVisible();
+});
+
+test("rules UI: restored four-player win shows all seats and the robbed tile", async ({
+  browser,
+}) => {
+  const { fixture } = await import("./browser-fixture");
+  const f = await fixture("rob");
+  const context = await browser.newContext({
+    viewport: { width: 1180, height: 820 },
+    deviceScaleFactor,
+    hasTouch: true,
+    reducedMotion: "reduce",
+  });
+  const p = await context.newPage();
+  const errors: string[] = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("console", (msg) => {
+    if (
+      ["error", "warning"].includes(msg.type()) &&
+      !/GPU stall|automatic fallback to software WebGL/i.test(msg.text())
+    )
+      errors.push(msg.text());
+  });
+  try {
+    await p.addInitScript(
+      ({ code, token }) =>
+        localStorage.setItem(
+          "oujian.session.v1",
+          JSON.stringify({ code, token, name: "测试" }),
+        ),
+      { code: f.code, token: f.tokens[0] },
+    );
+    await p.goto(f.url);
+    await expect(p).toHaveTitle("瓯间 · 温州麻将");
+    await expect(p).toHaveURL(f.url + "/?room=" + f.code);
+    await expect(p.locator(".win-header")).toContainText("抢杠胡");
+    await expect(p.locator(".shown-row")).toHaveCount(4);
+    await expect(p.locator(".shown-tiles img")).toHaveCount(65);
+    await expect(p.locator(".winning-tile")).toHaveAttribute("alt", "三条");
+    await expect(
+      p.getByRole("group", { name: "碰", exact: true }).locator("img"),
+    ).toHaveCount(3);
+    await expect(p.getByLabel("胡牌后各家亮牌俯视图")).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    await expect(p.locator("vite-error-overlay")).toHaveCount(0);
+    for (const [w, h] of [
+      [1180, 820],
+      [1440, 900],
+      [844, 390],
+    ]) {
+      await p.setViewportSize({ width: w, height: h });
+      const left = (await p.getByLabel("本局结算").boundingBox())!;
+      const right = (await p.locator("canvas").boundingBox())!;
+      expect(left.x + left.width).toBeLessThanOrEqual(right.x + 1);
+      expect(right.x + right.width).toBeLessThanOrEqual(w + 1);
+      expect(right.y + right.height).toBeLessThanOrEqual(h);
+      expect(
+        await p
+          .locator(".shown-tiles")
+          .evaluateAll((rows) =>
+            rows.every((el) => el.scrollWidth <= el.clientWidth + 1),
+          ),
+      ).toBe(true);
+      if (process.env.RESULT_SHOTS)
+        await p.screenshot({ path: "artifacts/four-" + w + ".png" });
+    }
+    await p.getByText("逐笔明细").tap();
+    await expect(p.locator(".score-sheet details")).toHaveAttribute("open", "");
+    await p.reload();
+    await expect(p.locator(".shown-tiles img")).toHaveCount(65);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+    await f.close();
+  }
 });
