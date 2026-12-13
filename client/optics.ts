@@ -59,12 +59,45 @@ void main(){
     floorCol*=(.23+.77*smoothstep(.64,2.37,shoe))*(.46+.54*smoothstep(.51,12.9,shoe));
   }
   vec3 color=mix(floorCol,room,smoothstep(-18.,-13.4,wall.y));
-  gl_FragColor=vec4(pow(max(color,vec3(.0001)),vec3(.4545)),defocus(o+min(floorT,wallT)*r));
+  gl_FragColor=vec4(pow(max(color,vec3(.0001)),vec3(.4545)),lensDepth(o+min(floorT,wallT)*r));
 }`;
 
-const lensVS = `varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}`;
-const lensFS = `
+const depthCode = `
 uniform sampler2D exposure;
+varying vec2 lens;
+float unpackDepth(float a){
+  return a>.73?max(.0,(a-.747)/.37):a;
+}`;
+
+// All four vertices sample the same point. Use the visible surface (even
+// a tilted tile or sleeve), independent of pitch, zoom and pixel ratio.
+const lensVS =
+  depthCode +
+  `
+uniform vec2 focusUV[4];
+varying vec2 v;
+void main(){
+  v=uv;
+  float rack=-(viewMatrix*vec4(0.,.64,8.62,1.)).z;
+  float home=4.5/max(2.,rack+.81);
+  vec2 target=vec2(0.);
+  ivec2 size=textureSize(exposure,0);
+  for(int i=0;i<4;i++){
+    vec2 at=focusUV[i];
+    vec2 sampleFocus=vec2(home,0.);
+    if(at.x>=0.){
+      ivec2 pixel=clamp(ivec2(at*vec2(size)),ivec2(0),size-1);
+      float depth=unpackDepth(texelFetch(exposure,pixel,0).a);
+      if(depth>.015) sampleFocus=vec2(depth,1.);
+    }
+    target+=sampleFocus*(.4-.1*float(i));
+  }
+  lens=vec2(1./target.x,target.y);
+  gl_Position=vec4(position.xy,0.,1.);
+}`;
+const lensFS =
+  depthCode +
+  `
 uniform vec2 px;
 uniform vec4 swipe;
 uniform float exposureTime;
@@ -76,15 +109,18 @@ float grain(vec2 p){
   p3+=dot(p3,p3.yxz+33.33+noiseSeed);
   return fract((p3.x+p3.y)*p3.z);
 }
-float blurRadius(float encoded){
-   return encoded>.73?max(.0,(encoded-.747)/.37):encoded;
-}
 void main(){
  vec2 c=v-.5;
  float d2=dot(c,c);
  vec4 center=texture2D(exposure,v);
- float coc=blurRadius(center.a);
- vec2 radius=(.32+3.21*coc)*px;
+ float depth=unpackDepth(center.a);
+ float ratio=depth*lens.x;
+ // Keep the old near-rack tolerance at rest. When aiming, let objects
+ // closer than the subject soften just as visibly as the background.
+ float nearBlur=min(mix(.31,.72,lens.y),max(0.,ratio-mix(1.06,1.02,lens.y))*1.17);
+ float spread=max(nearBlur,1.-ratio-.02*lens.y);
+ float coc=min(mix(.66,.76,lens.y),spread*1.08);
+ vec2 radius=(mix(.37,.0,lens.y)+3.21*coc)*px;
  // The centre stays at native sampling density. Distant objects lose
  // contrast gradually, without a halo on the sharp edge of a printed tile.
  vec3 col=center.rgb*3.;
@@ -95,7 +131,7 @@ void main(){
   float phi=(economy?1.570796:.785398)*float(i);
   vec2 dir=vec2(cos(phi),sin(phi));
   vec4 sampleColor=texture2D(exposure,v+radius*dir);
-  float w=1.-smoothstep(.0,.35,abs(blurRadius(sampleColor.a)-coc))*.80;
+  float w=1.-smoothstep(.0,.35,abs(unpackDepth(sampleColor.a)-depth)*lens.x)*.80;
   col+=sampleColor.rgb*w;
   weight+=w;
  }
@@ -144,6 +180,10 @@ export class Optics {
   private readonly standardSamples: number;
   private room: T.Mesh<T.PlaneGeometry, T.ShaderMaterial>;
   private output: T.Mesh<T.PlaneGeometry, T.ShaderMaterial>;
+  private readonly pointer = new T.Vector2(-1, -1);
+  private readonly focusUV = Array.from({ length: 4 }, () =>
+    this.pointer.clone(),
+  );
   private width = 0;
   private height = 0;
   private readonly path = new HandShutter();
@@ -203,6 +243,7 @@ export class Optics {
       new T.ShaderMaterial({
         uniforms: {
           exposure: { value: this.buffer.texture },
+          focusUV: { value: this.focusUV },
           px: { value: new T.Vector2(1, 1) },
           noiseSeed: { value: 0 },
           swipe: { value: new T.Vector4() },
@@ -278,6 +319,24 @@ export class Optics {
     this.shadowsInvalid = true;
     this.prevAt = 0;
   }
+  focusAt(x = -1, y = -1) {
+    if (this.pointer.x === x && this.pointer.y === y) return false;
+    this.pointer.set(x, y);
+    return true;
+  }
+  present(
+    renderer: T.WebGLRenderer,
+    camera: T.PerspectiveCamera,
+    immediate: boolean,
+  ) {
+    // A short weighted history eases depth changes across tile edges.
+    // Once settled there is no animation timer or persistent render loop.
+    const points = this.focusUV;
+    for (let i = points.length - 1; i >= 0; i--)
+      points[i].copy(immediate || i === 0 ? this.pointer : points[i - 1]);
+    renderer.render(this.output, camera);
+    return points.some((p) => !p.equals(this.pointer));
+  }
   render(
     renderer: T.WebGLRenderer,
     scene: T.Scene,
@@ -309,7 +368,6 @@ export class Optics {
     actor.prepare(renderer, camera);
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
-    renderer.render(this.output, camera);
   }
   dispose() {
     for (const t of this.textures) t.dispose();

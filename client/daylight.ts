@@ -99,19 +99,16 @@ export class Daylight {
   }
 }
 
-// All opaque surfaces use the same thin-lens approximation. A marker in
-// the upper quarter of the alpha range identifies objects moving in exposure.
+// Store inverse camera depth, not a fixed blur radius. The lens can then
+// refocus a finished exposure without redrawing the room or reading pixels
+// back to the CPU. The upper quarter of alpha still marks moving objects.
 export const focus = `
-float defocus(vec3 p){
-  float depth=max(1.,-(viewMatrix*vec4(p,1.)).z);
-  float rack=-(viewMatrix*vec4(0.,.64,8.62,1.)).z;
-  float focal=max(2.,rack+.81);
-  float foreground=min(.31,max(0.,focal/depth-1.06)*1.17);
-  float spread=max(foreground,1.-focal/depth);
-  return .015+min(.66,spread*1.08);
+float lensDepth(vec3 p){
+  float depth=-(viewMatrix*vec4(p,1.)).z;
+  return min(.68,4.5/max(depth,1.));
 }
 float movingFocus(vec3 p){
-  return .747+.37*defocus(p);
+  return .747+.37*lensDepth(p);
 }`;
 
 export const lighting =
@@ -196,11 +193,10 @@ vec3 lacquer(vec3 w,vec3 n,vec3 v,float roughness,float ao,float shadow){
  return reflection(w,n,v,roughness)*fresnel*(.28+.72*shadow)*sqrt(ao);
 }
 // Sensor response with a soft roll-off in the bright window reflections.
-// Alpha stores the circle of confusion, in CSS pixels divided by four.
 vec4 photograph(vec3 linear,vec3 pos){
  vec3 x=max(vec3(.0005),linear*vec3(1.08,1.02,.93));
  x=mix(x,x/(x+.21),smoothstep(vec3(.55),vec3(1.18),x));
  vec3 rgb=pow(x,vec3(.4545));
- return vec4(rgb,defocus(pos));
+ return vec4(rgb,lensDepth(pos));
 }
 `;

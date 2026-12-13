@@ -2864,7 +2864,7 @@ void main(){
   rgb+=vec3(.018,.020,.024)*side*light*(.17+.83*day)*(part>7.5?.179:1.);
   float weave=fract(51.982*fract(dot(floor(cloth*vec2(6100.,3800.)),vec2(.0671,.0058))));
   rgb*=.947+.106*weave;
-  gl_FragColor=vec4(pow(max(rgb,vec3(.00015)),vec3(.4545)),(part==2.&&card.z>.62)||((part==3.||part>=10.)&&stress.y>.5)?movingFocus(world):defocus(world));
+  gl_FragColor=vec4(pow(max(rgb,vec3(.00015)),vec3(.4545)),(part==2.&&card.z>.62)||((part==3.||part>=10.)&&stress.y>.5)?movingFocus(world):lensDepth(world));
 }`;
 
 export function makeGuests(scene: T.Scene, loaded: () => void) {

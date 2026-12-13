@@ -106,10 +106,12 @@ export class TableScene {
   private ray = new THREE.Raycaster();
   private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.48);
   private frame = 0;
+  private focusOnly = false;
   private animateUntil = 0;
   private lastRender = 0;
   private revealAt = 0;
   private invalidate = (duration = 350) => {
+    this.focusOnly = false;
     if (this.disposed || document.hidden) return;
     this.animateUntil = Math.max(
       this.animateUntil,
@@ -189,6 +191,8 @@ export class TableScene {
     canvas.style.touchAction = "none";
     canvas.addEventListener("pointerdown", this.down);
     canvas.addEventListener("pointermove", this.move);
+    canvas.addEventListener("pointerleave", this.homeFocus);
+    canvas.addEventListener("pointercancel", this.homeFocus);
     canvas.addEventListener("pointerup", this.up);
     canvas.addEventListener("pointercancel", this.cancel);
     canvas.addEventListener("lostpointercapture", this.cancel);
@@ -777,7 +781,27 @@ export class TableScene {
     );
     return this.ray.ray.intersectPlane(this.plane, new THREE.Vector3());
   }
+  // A mouse hovering over a still table only needs the lens pass. Any
+  // pending scene change (including a drag) takes priority over this path.
+  private requestFocusFrame() {
+    if (this.frame || document.hidden || this.disposed) return;
+    this.focusOnly = true;
+    this.frame = requestAnimationFrame(this.animate);
+  }
+  private homeFocus = () => {
+    if (this.optics.focusAt()) this.requestFocusFrame();
+  };
+  private aim(e: PointerEvent) {
+    if (e.pointerType !== "mouse" || this.snapshot?.phase !== "playing")
+      return this.homeFocus();
+    const box = this.renderer.domElement.getBoundingClientRect();
+    const x = (e.clientX - box.left) / box.width;
+    const y = 1 - (e.clientY - box.top) / box.height;
+    if (!(x >= 0 && x < 1 && y > 0 && y <= 1)) return this.homeFocus();
+    if (this.optics.focusAt(x, y)) this.requestFocusFrame();
+  }
   private down = (e: PointerEvent) => {
+    this.aim(e);
     if (!this.active || e.button !== 0 || this.snapshot?.phase !== "playing")
       return;
     this.project(e);
@@ -825,6 +849,7 @@ export class TableScene {
     e.preventDefault();
   };
   private move = (e: PointerEvent, releasing = false) => {
+    this.aim(e);
     const drag = this.drags.get(e.pointerId);
     if (!drag) return;
     if (
@@ -960,6 +985,7 @@ export class TableScene {
     this.renderer.domElement.style.cursor = "grab";
   };
   private cancelAll = () => {
+    this.homeFocus();
     if (
       this.drags.size ||
       this.reorders.size ||
@@ -1003,6 +1029,11 @@ export class TableScene {
       finalFrame = now >= this.animateUntil;
     if (this.software && !this.frameAvailable(now)) {
       this.frame = requestAnimationFrame(this.animate);
+      return;
+    }
+    if (this.focusOnly) {
+      this.focusOnly = false;
+      this.present(now);
       return;
     }
     // Cap passive animation, never the input, the network or the final pose.
@@ -1164,14 +1195,6 @@ export class TableScene {
       this.actor.side >= 0 || this.dice.mesh.visible,
       this.actor,
     );
-    if (this.software) {
-      const gl = this.renderer.getContext();
-      if ("fenceSync" in gl && !gl.isContextLost()) {
-        this.pending = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-        this.pendingSince = now;
-        gl.flush();
-      }
-    }
     const canvas = this.renderer.domElement;
     if (
       (!reveal || this.reduced.matches || now - this.revealAt >= 1700) &&
@@ -1185,7 +1208,27 @@ export class TableScene {
       (!finalFrame || this.flights.size > 0 || this.movements.busy)
     )
       this.frame = requestAnimationFrame(this.animate);
+    this.present(now);
   };
+  private present(now: number) {
+    const moving = this.optics.present(
+      this.renderer,
+      this.camera,
+      this.reduced.matches ||
+        this.software ||
+        !!this.drags.size ||
+        !!this.snapshot?.reveal,
+    );
+    if (moving) this.requestFocusFrame();
+    if (this.software) {
+      const gl = this.renderer.getContext();
+      if ("fenceSync" in gl && !gl.isContextLost()) {
+        this.pending = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        this.pendingSince = now;
+        gl.flush();
+      }
+    }
+  }
   dispose() {
     this.disposed = true;
     this.models.abort();
@@ -1198,6 +1241,8 @@ export class TableScene {
     const c = this.renderer.domElement;
     c.removeEventListener("pointerdown", this.down);
     c.removeEventListener("pointermove", this.move);
+    c.removeEventListener("pointerleave", this.homeFocus);
+    c.removeEventListener("pointercancel", this.homeFocus);
     c.removeEventListener("pointerup", this.up);
     c.removeEventListener("pointercancel", this.cancel);
     c.removeEventListener("lostpointercapture", this.cancel);

@@ -953,6 +953,35 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
       }),
     ).toBe(true);
   }
+  // A stationary table should re-use its exposure during hover, stop after
+  // the focus transition, and ignore a finger moving without a drag.
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  await page.evaluate(() => {
+    const w = window as any,
+      optics = w.testScene.optics;
+    w.passes = { render: 0, present: 0 };
+    for (const key of ["render", "present"]) {
+      const original = optics[key].bind(optics);
+      optics[key] = (...args: unknown[]) => {
+        w.passes[key]++;
+        return original(...args);
+      };
+    }
+  });
+  await page.locator("canvas").last().dispatchEvent("pointermove", {
+    pointerType: "touch",
+    clientX: from.x,
+    clientY: from.y,
+  });
+  expect(await page.evaluate(() => (window as any).testScene.frame)).toBe(0);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 4);
+  await page.waitForFunction(() => {
+    const w = window as any;
+    return w.passes.present > 0 && !w.testScene.frame;
+  });
+  const passes = await page.evaluate(() => (window as any).passes);
+  expect(passes.render).toBe(0);
+  expect(passes.present).toBeLessThanOrEqual(4);
   await page.evaluate(() => (window as any).testScene.dispose());
 });
 
@@ -983,6 +1012,41 @@ test("lobby observes reduced motion without downloading or playing the film", as
     .poll(() => video.evaluate((v) => (v as HTMLVideoElement).paused))
     .toBe(true);
 });
+
+// Compare the same printed details on the last frame of the near-table
+// replay. Higher squared neighbour contrast means a sharper tile face.
+async function focusDetail(page: Page, x: number, y: number, shot: string) {
+  await page.mouse.move(x, y);
+  await page.evaluate(async () => {
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+  });
+  const png = await page.screenshot({
+    path: `artifacts/focus-${shot}.png`,
+    scale: "css",
+  });
+  return page.evaluate(
+    async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      function detail(top: number) {
+        ctx.drawImage(img, 520, top, 240, 52, 0, 0, 240, 52);
+        const { data, width, height } = ctx.getImageData(0, 0, 240, 52);
+        let sum = 0;
+        // Green channel, excluding the boundary between scan lines.
+        for (let row = 0; row < height; row++)
+          for (let col = 1; col < width; col++) {
+            const i = (row * width + col) * 4 + 1;
+            sum += (data[i] - data[i - 4]) ** 2;
+          }
+        return sum / ((width - 1) * height);
+      }
+      return { near: detail(545), far: detail(170) };
+    },
+    "data:image/png;base64," + png.toString("base64"),
+  );
+}
 
 test("table preview plays without joining or replacing a saved game", async ({
   page,
@@ -1028,6 +1092,13 @@ test("table preview plays without joining or replacing a saved game", async ({
     timeout: 50000,
   });
   await page.screenshot({ path: "artifacts/preview-near.png" });
+  const near = await focusDetail(page, 646, 573, "hand");
+  const far = await focusDetail(page, 617, 180, "far");
+  const home = await focusDetail(page, 646, 695, "home");
+  console.log("Tile contrast", { near, far, home });
+  expect(near.near).toBeGreaterThan(far.near * 1.15);
+  expect(far.far).toBeGreaterThan(near.far * 1.15);
+  expect(home.near).toBeGreaterThan(far.near * 1.15);
   await replay.click();
   await expect(replay).toHaveAttribute("data-finished", "false");
   await page.emulateMedia({ reducedMotion: "reduce" });
