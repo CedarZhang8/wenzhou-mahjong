@@ -1,10 +1,34 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import * as THREE from "three";
 import { NEAR_RACK } from "../shared/hand-row";
 import { frameTable } from "../client/camera";
 import type { Snapshot } from "../shared/protocol";
 // Preserve CSS geometry and pointer coordinates; CI has no hardware GPU.
 const deviceScaleFactor = process.env.CI ? 0.5 : 1;
+
+async function resizeTable(page: Page, width: number, height: number) {
+  await page.setViewportSize({ width, height });
+  // ResizeObserver updates the canvas after CSS layout. The old frame can
+  // still be marked idle, especially with multiple software WebGL contexts.
+  await expect
+    .poll(
+      () =>
+        page.locator(".table-canvas canvas").evaluate((canvas) => {
+          const host = canvas.parentElement!;
+          return {
+            sized:
+              host.clientWidth > 0 &&
+              host.clientHeight > 0 &&
+              canvas.clientWidth === host.clientWidth &&
+              canvas.clientHeight === host.clientHeight,
+            busy: canvas.getAttribute("aria-busy"),
+          };
+        }),
+      { timeout: process.env.CI ? 45000 : 15000 },
+    )
+    .toEqual({ sized: true, busy: "false" });
+}
+
 function project(
   box: { x: number; y: number; width: number; height: number },
   x: number,
@@ -299,12 +323,7 @@ for (const capacity of [3, 4] as const)
         .toBe(128 - capacity * 16 - 2);
       await expect(pages[0].getByLabel("牌桌动态")).toContainText("摸了一张牌");
       expect(states[0].commitment).toBe(commitment);
-      await pages[0].setViewportSize({ width: 1536, height: 1024 });
-      await expect(pages[0].locator("canvas")).toHaveAttribute(
-        "aria-busy",
-        "false",
-      );
-      await pages[0].waitForTimeout(420);
+      await resizeTable(pages[0], 1536, 1024);
       await pages[0].screenshot({ path: "artifacts/table-desktop.png" });
       await ipad.screenshot({ path: "artifacts/table-ipad.png" });
       for (const p of [pages[0], ipad])
@@ -330,8 +349,7 @@ for (const capacity of [3, 4] as const)
           [1672, 941],
           [844, 390],
         ]) {
-          await pages[0].setViewportSize({ width, height });
-          await pages[0].waitForTimeout(400);
+          await resizeTable(pages[0], width, height);
           await pages[0].screenshot({ path: `artifacts/table-${width}.png` });
           expect(
             await pages[0].evaluate(
@@ -339,7 +357,7 @@ for (const capacity of [3, 4] as const)
             ),
           ).toBeTruthy();
         }
-        await pages[0].setViewportSize({ width: 1536, height: 1024 });
+        await resizeTable(pages[0], 1536, 1024);
       }
       // Invite dialog remains usable and exposes a real room URL.
       await pages[0]
@@ -682,7 +700,7 @@ for (const scenario of ["claims", "win"] as const)
           "aria-busy",
           "false",
         );
-        await pages[1].setViewportSize({ width: 1024, height: 768 });
+        await resizeTable(pages[1], 1024, 768);
         await expect(
           pages[1].getByLabel("各家亮牌", { exact: true }),
         ).toBeVisible();
@@ -748,13 +766,7 @@ for (const scenario of ["claims", "win"] as const)
         await expect.poll(() => states[2].game?.melds[0]?.type).toBe("pung");
         expect(states[2].turnId).toBe(states[2].myId);
         expect(states[2].hand).toHaveLength(14);
-        await pages[2].setViewportSize({ width: 1180, height: 820 });
-        await expect(pages[2].locator(".table-canvas canvas")).toHaveAttribute(
-          "aria-busy",
-          "false",
-          // On CI all three WebGL contexts run in software.
-          { timeout: process.env.CI ? 45000 : 10000 },
-        );
+        await resizeTable(pages[2], 1180, 820);
         await pages[2].screenshot({ path: "artifacts/meld-ipad.png" });
         await expect(pages[1].getByLabel("牌桌动态")).toContainText("碰");
         await pages[2]
@@ -1066,7 +1078,7 @@ test("rules UI: restored four-player win shows all seats and the robbed tile", a
       [1440, 900],
       [844, 390],
     ]) {
-      await p.setViewportSize({ width: w, height: h });
+      await resizeTable(p, w, h);
       const left = (await p.getByLabel("本局结算").boundingBox())!;
       const right = (await p.locator("canvas").boundingBox())!;
       expect(left.x + left.width).toBeLessThanOrEqual(right.x + 1);
