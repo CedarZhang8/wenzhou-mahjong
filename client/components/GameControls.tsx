@@ -162,11 +162,11 @@ export function GameStatus({ s }: { s: Snapshot }) {
 
 export function ActionFeed({ s }: { s: Snapshot }) {
   const g = s.game;
-  if (!g) return null;
-  const motions: Record<string, string> = {
+  if (!g?.motions.length) return null;
+  const motions: Record<(typeof g.motions)[number]["kind"], string> = {
     deal:
       s.dice && g.luckyDice
-        ? `开牌 ${s.dice.join(" + ")} · 翻财 ${g.luckyDice.join(" + ")}`
+        ? `开牌 ${s.dice.join("+")} · 翻财 ${g.luckyDice.join("+")}`
         : "发牌完成",
     draw: "摸了一张牌",
     discard: "打出",
@@ -175,20 +175,20 @@ export function ActionFeed({ s }: { s: Snapshot }) {
     kong: "杠",
     win: "胡牌",
   };
-  const latest = g.motions.slice(-1);
   return (
-    <>
-      {latest.length > 0 && (
-        <div className="action-feed" aria-live="polite" aria-label="牌桌动态">
-          {latest.map((m) => (
-            <div key={m.id}>
-              <b>{s.players.find((p) => p.seat === m.seat)?.name}</b>{" "}
-              {motions[m.kind]}{" "}
-              {m.tile && m.kind !== "draw" ? tileName(m.tile.kind) : ""}
-            </div>
-          ))}
+    <div className="action-feed" role="log" aria-label="牌桌动态">
+      {g.motions.slice(-4).map((m, row) => (
+        <div
+          key={`${s.roundId}:${m.id}`}
+          style={{ transform: `translateY(${row * 100}%)` }}
+        >
+          <b>{s.players.find((p) => p.seat === m.seat)?.name}</b>{" "}
+          <span>
+            {motions[m.kind]}
+            {m.tile && m.kind !== "draw" && ` ${tileName(m.tile.kind)}`}
+          </span>
         </div>
-      )}
-    </>
+      ))}
+    </div>
   );
 }

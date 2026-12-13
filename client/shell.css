@@ -480,7 +480,7 @@ input:focus {
   flex: none;
 }
 .seat span,
-.action-feed div,
+.action-feed b,
 .turn-status strong {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -501,27 +501,47 @@ input:focus {
 }
 .action-feed {
   position: absolute;
-  right: 1.6%;
-  top: calc(var(--names) + 2px);
-  color: #ffebbf;
+  right: 1.4%;
+  top: calc(var(--names) + 4px);
+  width: min(22%, 17em);
+  height: 7.2em;
+  overflow: hidden;
+  color: #fff5de;
   font-size: clamp(12px, 1vw, 17px);
-  max-width: 18%;
-  text-shadow:
-    0 1px 4px #000,
-    0 1px 8px #000;
+  text-shadow: 0 1px 3px #000;
   pointer-events: none;
 }
 .action-feed div {
-  animation: arrive 0.2s ease-out;
+  position: absolute;
+  right: 0;
+  top: 0;
+  max-width: 100%;
+  height: 25%;
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0 0.6em 0 1.5em;
+  white-space: nowrap;
+  background: linear-gradient(90deg, transparent, #041c1bbb 1.5em, #041c1bc9);
+  opacity: 0.82;
+  transition:
+    transform 220ms ease-out,
+    opacity 220ms ease-out;
+  animation: feed-in 220ms ease-out;
 }
-@keyframes arrive {
-  from {
+.action-feed span {
+  flex: none;
+}
+.action-feed div:last-child {
+  color: #ffdc93;
+  font-weight: 600;
+  opacity: 1;
+}
+@keyframes feed-in {
+  from,
+  30% {
     opacity: 0;
-    transform: translateY(-5px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
+    translate: 0 100%;
   }
 }
 .bottom-bar {
@@ -798,7 +818,8 @@ input:focus {
     margin: 6px 0 10px;
   }
   .action-feed {
-    display: none;
+    font-size: 11px;
+    height: 6.4em;
   }
   .hand-tray {
     padding: 4px 10px;

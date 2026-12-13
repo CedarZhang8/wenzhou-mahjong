@@ -781,6 +781,38 @@ for (const scenario of ["claims", "win"] as const)
             path: `artifacts/meld-ipad-${angle}.png`,
           });
         }
+        // The next discard and automatic draw can arrive together. Drop the
+        // deal, keep the pung, and never print even the drawing seat's tile.
+        await pages[2].getByLabel("展开手牌操作").click();
+        await pages[2]
+          .getByRole("button", { name: "二筒", exact: true })
+          .click();
+        await pages[2]
+          .getByRole("button", { name: "打出", exact: true })
+          .click();
+        const recent = ["打出 二万", "碰 二万", "打出 二筒", "摸了一张牌"];
+        for (const p of pages) {
+          const log = p.getByRole("log", { name: "牌桌动态" });
+          await expect(log.locator("span")).toHaveText(recent);
+          await expect(log).toBeVisible();
+        }
+        if (!process.env.CI) {
+          for (const [width, height] of [
+            [1440, 900],
+            [1024, 768],
+            [844, 390],
+          ]) {
+            await resizeTable(pages[1], width, height);
+            await expect(pages[1].getByLabel("牌桌动态")).toBeInViewport({
+              ratio: 0.99,
+            });
+            await pages[1].screenshot({ path: `artifacts/feed-${width}.png` });
+          }
+        }
+        await pages[1].reload();
+        await expect(
+          pages[1].getByLabel("牌桌动态").locator("span"),
+        ).toHaveText(recent);
       }
     } finally {
       await Promise.all(contexts.map((c) => c.close()));
