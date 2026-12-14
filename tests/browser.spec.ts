@@ -1,8 +1,34 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import * as THREE from "three";
+import { NEAR_RACK } from "../shared/hand-row";
+import { frameTable } from "../client/camera";
 import type { Snapshot } from "../shared/protocol";
 // Preserve CSS geometry and pointer coordinates; CI has no hardware GPU.
 const deviceScaleFactor = process.env.CI ? 0.5 : 1;
+
+async function resizeTable(page: Page, width: number, height: number) {
+  await page.setViewportSize({ width, height });
+  // ResizeObserver updates the canvas after CSS layout. The old frame can
+  // still be marked idle, especially with multiple software WebGL contexts.
+  await expect
+    .poll(
+      () =>
+        page.locator(".table-canvas canvas").evaluate((canvas) => {
+          const host = canvas.parentElement!;
+          return {
+            sized:
+              host.clientWidth > 0 &&
+              host.clientHeight > 0 &&
+              canvas.clientWidth === host.clientWidth &&
+              canvas.clientHeight === host.clientHeight,
+            busy: canvas.getAttribute("aria-busy"),
+          };
+        }),
+      { timeout: process.env.CI ? 45000 : 15000 },
+    )
+    .toEqual({ sized: true, busy: "false" });
+}
+
 function project(
   box: { x: number; y: number; width: number; height: number },
   x: number,
@@ -15,10 +41,8 @@ function project(
     0.1,
     150,
   );
-  camera.position.set(0, 11, 18);
-  camera.lookAt(0, 0, 0.8);
-  camera.updateMatrixWorld();
-  const p = new THREE.Vector3(x, y, z).project(camera);
+  frameTable(camera, box.width, box.height, 33, 98);
+  const p = new THREE.Vector3(x, y, z === 8 ? NEAR_RACK : z).project(camera);
   return {
     x: box.x + ((p.x + 1) * box.width) / 2,
     y: box.y + ((1 - p.y) * box.height) / 2,
@@ -44,6 +68,7 @@ for (const capacity of [3, 4] as const)
     const pages = await Promise.all(contexts.map((c) => c.newPage()));
     const states: Snapshot[] = [];
     const errors: string[] = [];
+    const handMoves = Array<number>(capacity).fill(0);
     const pending = Array.from({ length: capacity }, () => new Set<string>());
     for (const [i, p] of pages.entries()) {
       await p.addInitScript(() => {
@@ -52,15 +77,21 @@ for (const capacity of [3, 4] as const)
         window.WebSocket = class extends NativeSocket {
           constructor(url: string | URL, protocols?: string | string[]) {
             super(url, protocols);
-            (window as any).__sockets.push(this);
+            if (new URL(this.url).pathname === "/ws")
+              (window as any).__sockets.push(this);
           }
         };
       });
       p.on("pageerror", (e) => errors.push(e.message));
+      p.on("console", (m) => {
+        if (m.type() === "error" && m.text().includes("Shader Error"))
+          errors.push(m.text());
+      });
       p.on("websocket", (ws) => {
         ws.on("framesent", (frame) => {
           try {
             const m = JSON.parse(String(frame.payload));
+            if (m.type === "moveHand") handMoves[i]++;
             if (["moveHand", "movePublic", "discard"].includes(m.type))
               pending[i].add(m.requestId);
           } catch {}
@@ -78,6 +109,13 @@ for (const capacity of [3, 4] as const)
     try {
       await pages[0].goto("/");
       await pages[0].screenshot({ path: "artifacts/lobby.png" });
+      await expect(pages[0].locator("canvas")).toHaveCount(0);
+      if (capacity === 4 && !process.env.CI) {
+        await pages[0].setViewportSize({ width: 1672, height: 941 });
+        await pages[0].waitForLoadState("networkidle");
+        await pages[0].screenshot({ path: "artifacts/lobby-1672.png" });
+        await pages[0].setViewportSize({ width: 1440, height: 960 });
+      }
       await pages[0].getByLabel("你的称呼").fill("林间");
       await pages[0]
         .getByRole("button", { name: capacity === 3 ? "三人" : "四人" })
@@ -96,17 +134,16 @@ for (const capacity of [3, 4] as const)
           .getByRole("button", { name: "加入房间", exact: true })
           .click();
       }
-      for (const p of pages) {
-        await expect(
-          p.getByRole("button", { name: "准备", exact: true }),
-        ).toBeVisible();
-        await p.getByRole("button", { name: "准备", exact: true }).click();
-      }
-      for (const p of pages) {
-        await expect(
-          p.getByRole("button", { name: "掷骰换座", exact: true }),
-        ).toBeVisible();
-        await p.getByRole("button", { name: "掷骰换座", exact: true }).click();
+      // Each seat can ready and roll independently. Drive them in
+      // parallel within a phase, with a barrier before the next phase.
+      for (const name of ["准备", "掷骰换座"]) {
+        await Promise.all(
+          pages.map(async (p) => {
+            const control = p.getByRole("button", { name, exact: true });
+            await expect(control).toBeVisible();
+            await control.click();
+          }),
+        );
       }
       for (const p of pages)
         await expect(p.getByTestId("commitment-status")).toBeVisible();
@@ -125,20 +162,41 @@ for (const capacity of [3, 4] as const)
       const commitment = states[0].commitment;
       expect(states.every((s) => s.commitment === commitment)).toBeTruthy();
       // Native pointer drag on an actual 3D tile; network snapshots are the observable server result.
-      await dealer.waitForTimeout(1000);
+      await dealer.locator("canvas").waitFor();
+      await expect(dealer.locator("canvas")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
+      if (capacity === 3) {
+        // A non-dealer has no self-draw choices during the dealer's turn.
+        const viewer = pages[(dealerIndex + 1) % capacity];
+        const view = viewer.getByRole("button", { name: "视角", exact: true });
+        await view.click();
+        await viewer.getByRole("button", { name: "沉浸牌桌" }).click();
+        await expect(viewer.locator(".topbar")).toBeHidden();
+        const restore = viewer.getByRole("button", { name: "显示操作栏" });
+        await expect(restore).toBeVisible();
+        await restore.click();
+        await expect(view).toBeVisible();
+        await view.click();
+        await viewer.getByRole("button", { name: "沉浸牌桌" }).click();
+        await viewer.keyboard.press("Escape");
+        await expect(view).toBeVisible();
+      }
       let box = (await dealer.locator("canvas").boundingBox())!;
       const original = { ...states[dealerIndex].hand[4] };
       let from = project(box, original.x, original.z),
-        to = project(box, original.x + 0.25, 7.2);
+        to = project(box, original.x + 2.82, 8);
       await dealer.mouse.move(from.x, from.y);
       await dealer.mouse.down();
       await dealer.mouse.move(to.x, to.y, { steps: 12 });
       await dealer.mouse.up();
       await expect
-        .poll(
-          () => states[dealerIndex].hand.find((t) => t.id === original.id)?.z,
+        .poll(() =>
+          states[dealerIndex].hand.findIndex((t) => t.id === original.id),
         )
-        .toBeLessThan(7.7);
+        .toBe(7);
+      expect(handMoves[dealerIndex]).toBe(1);
       let lastLayout = "";
       await expect
         .poll(
@@ -157,6 +215,15 @@ for (const capacity of [3, 4] as const)
       expect(states[dealerIndex].hand).toEqual(arranged);
       expect(states[dealerIndex].commitment).toBe(commitment);
       // Two independent fingers move two separate hand tiles; a cancelled finger never discards.
+      await dealer.locator("canvas").waitFor();
+      await expect(dealer.locator("canvas")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
+      await expect(pages[2].locator("canvas")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
       const ipad = pages[2],
         cdp = await contexts[2].newCDPSession(ipad);
       box = (await ipad.locator("canvas").boundingBox())!;
@@ -174,7 +241,7 @@ for (const capacity of [3, 4] as const)
       });
       const moved = originals.map((t, i) => ({
         id: i + 1,
-        ...project(box, t.x, 7.1),
+        ...project(box, t.x + (i === 0 ? 1.88 : -1.88), 8),
         radiusX: 2,
         radiusY: 2,
         force: 0.8,
@@ -189,8 +256,11 @@ for (const capacity of [3, 4] as const)
       });
       for (const t of originals)
         await expect
-          .poll(() => states[2].hand.find((h) => h.id === t.id)?.z)
-          .toBeLessThan(7.7);
+          .poll(() => states[2].hand.find((h) => h.id === t.id)?.x)
+          .not.toBe(t.x);
+      expect(states[2].hand.every((t) => t.z === 8 && t.angle === 0)).toBe(
+        true,
+      );
       const beforeCancel = states[2].hand.length,
         cancelTile = states[2].hand[8];
       await cdp.send("Input.dispatchTouchEvent", {
@@ -243,10 +313,18 @@ for (const capacity of [3, 4] as const)
           .toBeTruthy();
       expect(states[0].publicTiles).toEqual(states[1].publicTiles);
       expect(states[1].publicTiles).toEqual(states[2].publicTiles);
-      expect(states[0].remaining).toBe(128 - capacity * 16 - 2);
+      await Promise.all(
+        pages.map(async (p) => {
+          const pass = p.getByRole("button", { name: "过", exact: true });
+          if (await pass.isVisible()) await pass.click();
+        }),
+      );
+      await expect
+        .poll(() => states[0].remaining)
+        .toBe(128 - capacity * 16 - 2);
+      await expect(pages[0].getByLabel("牌桌动态")).toContainText("摸了一张牌");
       expect(states[0].commitment).toBe(commitment);
-      await pages[0].setViewportSize({ width: 1536, height: 1024 });
-      await pages[0].waitForTimeout(500);
+      await resizeTable(pages[0], 1536, 1024);
       await pages[0].screenshot({ path: "artifacts/table-desktop.png" });
       await ipad.screenshot({ path: "artifacts/table-ipad.png" });
       for (const p of [pages[0], ipad])
@@ -255,6 +333,33 @@ for (const capacity of [3, 4] as const)
             () => document.documentElement.scrollWidth <= innerWidth,
           ),
         ).toBeTruthy();
+      for (const p of [pages[0], ipad]) {
+        const canvas = (await p.locator("canvas").boundingBox())!;
+        for (const hud of await p.locator(".seat, .wild-card").all()) {
+          const box = (await hud.boundingBox())!;
+          expect(
+            box.y + box.height <= canvas.y + 0.5 ||
+              box.y >= canvas.y + canvas.height - 0.5,
+            "HUD must sit above or below the play surface",
+          ).toBe(true);
+        }
+      }
+      if (capacity === 4 && !process.env.CI) {
+        for (const [width, height] of [
+          [1249, 693],
+          [1672, 941],
+          [844, 390],
+        ]) {
+          await resizeTable(pages[0], width, height);
+          await pages[0].screenshot({ path: `artifacts/table-${width}.png` });
+          expect(
+            await pages[0].evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          ).toBeTruthy();
+        }
+        await resizeTable(pages[0], 1536, 1024);
+      }
       // Invite dialog remains usable and exposes a real room URL.
       await pages[0]
         .getByRole("button", { name: "邀请好友", exact: true })
@@ -273,6 +378,23 @@ for (const capacity of [3, 4] as const)
       await pages[0].getByRole("button", { name: `返回房间 ${code}` }).click();
       await expect(pages[0].getByTestId("hand-count")).toBeVisible();
       expect(states[0].myId).toBe(originalPlayer);
+      await pages[0].getByRole("button", { name: "视角", exact: true }).click();
+      await pages[0].getByLabel("俯仰角", { exact: false }).fill("55");
+      await pages[0].getByLabel("牌桌缩放").fill("83");
+      await pages[0].getByLabel("水平转角").fill("-7.5");
+      await pages[0].getByRole("switch", { name: "省电模式" }).click();
+      await pages[0].reload();
+      await pages[0].getByRole("button", { name: "视角", exact: true }).click();
+      await expect(pages[0].getByLabel("俯仰角", { exact: false })).toHaveValue(
+        "55",
+      );
+      await expect(pages[0].getByLabel("牌桌缩放")).toHaveValue("83");
+      await expect(pages[0].getByLabel("水平转角")).toHaveValue("-7.5");
+      await expect(
+        pages[0].getByRole("switch", { name: "省电模式" }),
+      ).toBeChecked();
+      await pages[0].getByRole("button", { name: "恢复默认" }).click();
+      await expect(pages[0].getByLabel("水平转角")).toHaveValue("0");
       expect(errors).toEqual([]);
     } finally {
       await Promise.all(contexts.map((c) => c.close()));
@@ -425,17 +547,776 @@ test("an idle table stops GPU redraws and wakes after a view change", async ({
         }
     });
     await page.goto("/");
-    await page.getByLabel("你的称呼").waitFor();
-    await page.waitForTimeout(1800);
+    // Entering a room starts a second module graph and downloads the
+    // tile atlas. Waiting a fixed interval from the room code can sample
+    // the upload itself on cold connections.
+    const assets = new Set<import("@playwright/test").Request>();
+    const transfers: string[] = [];
+    const failures: string[] = [];
+    page.on("request", (req) => {
+      if (req.resourceType() === "script") return;
+      if (/\.(webp|bin)(\?|$)/.test(req.url())) {
+        transfers.push(
+          new URL(req.url()).pathname.split("/").pop()!.split(/[.-]/)[0],
+        );
+        assets.add(req);
+      }
+    });
+    page.on("requestfinished", (req) => assets.delete(req));
+    page.on("requestfailed", (req) => {
+      if (assets.delete(req)) failures.push(new URL(req.url()).pathname);
+    });
+    page.on("response", (res) => {
+      if (assets.has(res.request()) && !res.ok())
+        failures.push(new URL(res.url()).pathname);
+    });
+    await page.getByLabel("你的称呼").fill("静止渲染测试");
+    await page.getByRole("button", { name: "创建房间", exact: true }).click();
+    await expect(page.getByTestId("room-code")).toBeVisible();
+    await page.locator('canvas[aria-busy="false"]').waitFor();
+    await expect.poll(() => assets.size, { timeout: 30000 }).toBe(0);
+    expect(failures).toEqual([]);
+    for (const name of ["faces", "resin", "baize", "interior"])
+      expect(
+        transfers.filter((n) => n === name),
+        name,
+      ).toHaveLength(1);
+    expect(transfers).not.toContain("grasp");
+    expect(transfers).not.toContain("portraits");
+    // Allow the decoded images and the final shader warmup to draw.
+    await page.waitForTimeout(900);
     const before = await page.evaluate(() => (window as any).__draws);
     expect(before).toBeGreaterThan(0);
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(1050);
     expect(await page.evaluate(() => (window as any).__draws)).toBe(before);
     await page.getByRole("button", { name: "视角", exact: true }).click();
+    await page.getByLabel("俯仰角", { exact: false }).fill("60");
     await expect
       .poll(() => page.evaluate(() => (window as any).__draws))
       .toBeGreaterThan(before);
+    const visitor = await browser.newPage({ deviceScaleFactor });
+    try {
+      const code = await page.getByTestId("room-code").innerText();
+      await visitor.goto(`/?room=${code}`);
+      await visitor.getByLabel("你的称呼").fill("邻座");
+      await visitor
+        .getByRole("button", { name: "加入房间", exact: true })
+        .click();
+      await expect.poll(() => transfers).toContain("portraits");
+      await expect.poll(() => transfers).toContain("grasp");
+      await expect.poll(() => assets.size, { timeout: 30000 }).toBe(0);
+      expect(transfers.filter((n) => n === "grasp")).toHaveLength(1);
+      expect(failures).toEqual([]);
+    } finally {
+      await visitor.close();
+    }
   } finally {
     await context.close();
+  }
+});
+
+for (const scenario of ["claims", "win"] as const)
+  test(`rules UI: ${scenario === "claims" ? "chow choices and pung priority" : "win, itemized settlement and audit replay"}`, async ({
+    browser,
+  }) => {
+    const { fixture } = await import("./browser-fixture");
+    const f = await fixture(scenario);
+    const contexts = await Promise.all(
+        Array.from({ length: 3 }, () =>
+          browser.newContext({ deviceScaleFactor }),
+        ),
+      ),
+      pages = await Promise.all(contexts.map((c) => c.newPage()));
+    const states: Snapshot[] = [];
+    try {
+      for (let i = 0; i < 3; i++) {
+        await pages[i].addInitScript(
+          ({ token, code }) =>
+            localStorage.setItem(
+              "oujian.session.v1",
+              JSON.stringify({ token, code, name: "玩家" }),
+            ),
+          { token: f.tokens[i], code: f.code },
+        );
+        pages[i].on("websocket", (ws) =>
+          ws.on("framereceived", (frame) => {
+            const m = JSON.parse(String(frame.payload));
+            if (m.type === "snapshot") states[i] = m.snapshot;
+          }),
+        );
+        await pages[i].goto(f.url);
+      }
+      await pages[0]
+        .getByRole("button", { name: "掷骰开牌", exact: true })
+        .click();
+      await expect(pages[0].getByTestId("hand-count")).toHaveText("17 张");
+      // Start the timed offer with the deal visible on every seat.
+      // Let each browser finish its own initial GPU upload before
+      // starting the real 10-second response window.
+      await Promise.all(
+        pages.map((p) =>
+          expect(p.locator("canvas")).toHaveAttribute("aria-busy", "false"),
+        ),
+      );
+      if (scenario === "win") {
+        await pages[0].getByRole("button", { name: "胡", exact: true }).click();
+        for (const p of pages)
+          await expect(p.getByLabel("本局结算")).toBeVisible();
+        await expect(pages[0].getByLabel("本局结算")).toContainText("硬八对");
+        for (const p of pages) {
+          await expect(
+            p.getByLabel("各家亮牌", { exact: true }).locator("img"),
+          ).toHaveCount(49);
+          await expect(p.locator(".winning-tile")).toHaveAttribute(
+            "alt",
+            "北风",
+          );
+          await expect(p.locator(".win-header")).toContainText("自摸");
+          await expect(p.getByLabel("胡牌后各家亮牌俯视图")).toHaveAttribute(
+            "aria-busy",
+            "false",
+          );
+        }
+        expect(states[0].game!.totals.reduce((a, b) => a + b, 0)).toBe(0);
+        await pages[0]
+          .getByRole("button", { name: "校验本局", exact: true })
+          .click();
+        await expect(
+          pages[0].getByRole("dialog", { name: "牌墙校验" }),
+        ).toContainText("逐次拿牌均通过重放校验");
+        await pages[0]
+          .getByRole("button", { name: "关闭校验", exact: true })
+          .click();
+        await expect(pages[0].locator("canvas")).toHaveAttribute(
+          "aria-busy",
+          "false",
+        );
+        await pages[0].screenshot({ path: "artifacts/settlement.png" });
+        await pages[0].getByRole("button", { name: "重播推牌" }).click();
+        if (process.env.RESULT_SHOTS) {
+          await pages[0].waitForTimeout(775);
+          await pages[0].screenshot({ path: "artifacts/tip.png" });
+        }
+        await expect(pages[0].locator("canvas")).toHaveAttribute(
+          "aria-busy",
+          "false",
+        );
+        await resizeTable(pages[1], 1024, 768);
+        await expect(
+          pages[1].getByLabel("各家亮牌", { exact: true }),
+        ).toBeVisible();
+        if (process.env.RESULT_SHOTS)
+          await pages[1].screenshot({ path: "artifacts/result-ipad.png" });
+        await pages[1].getByText("逐笔明细").click();
+        await expect(pages[1].locator(".score-sheet details")).toHaveAttribute(
+          "open",
+          "",
+        );
+        await pages[0].getByRole("button", { name: "准备下一局" }).click();
+        await expect(
+          pages[2].getByLabel("各家亮牌", { exact: true }),
+        ).toContainText("已准备");
+        await Promise.all(
+          pages
+            .slice(1)
+            .map((p) => p.getByRole("button", { name: "准备下一局" }).click()),
+        );
+        for (const p of pages) {
+          await expect(p.getByLabel("各家亮牌", { exact: true })).toHaveCount(
+            0,
+          );
+          await expect(p.getByTestId("commitment-status")).toBeVisible();
+        }
+      } else {
+        const beforeCanvas = await pages[2].locator("canvas").boundingBox();
+        await pages[0]
+          .getByRole("button", { name: "展开手牌操作", exact: true })
+          .click();
+        await pages[0]
+          .getByRole("button", { name: "二万", exact: true })
+          .click();
+        await pages[0]
+          .getByRole("button", { name: "打出", exact: true })
+          .click();
+        await Promise.all([
+          expect(pages[1].getByRole("button", { name: /^吃 / })).toHaveCount(2),
+          expect(pages[2].getByRole("button", { name: /^碰 / })).toBeVisible(),
+        ]);
+        expect(await pages[2].locator("canvas").boundingBox()).toEqual(
+          beforeCanvas,
+        );
+        if (!process.env.CI) {
+          await expect(pages[1].locator("canvas")).toHaveAttribute(
+            "aria-busy",
+            "false",
+          );
+          await pages[1].screenshot({ path: "artifacts/claim-choices.png" });
+        }
+        // Keep the real 10-second deadline. Software rendering must not spend
+        // that window on screenshots or sequential layout-stability waits.
+        // Both visible controls receive native keyboard activation in parallel;
+        // physical mouse/touch interactions are covered by the multiplayer cases.
+        await Promise.all([
+          pages[1]
+            .getByRole("button", { name: "吃 一万、三万", exact: true })
+            .press("Enter", { timeout: 5000 }),
+          pages[2]
+            .getByRole("button", { name: /^碰 / })
+            .press("Enter", { timeout: 5000 }),
+        ]);
+        await expect.poll(() => states[2].game?.melds[0]?.type).toBe("pung");
+        expect(states[2].turnId).toBe(states[2].myId);
+        expect(states[2].hand).toHaveLength(14);
+        await resizeTable(pages[2], 1180, 820);
+        await pages[2].screenshot({ path: "artifacts/meld-ipad.png" });
+        await expect(pages[1].getByLabel("牌桌动态")).toContainText("碰");
+        await pages[2]
+          .getByRole("button", { name: "视角", exact: true })
+          .click();
+        for (const angle of [25, 80]) {
+          await pages[2]
+            .getByLabel("俯仰角", { exact: false })
+            .fill(String(angle));
+          await pages[2].waitForTimeout(1100);
+          await pages[2].screenshot({
+            path: `artifacts/meld-ipad-${angle}.png`,
+          });
+        }
+        // The next discard and automatic draw can arrive together. Drop the
+        // deal, keep the pung, and never print even the drawing seat's tile.
+        await pages[2].getByLabel("展开手牌操作").click();
+        await pages[2]
+          .getByRole("button", { name: "二筒", exact: true })
+          .click();
+        await pages[2]
+          .getByRole("button", { name: "打出", exact: true })
+          .click();
+        const recent = ["打出 二万", "碰 二万", "打出 二筒", "摸了一张牌"];
+        for (const p of pages) {
+          const log = p.getByRole("log", { name: "牌桌动态" });
+          await expect(log.locator("span")).toHaveText(recent);
+          await expect(log).toBeVisible();
+        }
+        if (!process.env.CI) {
+          for (const [width, height] of [
+            [1440, 900],
+            [1024, 768],
+            [844, 390],
+          ]) {
+            await resizeTable(pages[1], width, height);
+            await expect(pages[1].getByLabel("牌桌动态")).toBeInViewport({
+              ratio: 0.99,
+            });
+            await pages[1].screenshot({ path: `artifacts/feed-${width}.png` });
+          }
+        }
+        await pages[1].reload();
+        await expect(
+          pages[1].getByLabel("牌桌动态").locator("span"),
+        ).toHaveText(recent);
+      }
+    } finally {
+      await Promise.all(contexts.map((c) => c.close()));
+      await f.close();
+    }
+  });
+
+test("development shadows keep the planted tile and elevated hand in either draw order", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const p = await page.evaluate(async () => {
+    const url = "/tests/light-fixture.ts";
+    const { measureShadows }: typeof import("./light-fixture") = await import(
+      url
+    );
+    return measureShadows();
+  });
+  expect(p.ground[0]).toBeGreaterThan(55);
+  expect(p.raised[2]).toBeGreaterThan(55);
+  expect(p.ground.slice(1)).toEqual([255, 0, 0]);
+  expect(p.raised.slice(0, 2)).toEqual([0, 0]);
+  expect(p.raised[3]).toEqual(255);
+  expect(p.both).toEqual([...p.ground.slice(0, 2), ...p.raised.slice(2)]);
+  expect(p.reverse).toEqual(p.both);
+  expect(p.empty).toEqual([0, 0, 0, 0]);
+});
+
+test("development scene: a dropped tile stays put through delayed acknowledgement and rolls back on rejection", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    const modulePath = "/client/TableScene.ts";
+    const { TableScene } = await import(modulePath);
+    const host = document.createElement("div");
+    host.style.cssText = "position:fixed;inset:96px 0 154px;z-index:100";
+    document.body.append(host);
+    const w = window as any;
+    w.testState = {
+      roomId: "test",
+      roundId: "r",
+      phase: "playing",
+      myId: "me",
+      turnId: "me",
+      players: [{ id: "me", seat: 0, handCount: 1 }],
+      hand: [{ id: "tile", kind: "m1", x: 0, z: 8, angle: 0 }],
+      publicTiles: [],
+      wallPositions: [],
+      dice: null,
+    };
+    w.testScene = new TableScene(
+      host,
+      (c: any, done: any) => {
+        if (c.type === "discard") {
+          w.testCommand = c;
+          w.testDone = done;
+        }
+      },
+      () => {},
+    );
+    w.testScene.update(w.testState);
+    w.testScene.setActive(true);
+  });
+  const box = (await page.locator("canvas").last().boundingBox())!;
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  const from = project(box, 0, 8),
+    to = project(box, 1.4, -0.6, 0.48);
+  const drag = async () => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 12 });
+    await page.mouse.up();
+  };
+  const position = () =>
+    page.evaluate(() => {
+      const p = (window as any).testScene.meshes.get("tile").position;
+      return { x: p.x, y: p.y, z: p.z };
+    });
+  const resting = await position();
+  await drag();
+  await expect
+    .poll(() => page.evaluate(() => !!(window as any).testCommand))
+    .toBe(true);
+  const c = await page.evaluate(() => (window as any).testCommand);
+  expect(c.x).toBeCloseTo(1.4, 1);
+  expect(c.z).toBeCloseTo(-0.6, 1);
+  for (const delay of [50, 300, 1100]) {
+    await page.waitForTimeout(delay);
+    expect(await position()).toEqual({ x: c.x, y: 0.24, z: c.z });
+  }
+  // Rejection restores the original hand without mutating the authoritative snapshot.
+  await page.evaluate(() => (window as any).testDone(false));
+  await expect.poll(position).toEqual(resting);
+  await drag();
+  await page.waitForTimeout(100);
+  const confirmed = await position();
+  await page.evaluate(() => {
+    const w = window as any,
+      c = w.testCommand;
+    w.testDone(true);
+    w.testScene.update({
+      ...w.testState,
+      hand: [],
+      players: [{ id: "me", seat: 0, handCount: 0 }],
+      publicTiles: [
+        {
+          id: "tile",
+          kind: "m1",
+          ownerId: "me",
+          x: c.x,
+          z: c.z,
+          angle: c.angle,
+        },
+      ],
+    });
+  });
+  await page.waitForTimeout(100);
+  expect(await position()).toEqual(confirmed);
+  expect(
+    await page.evaluate(() => (window as any).testScene.flights.size),
+  ).toBe(0);
+  // Both near and far hand rows must remain in the actual camera frustum at every supported pitch.
+  for (const pitch of [25, 33, 55, 80]) {
+    await page.evaluate((p) => (window as any).testScene.setView(p), pitch);
+    await page.waitForTimeout(1100);
+    expect(
+      await page.evaluate(() => {
+        const scene = (window as any).testScene;
+        const v = scene.camera.position.clone();
+        for (const x of [-8.2, 8.2])
+          for (const z of [-8.2, 8.2])
+            for (const y of [0, 1.2]) {
+              v.set(x, y, z).project(scene.camera);
+              if (Math.abs(v.x) > 1 || Math.abs(v.y) > 1) return false;
+            }
+        return true;
+      }),
+    ).toBe(true);
+  }
+  // A stationary table should re-use its exposure during hover, stop after
+  // the focus transition, and ignore a finger moving without a drag.
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  await page.evaluate(() => {
+    const w = window as any,
+      optics = w.testScene.optics;
+    w.passes = { render: 0, present: 0 };
+    for (const key of ["render", "present"]) {
+      const original = optics[key].bind(optics);
+      optics[key] = (...args: unknown[]) => {
+        w.passes[key]++;
+        return original(...args);
+      };
+    }
+  });
+  await page.locator("canvas").last().dispatchEvent("pointermove", {
+    pointerType: "touch",
+    clientX: from.x,
+    clientY: from.y,
+  });
+  expect(await page.evaluate(() => (window as any).testScene.frame)).toBe(0);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 4);
+  await page.waitForFunction(() => {
+    const w = window as any;
+    return w.passes.present > 0 && !w.testScene.frame;
+  });
+  const passes = await page.evaluate(() => (window as any).passes);
+  expect(passes.render).toBe(0);
+  expect(passes.present).toBeLessThanOrEqual(4);
+  await page.evaluate(() => (window as any).testScene.dispose());
+});
+
+test("lobby observes reduced motion without downloading or playing the film", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const films: string[] = [];
+  // Vite serves a tiny URL-exporting JS module at window.mp4?import.
+  // Count the actual video request separately from that module.
+  page.on("request", (r) => {
+    const url = new URL(r.url());
+    if (url.pathname.endsWith(".mp4") && !url.searchParams.has("import"))
+      films.push(url.href);
+  });
+  await page.goto("/");
+  const video = page.locator("video.apartment");
+  await expect(video).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(await video.evaluate((v) => (v as HTMLVideoElement).paused)).toBe(
+    true,
+  );
+  expect(films).toHaveLength(0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(video).toHaveAttribute("src", /mp4/);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect
+    .poll(() => video.evaluate((v) => (v as HTMLVideoElement).paused))
+    .toBe(true);
+});
+
+// Compare the same printed details on the last frame of the near-table
+// replay. Higher squared neighbour contrast means a sharper tile face.
+async function focusDetail(page: Page, x: number, y: number, shot: string) {
+  await page.mouse.move(x, y);
+  await page.evaluate(async () => {
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+  });
+  const png = await page.screenshot({
+    path: `artifacts/focus-${shot}.png`,
+    scale: "css",
+  });
+  return page.evaluate(
+    async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      function detail(top: number) {
+        ctx.drawImage(img, 520, top, 240, 52, 0, 0, 240, 52);
+        const { data, width, height } = ctx.getImageData(0, 0, 240, 52);
+        let sum = 0;
+        // Green channel, excluding the boundary between scan lines.
+        for (let row = 0; row < height; row++)
+          for (let col = 1; col < width; col++) {
+            const i = (row * width + col) * 4 + 1;
+            sum += (data[i] - data[i - 4]) ** 2;
+          }
+        return sum / ((width - 1) * height);
+      }
+      return { near: detail(545), far: detail(170) };
+    },
+    "data:image/png;base64," + png.toString("base64"),
+  );
+}
+
+test("table preview plays without joining or replacing a saved game", async ({
+  page,
+}) => {
+  const sockets: string[] = [],
+    errors: string[] = [];
+  page.on("websocket", (s) => {
+    if (new URL(s.url()).pathname === "/ws") sockets.push(s.url());
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {
+    if (m.text().includes("Shader Error")) errors.push(m.text());
+  });
+  await page.addInitScript(() => {
+    if (location.search.includes("preview=table"))
+      localStorage.setItem(
+        "oujian.session.v1",
+        JSON.stringify({
+          name: "预览前",
+          token: "e".repeat(64),
+          code: "741063",
+        }),
+      );
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/?preview=table");
+  const replay = page.getByRole("button", { name: "重播" });
+  await expect(replay).toBeEnabled({ timeout: 45000 });
+  await expect(
+    page.getByRole("img", { name: "四人温州麻将的三维回放" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "全桌" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.screenshot({ path: "artifacts/preview-wide.png" });
+  await page.getByRole("button", { name: "近桌" }).click();
+  await expect(page.getByRole("button", { name: "近桌" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(replay).toHaveAttribute("data-finished", "true", {
+    timeout: 50000,
+  });
+  await page.screenshot({ path: "artifacts/preview-near.png" });
+  const near = await focusDetail(page, 646, 573, "hand");
+  const far = await focusDetail(page, 617, 180, "far");
+  const home = await focusDetail(page, 646, 695, "home");
+  console.log("Tile contrast", { near, far, home });
+  expect(near.near).toBeGreaterThan(far.near * 1.15);
+  expect(far.far).toBeGreaterThan(near.far * 1.15);
+  expect(home.near).toBeGreaterThan(far.near * 1.15);
+  await replay.click();
+  await expect(replay).toHaveAttribute("data-finished", "false");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.reload();
+  await expect(replay).toHaveAttribute("data-finished", "true", {
+    timeout: 45000,
+  });
+  await page.screenshot({ path: "artifacts/preview-ipad.png" });
+  await page.getByRole("button", { name: "俯视" }).click();
+  await expect(page.getByRole("button", { name: "俯视" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.setViewportSize({ width: 375, height: 720 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  expect(sockets).toEqual([]);
+  expect(errors).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => JSON.parse(localStorage.getItem("oujian.session.v1")!).code,
+    ),
+  ).toBe("741063");
+  await page.evaluate(() => localStorage.removeItem("oujian.session.v1"));
+  await page.getByRole("link", { name: "去玩" }).click();
+  await expect(page.getByLabel("你的称呼")).toBeVisible();
+});
+
+test("rules UI: restored four-player win shows all seats and the robbed tile", async ({
+  browser,
+}) => {
+  const { fixture } = await import("./browser-fixture");
+  const f = await fixture("rob");
+  const context = await browser.newContext({
+    viewport: { width: 1180, height: 820 },
+    deviceScaleFactor,
+    hasTouch: true,
+    reducedMotion: "reduce",
+  });
+  const p = await context.newPage();
+  const errors: string[] = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("console", (msg) => {
+    if (
+      ["error", "warning"].includes(msg.type()) &&
+      !/GPU stall|automatic fallback to software WebGL/i.test(msg.text())
+    )
+      errors.push(msg.text());
+  });
+  try {
+    await p.addInitScript(
+      ({ code, token }) =>
+        localStorage.setItem(
+          "oujian.session.v1",
+          JSON.stringify({ code, token, name: "测试" }),
+        ),
+      { code: f.code, token: f.tokens[0] },
+    );
+    await p.goto(f.url);
+    await expect(p).toHaveTitle("瓯间 · 温州麻将");
+    await expect(p).toHaveURL(f.url + "/?room=" + f.code);
+    await expect(p.locator(".win-header")).toContainText("抢杠胡");
+    await expect(p.locator(".shown-row")).toHaveCount(4);
+    await expect(p.locator(".shown-tiles img")).toHaveCount(65);
+    await expect(p.locator(".winning-tile")).toHaveAttribute("alt", "三条");
+    await expect(
+      p.getByRole("group", { name: "碰", exact: true }).locator("img"),
+    ).toHaveCount(3);
+    await expect(p.getByLabel("胡牌后各家亮牌俯视图")).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    await expect(p.locator("vite-error-overlay")).toHaveCount(0);
+    for (const [w, h] of [
+      [1180, 820],
+      [1440, 900],
+      [844, 390],
+    ]) {
+      await resizeTable(p, w, h);
+      const left = (await p.getByLabel("本局结算").boundingBox())!;
+      const right = (await p.locator("canvas").boundingBox())!;
+      expect(left.x + left.width).toBeLessThanOrEqual(right.x + 1);
+      expect(right.x + right.width).toBeLessThanOrEqual(w + 1);
+      expect(right.y + right.height).toBeLessThanOrEqual(h);
+      expect(
+        await p
+          .locator(".shown-tiles")
+          .evaluateAll((rows) =>
+            rows.every((el) => el.scrollWidth <= el.clientWidth + 1),
+          ),
+      ).toBe(true);
+      if (process.env.RESULT_SHOTS)
+        await p.screenshot({ path: "artifacts/four-" + w + ".png" });
+    }
+    await p.getByText("逐笔明细").tap();
+    await expect(p.locator(".score-sheet details")).toHaveAttribute("open", "");
+    await p.reload();
+    await expect(p.locator(".shown-tiles img")).toHaveCount(65);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+    await f.close();
+  }
+});
+
+test("table chat: typed and swipe-up quick messages reach every seat without changing a hand", async ({
+  browser,
+}) => {
+  const { fixture } = await import("./browser-fixture");
+  const f = await fixture("claims");
+  const pages = await Promise.all(
+    [1440, 1024, 844].map((width, i) =>
+      browser.newPage({
+        viewport: { width, height: [900, 768, 390][i] },
+        deviceScaleFactor,
+        hasTouch: i !== 0,
+      }),
+    ),
+  );
+  try {
+    for (const [i, p] of pages.entries()) {
+      await p.addInitScript(
+        ({ token, code }) =>
+          localStorage.setItem(
+            "oujian.session.v1",
+            JSON.stringify({ token, code, name: "玩家" }),
+          ),
+        { token: f.tokens[i], code: f.code },
+      );
+      await p.goto(f.url);
+      await expect(p.getByLabel("给同桌发消息")).toHaveAttribute(
+        "placeholder",
+        "发弹幕…",
+      );
+    }
+    await pages[0].getByRole("button", { name: "掷骰开牌" }).click();
+    await Promise.all(
+      pages.map((p) =>
+        expect(p.locator("canvas")).toHaveAttribute("aria-busy", "false", {
+          timeout: 45000,
+        }),
+      ),
+    );
+    const before = f.view(0);
+    const input = pages[0].getByLabel("给同桌发消息");
+    await input.fill("我打出去的牌已经胡了！");
+    await input.press("Enter");
+    await expect(input).toHaveValue("");
+    for (const p of pages) {
+      const log = p.getByRole("log", { name: "同桌弹幕" });
+      await expect(log).toContainText("我打出去的牌已经胡了！");
+      await expect(log.locator("bdi b")).toHaveCount(0);
+      expect(
+        await log.evaluate((el) => getComputedStyle(el).pointerEvents),
+      ).toBe("none");
+    }
+    const toggle = pages[1].getByRole("button", { name: "快捷消息" });
+    const box = (await toggle.boundingBox())!;
+    const touch = await pages[1].context().newCDPSession(pages[1]);
+    const x = box.x + box.width / 2,
+      y = box.y + box.height / 2;
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x, y }],
+    });
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x, y: y - 62 }],
+    });
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await expect(pages[1].getByText("我听牌了，听你们打牌")).toBeVisible();
+    if (!process.env.CI) {
+      await pages[1].locator(".quick-panel").evaluate(async (el) => {
+        await Promise.all(el.getAnimations().map((a) => a.finished));
+      });
+      await pages[1].screenshot({ path: "artifacts/chat-panel.png" });
+    }
+    await pages[1].getByText("这张牌要等全村签字吗？").tap();
+    await expect(pages[0].getByLabel("同桌弹幕")).toContainText(
+      "这张牌要等全村签字吗？",
+    );
+    await pages[2].getByRole("button", { name: "快捷消息" }).tap();
+    await pages[2].getByText("这手打得漂亮！").tap({ timeout: 5000 });
+    await expect(pages[0].getByLabel("同桌弹幕")).toContainText(
+      "这手打得漂亮！",
+    );
+    if (!process.env.CI) {
+      await pages[0].waitForTimeout(1250);
+      await pages[0].screenshot({ path: "artifacts/chat-desktop.png" });
+      await pages[2].screenshot({ path: "artifacts/chat-compact.png" });
+    }
+    expect(f.view(0).hand).toEqual(before.hand);
+    expect(f.view(0).version).toEqual(before.version);
+    for (const p of pages) {
+      const bar = p.locator(".bottom-bar");
+      expect(
+        await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      ).toBe(true);
+    }
+    await pages[0].reload();
+    await expect(pages[0].getByLabel("给同桌发消息")).toHaveAttribute(
+      "placeholder",
+      "发弹幕…",
+    );
+    await expect(pages[0].locator(".chat-bubble")).toHaveCount(0);
+    await expect(pages[2].locator(".chat-bubble")).toHaveCount(0, {
+      timeout: 12000,
+    });
+  } finally {
+    await Promise.all(pages.map((p) => p.close()));
+    await f.close();
   }
 });
