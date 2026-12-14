@@ -358,5 +358,6 @@ export function useRoom() {
       if (known) enter(known.name, 3, recentCode);
     },
     savedName: saved.current?.name ?? "",
+    chatToken: status === "online" ? saved.current?.token : undefined,
   };
 }

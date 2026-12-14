@@ -7,6 +7,7 @@ import { useEffect, useState, lazy, Suspense } from "react";
 import type { Showdown } from "./showdown";
 import { useRoom } from "./useRoom";
 import { Seat } from "./components/Seat";
+import { RoomChat } from "./components/RoomChat";
 import { Lobby } from "./components/Lobby";
 import { Icon } from "./components/Icon";
 import { tileAsset, tileName } from "./tile-names";
@@ -502,6 +503,16 @@ export default function App() {
                 <Icon name="rotate" size={23} />
               </button>
             )}
+            <RoomChat
+              key={s.roomId}
+              roomId={s.roomId}
+              playerId={s.myId}
+              token={room.chatToken}
+              onOpen={() => {
+                setTray(false);
+                setViewOpen(false);
+              }}
+            />
           </div>
         </footer>
       )}

@@ -77,7 +77,8 @@ for (const capacity of [3, 4] as const)
         window.WebSocket = class extends NativeSocket {
           constructor(url: string | URL, protocols?: string | string[]) {
             super(url, protocols);
-            (window as any).__sockets.push(this);
+            if (new URL(this.url).pathname === "/ws")
+              (window as any).__sockets.push(this);
           }
         };
       });
@@ -1204,6 +1205,118 @@ test("rules UI: restored four-player win shows all seats and the robbed tile", a
     expect(errors).toEqual([]);
   } finally {
     await context.close();
+    await f.close();
+  }
+});
+
+test("table chat: typed and swipe-up quick messages reach every seat without changing a hand", async ({
+  browser,
+}) => {
+  const { fixture } = await import("./browser-fixture");
+  const f = await fixture("claims");
+  const pages = await Promise.all(
+    [1440, 1024, 844].map((width, i) =>
+      browser.newPage({
+        viewport: { width, height: [900, 768, 390][i] },
+        deviceScaleFactor,
+        hasTouch: i !== 0,
+      }),
+    ),
+  );
+  try {
+    for (const [i, p] of pages.entries()) {
+      await p.addInitScript(
+        ({ token, code }) =>
+          localStorage.setItem(
+            "oujian.session.v1",
+            JSON.stringify({ token, code, name: "玩家" }),
+          ),
+        { token: f.tokens[i], code: f.code },
+      );
+      await p.goto(f.url);
+      await expect(p.getByLabel("给同桌发消息")).toHaveAttribute(
+        "placeholder",
+        "发弹幕…",
+      );
+    }
+    await pages[0].getByRole("button", { name: "掷骰开牌" }).click();
+    await Promise.all(
+      pages.map((p) =>
+        expect(p.locator("canvas")).toHaveAttribute("aria-busy", "false", {
+          timeout: 45000,
+        }),
+      ),
+    );
+    const before = f.view(0);
+    const input = pages[0].getByLabel("给同桌发消息");
+    await input.fill("我打出去的牌已经胡了！");
+    await input.press("Enter");
+    await expect(input).toHaveValue("");
+    for (const p of pages) {
+      const log = p.getByRole("log", { name: "同桌弹幕" });
+      await expect(log).toContainText("我打出去的牌已经胡了！");
+      await expect(log.locator("bdi b")).toHaveCount(0);
+      expect(
+        await log.evaluate((el) => getComputedStyle(el).pointerEvents),
+      ).toBe("none");
+    }
+    const toggle = pages[1].getByRole("button", { name: "快捷消息" });
+    const box = (await toggle.boundingBox())!;
+    const touch = await pages[1].context().newCDPSession(pages[1]);
+    const x = box.x + box.width / 2,
+      y = box.y + box.height / 2;
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x, y }],
+    });
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x, y: y - 62 }],
+    });
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await expect(pages[1].getByText("我听牌了，听你们打牌")).toBeVisible();
+    if (!process.env.CI) {
+      await pages[1].locator(".quick-panel").evaluate(async (el) => {
+        await Promise.all(el.getAnimations().map((a) => a.finished));
+      });
+      await pages[1].screenshot({ path: "artifacts/chat-panel.png" });
+    }
+    await pages[1].getByText("这张牌要等全村签字吗？").tap();
+    await expect(pages[0].getByLabel("同桌弹幕")).toContainText(
+      "这张牌要等全村签字吗？",
+    );
+    await pages[2].getByRole("button", { name: "快捷消息" }).tap();
+    await pages[2].getByText("这手打得漂亮！").tap({ timeout: 5000 });
+    await expect(pages[0].getByLabel("同桌弹幕")).toContainText(
+      "这手打得漂亮！",
+    );
+    if (!process.env.CI) {
+      await pages[0].waitForTimeout(1250);
+      await pages[0].screenshot({ path: "artifacts/chat-desktop.png" });
+      await pages[2].screenshot({ path: "artifacts/chat-compact.png" });
+    }
+    expect(f.view(0).hand).toEqual(before.hand);
+    expect(f.view(0).version).toEqual(before.version);
+    for (const p of pages) {
+      const bar = p.locator(".bottom-bar");
+      expect(
+        await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      ).toBe(true);
+    }
+    await pages[0].reload();
+    await expect(pages[0].getByLabel("给同桌发消息")).toHaveAttribute(
+      "placeholder",
+      "发弹幕…",
+    );
+    await expect(pages[0].locator(".chat-bubble")).toHaveCount(0);
+    await expect(pages[2].locator(".chat-bubble")).toHaveCount(0, {
+      timeout: 12000,
+    });
+  } finally {
+    await Promise.all(pages.map((p) => p.close()));
     await f.close();
   }
 });

@@ -121,3 +121,81 @@ test("real websocket create/join/private deal/move/reconnect; strict messages an
     await app.close();
   }
 });
+
+test("room chat checks live seats, isolates rooms, rate limits and never changes the game", async () => {
+  const app = await createApp({
+    dbPath: ":memory:",
+    host: "127.0.0.1",
+    port: 0,
+  });
+  const url = "ws://127.0.0.1:" + app.port + "/ws";
+  const clients: WebSocket[] = [];
+  const make = async (path = "") => {
+    const c = await client(url + path);
+    clients.push(c.ws);
+    return c;
+  };
+  try {
+    const a = await make(),
+      b = await make(),
+      c = await make();
+    const token = "a".repeat(64),
+      two = "b".repeat(64),
+      third = "c".repeat(64);
+    a.send({ type: "create", capacity: 3, token, name: "甲" });
+    const room = (await a.until((m) => m.type === "snapshot")).snapshot;
+    b.send({ type: "join", code: room.code, token: two, name: "乙" });
+    await b.until((m) => m.type === "session");
+    c.send({ type: "create", capacity: 3, token: third, name: "丙" });
+    const other = (await c.until((m) => m.type === "snapshot")).snapshot;
+    const before = app.service.view(app.service.resume(token));
+    const join = async (roomId: string, token: string) => {
+      const ch = await make("/chat");
+      ch.ws.send(JSON.stringify({ roomId, token }));
+      await ch.until((m) => m.type === "ready");
+      return ch;
+    };
+    const wrong = await make("/chat");
+    const closed = new Promise((r) => wrong.ws.once("close", r));
+    wrong.ws.send(JSON.stringify({ roomId: other.roomId, token }));
+    assert.equal(await closed, 4003);
+    const aa = await join(room.roomId, token),
+      bb = await join(room.roomId, two),
+      cc = await join(other.roomId, third);
+    for (const item of [
+      { text: " " },
+      { text: "假消息", name: "乙" },
+      { text: "a".repeat(49) },
+    ]) {
+      aa.ws.send(JSON.stringify(item));
+    }
+    aa.ws.send(JSON.stringify({ text: "  好牌！\n<b>  " }));
+    const line = await bb.until((m) => m.type === "line");
+    assert.deepEqual(line, {
+      type: "line",
+      id: line.id,
+      playerId: room.myId,
+      name: "甲",
+      text: "好牌！ <b>",
+    });
+    assert.deepEqual(await aa.until((m) => m.type === "line"), line);
+    assert.equal(aa.messages.filter((m) => m.type === "error").length, 3);
+    aa.ws.send(JSON.stringify({ text: "又来" }));
+    await aa.until((m) => m.message?.includes("慢一点"));
+    assert.equal(cc.messages.length, 1);
+    assert.deepEqual(app.service.view(app.service.resume(token)), before);
+    const newer = await make();
+    newer.send({ type: "resume", token: two });
+    await newer.until((m) => m.type === "session");
+    const rejected = new Promise((r) => bb.ws.once("close", r));
+    bb.ws.send(JSON.stringify({ text: "旧座位" }));
+    assert.equal(await rejected, 4001);
+    const fresh = await join(room.roomId, two);
+    fresh.ws.send(JSON.stringify({ text: "我回来了" }));
+    await aa.until((m) => m.text === "我回来了");
+    assert.equal(cc.messages.length, 1);
+  } finally {
+    for (const ws of clients) ws.close();
+    await app.close();
+  }
+});

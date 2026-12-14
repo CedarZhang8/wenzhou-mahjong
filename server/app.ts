@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import { ZodError } from "zod";
 import { Store } from "./store.js";
+import { createChat } from "./chat.js";
 import { RoomService, type Session } from "./rooms.js";
 import {
   authSchema,
@@ -148,7 +149,9 @@ export async function createApp(options: {
     maxPayload: 8192,
     perMessageDeflate: false,
   });
+  const chat = createChat(store.chatSeats);
   server.on("upgrade", (req, socket, head) => {
+    if (req.url === "/ws/chat") return chat.upgrade(req, socket, head);
     if (req.url !== "/ws") {
       socket.destroy();
       return;
@@ -301,6 +304,7 @@ export async function createApp(options: {
     service,
     port,
     async close() {
+      chat.close();
       clearInterval(heartbeat);
       clearInterval(cleanup);
       for (const p of peers.values()) {
