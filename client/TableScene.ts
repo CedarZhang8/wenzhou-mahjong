@@ -1,12 +1,14 @@
 import { tableRow, WALL_SCALE, NEAR_RACK } from "../shared/hand-row";
 import {
   type Anchor,
+  type PlacementPath,
   type ReturnPath,
   carry,
   crossing,
   foot,
   inField,
   insertSlot,
+  place,
   recover,
 } from "./handling";
 import * as THREE from "three";
@@ -20,6 +22,7 @@ import gripURL from "./art/grasp.bin?url";
 import { Optics } from "./optics";
 import type { Showdown } from "./showdown";
 import { frameTable } from "./camera";
+import { viewPath, viewProgress } from "./views";
 import { makeTable } from "./table-model";
 import type { Snapshot, Pose } from "../shared/protocol";
 import {
@@ -63,6 +66,8 @@ type Item = {
   y: number;
   flat: boolean;
   hidden?: boolean;
+  seat?: number;
+  order?: number;
   owner?: string;
   scale?: number;
   tipDelay?: number;
@@ -104,6 +109,9 @@ export class TableScene {
   private factory: TileBatch;
   private table: ReturnType<typeof makeTable>;
   private zoom = 98;
+  private view?: ReturnType<typeof viewPath>;
+  private viewPausedAt = 0;
+  private readonly viewport = new THREE.Vector2();
   private readonly staticPose = new THREE.Object3D();
   private reorders = new Set<Drag>();
   private preview = new Map<string, number>();
@@ -149,10 +157,8 @@ export class TableScene {
   private diceRollAt = 0;
   private selected: string | null = null;
   private pitch = 33;
-  private flights = new Map<
-    string,
-    { from: THREE.Vector3; started: number; duration: number; deal?: boolean }
-  >();
+  private flights = new Map<string, PlacementPath>();
+  private rackReadyAt = 0;
   private movements: Movements;
   private anonymous: Item[] = [];
   private lastMotion = 0;
@@ -279,6 +285,7 @@ export class TableScene {
       Math.sqrt(pixels / (w * h)),
     );
     this.renderer.setDrawingBufferSize(w, h, scale);
+    this.viewport.set(w, h);
     this.renderer.domElement.style.width = w + "px";
     this.renderer.domElement.style.height = h + "px";
     this.frameCamera(w, h);
@@ -308,13 +315,36 @@ export class TableScene {
     this.optics.setEconomy(on);
     this.resize();
   }
-  setView(pitch: number, zoom = 98, yaw = this.yaw) {
-    this.yaw = THREE.MathUtils.clamp(yaw, -9, 9);
+  setView(pitch: number, zoom = 98, yaw = this.yaw, smooth = false) {
     this.cancelAll();
-    this.pitch = Math.max(25, Math.min(80, pitch));
-    this.zoom = Math.max(75, Math.min(100, zoom));
-    this.frameCamera(this.host.clientWidth, this.host.clientHeight);
+    const from = { pitch: this.pitch, zoom: this.zoom, yaw: this.yaw };
+    const to = {
+      pitch: THREE.MathUtils.clamp(pitch, 25, 80),
+      zoom: THREE.MathUtils.clamp(zoom, 75, 100),
+      yaw: THREE.MathUtils.clamp(yaw, -9, 9),
+    };
+    const now = performance.now();
+    const tracking = !!this.view && now - this.view.started < 92;
+    this.view = viewPath(from, to, now, tracking);
+    if (
+      !smooth ||
+      !this.lastRender ||
+      this.reduced.matches ||
+      this.snapshot?.reveal
+    )
+      this.moveCamera(Infinity);
     this.invalidate(0);
+  }
+  private moveCamera(now: number) {
+    const path = this.view;
+    if (!path || this.drags.size) return;
+    const t = this.reduced.matches ? 1 : viewProgress(path, now);
+    const { from, to } = path;
+    this.pitch = THREE.MathUtils.lerp(from.pitch, to.pitch, t);
+    this.zoom = THREE.MathUtils.lerp(from.zoom, to.zoom, t);
+    this.yaw = THREE.MathUtils.lerp(from.yaw, to.yaw, t);
+    this.frameCamera(this.viewport.x, this.viewport.y);
+    if (t >= 1) this.view = undefined;
   }
   // Match the first and last animated transforms to the actual visible
   // instances, including tiny variations in spacing, pitch and factory finish.
@@ -416,6 +446,7 @@ export class TableScene {
       clearTimeout(this.drawTimer);
       this.resetInput();
       this.flights.clear();
+      this.rackReadyAt = 0;
       this.returns.clear();
       this.lastDice = "";
       this.movements.clear();
@@ -520,6 +551,8 @@ export class TableScene {
             id: tile?.id ?? `concealed-${meld.seat}-${group}-${i}`,
             kind: tile?.kind,
             type: "meld",
+            seat: meld.seat,
+            order: i,
             ...pos,
             angle: ((meld.seat - this.seat()) * Math.PI) / 2,
             y: i === 3 ? 0.72 : 0.24,
@@ -586,6 +619,7 @@ export class TableScene {
           next.push({
             id,
             type: "other",
+            seat: player.seat,
             ...q,
             angle: ((player.seat - this.seat()) * Math.PI) / 2 - offset.turn,
             y: 0.57,
@@ -709,6 +743,32 @@ export class TableScene {
         }
       }
     }
+    // For a remote meld only the previous count and the newly exposed
+    // faces are public. Lift backs from that rack's open end. Never infer
+    // or transmit which private slots the other player actually used.
+    const sources = new Map<string, Item>();
+    if (!restoring && !this.reduced.matches && snapshot?.phase === "playing") {
+      for (const motion of motions) {
+        if (!["chow", "pung", "kong"].includes(motion.kind)) continue;
+        if (motion.seat === this.seat()) {
+          this.rackReadyAt = now + 104;
+          continue;
+        }
+        const exposed = next.filter(
+          (t) =>
+            t.type === "meld" &&
+            t.seat === motion.seat &&
+            !this.items.has(t.id),
+        );
+        if (!exposed.length) continue;
+        const backs = this.anonymous
+          .filter((t) => t.type === "other" && t.seat === motion.seat)
+          .slice(-exposed.length);
+        exposed.forEach((t, i) => {
+          if (backs[i]) sources.set(t.id, backs[i]);
+        });
+      }
+    }
     this.anonymous = anonymous;
     this.packStatic();
     const interactive = next.filter(
@@ -754,6 +814,10 @@ export class TableScene {
         this.drops.delete(item.id);
         this.flights.delete(item.id);
         mesh.position.set(item.x, item.y, item.z);
+        if (item.type === "public") {
+          this.lastDiscard = { id: item.id, at: now };
+          this.invalidate(936);
+        }
       }
       if (
         snapshot &&
@@ -765,9 +829,18 @@ export class TableScene {
         !this.movements.has(item.id)
       ) {
         let deal = false;
+        const source = sources.get(item.id);
         let from = old
           ? mesh.position.clone()
-          : new THREE.Vector3(item.x, item.y, item.z);
+          : source
+            ? new THREE.Vector3(source.x, source.y, source.z)
+            : new THREE.Vector3(item.x, item.y, item.z);
+        const rotation = old
+          ? mesh.quaternion.clone()
+          : new THREE.Quaternion().setFromAxisAngle(
+              THREE.Object3D.DEFAULT_UP,
+              -(source?.angle ?? item.angle),
+            );
         if (item.type === "hand" && !old) {
           const draw = motions.find(
             (m) => m.kind === "draw" && m.tile?.id === item.id,
@@ -791,15 +864,21 @@ export class TableScene {
             from = this.handPoint(
               snapshot.players.find((p) => p.id === item.owner)?.seat ?? 0,
             );
-          this.lastDiscard = { id: item.id, at: performance.now() };
+          this.lastDiscard = { id: item.id, at: now + 350 };
         }
-        this.invalidate(item.type === "public" ? 920 : 700);
-        this.flights.set(item.id, {
-          from,
-          deal,
-          started: performance.now() + (deal ? dealIndex++ * 18 : 0),
-          duration: deal ? 370 : item.type === "public" ? 310 : 650,
-        });
+        const duration = deal ? 370 : item.type === "public" ? 380 : 460;
+        const delay = deal ? dealIndex++ * 18 : 0;
+        this.invalidate(item.type === "public" ? 1286 : delay + duration + 30);
+        if (!this.reduced.matches && (item.type !== "meld" || old || source))
+          this.flights.set(item.id, {
+            from,
+            rotation,
+            across: item.type !== "meld" || old?.type === "public",
+            order: item.order ?? 0,
+            deal,
+            started: now + delay,
+            duration,
+          });
       }
       mesh.scale.setScalar(item.scale ?? 1);
       mesh.userData.type = item.type;
@@ -883,6 +962,7 @@ export class TableScene {
     this.drawn = null;
     this.select(id);
     const position = this.meshes.get(id)!.position;
+    if (this.view && !this.drags.size) this.viewPausedAt = performance.now();
     this.invalidate();
     this.drags.set(e.pointerId, {
       id,
@@ -1101,6 +1181,11 @@ export class TableScene {
   }
   private forgetDrag(drag: Drag) {
     this.drags.delete(drag.pointer);
+    if (this.view && !this.drags.size) {
+      // Freeze the hit plane while a finger is down. Resume from the
+      // exact projection the player used to choose the drop point.
+      this.view.started += performance.now() - this.viewPausedAt;
+    }
     this.held.delete(drag.id);
     const canvas = this.renderer.domElement;
     if (canvas.hasPointerCapture(drag.pointer))
@@ -1222,6 +1307,7 @@ export class TableScene {
       !finalFrame &&
       !this.drags.size &&
       !this.returns.size &&
+      !this.view &&
       this.lastRender &&
       now - this.lastRender < (this.software ? (this.economy ? 82 : 49) : 31)
     ) {
@@ -1233,6 +1319,7 @@ export class TableScene {
       ? Math.min(0.04, (now - this.lastRender) / 1000)
       : 1 / 60;
     this.lastRender = now;
+    this.moveCamera(now);
     const target = this.target;
     const dragging = this.held;
     const reveal = this.snapshot?.reveal;
@@ -1317,20 +1404,24 @@ export class TableScene {
         if (t >= 1) {
           mesh.position.copy(to);
           this.flights.delete(id);
+        } else if (!flight.deal) {
+          const rest = this.normalPose.setFromEuler(
+            this.handOrientation.set(
+              item.flat ? (item.hidden ? Math.PI / 2 : -Math.PI / 2) : handTilt,
+              -item.angle + grainZ * 0.08,
+              0,
+              "YXZ",
+            ),
+          );
+          place(flight, mesh.position, mesh.quaternion, to, rest, t);
+          continue;
         } else {
           mesh.position.copy(flight.from).lerp(to, ease);
-          if (flight.deal) {
-            handTilt = THREE.MathUtils.lerp(-Math.PI / 2, handTilt, ease);
-            mesh.position.y += Math.sin(t * Math.PI) * 0.29;
-          } else
-            mesh.position.y +=
-              Math.sin(t * Math.PI) *
-              (item.type === "meld"
-                ? 2.2
-                : item.type === "public"
-                  ? 1.45
-                  : 1.2);
+          handTilt = THREE.MathUtils.lerp(-Math.PI / 2, handTilt, ease);
+          mesh.position.y = foot(handTilt) + Math.sin(t * Math.PI) * 0.14;
         }
+      } else if (rack && now < this.rackReadyAt && !this.reduced.matches) {
+        continue;
       } else if (finalFrame) {
         // A blend of 1 can differ by an ulp, especially when a
         // rejected drop returns to a slot near the center line.
@@ -1378,6 +1469,14 @@ export class TableScene {
       dealerSide,
       now - this.diceRollAt,
     );
+    const last = this.lastDiscard;
+    const landed =
+      last &&
+      now >= last.at &&
+      now - last.at <= 930 &&
+      this.items.get(last.id)?.type === "public"
+        ? this.meshes.get(last.id)
+        : null;
     const posture = this.optics.shutter(
       this.camera,
       now,
@@ -1386,6 +1485,10 @@ export class TableScene {
       this.actor.lean,
       this.reduced.matches,
       this.actor.target,
+      landed && last
+        ? { point: landed.position, age: (now - last.at) * 0.001 }
+        : undefined,
+      (this.animateUntil - now) * 0.001,
     );
     this.actor.fitSleeve(posture, now * 0.001);
     this.optics.render(
@@ -1410,6 +1513,7 @@ export class TableScene {
       !this.frame &&
       (!finalFrame ||
         this.flights.size > 0 ||
+        (this.view && !this.drags.size) ||
         this.returns.size > 0 ||
         this.movements.busy)
     )

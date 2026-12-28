@@ -393,7 +393,15 @@ for (const capacity of [3, 4] as const)
       await expect(
         pages[0].getByRole("switch", { name: "省电模式" }),
       ).toBeChecked();
+      const cameras = pages[0].getByRole("group", { name: "快捷视角" });
+      await cameras.getByRole("button", { name: "俯视" }).click();
+      await expect(pages[0].getByLabel("俯仰角")).toHaveValue("68");
+      await cameras.getByRole("button", { name: "全桌" }).click();
+      await expect(pages[0].getByLabel("牌桌缩放")).toHaveValue("75");
       await pages[0].getByRole("button", { name: "恢复默认" }).click();
+      await expect(
+        cameras.getByRole("button", { name: "近桌" }),
+      ).toHaveAttribute("aria-pressed", "true");
       await expect(pages[0].getByLabel("水平转角")).toHaveValue("0");
       expect(errors).toEqual([]);
     } finally {

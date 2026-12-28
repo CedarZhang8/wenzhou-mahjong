@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PerspectiveCamera, Quaternion, Vector3 } from "three";
+import { Euler, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import { frameTable } from "../client/camera.js";
 import {
   carry,
@@ -8,12 +8,83 @@ import {
   foot,
   inField,
   insertSlot,
+  place,
+  supportRadius,
   reach,
   recover,
 } from "../client/handling.js";
 import { rackTilt } from "../client/placement.js";
 import { NEAR_RACK, tableRow } from "../shared/hand-row.js";
 import { PUBLIC_BOUNDS } from "../server/physics.js";
+import { views, viewPath, viewProgress } from "../client/views.js";
+
+test("camera presets and slider retargets stop exactly at the requested projection", () => {
+  for (const tracking of [true, false])
+    for (const from of views)
+      for (const to of views) {
+        const path = viewPath(from, to, 583, tracking);
+        assert.equal(viewProgress(path, 560), 0);
+        let last = 0;
+        for (let i = 0; i <= path.duration; i += 4) {
+          const value = viewProgress(path, 583 + i);
+          assert.ok(value >= last && value <= 1);
+          last = value;
+        }
+        assert.equal(viewProgress(path, 584 + path.duration), 1);
+        assert.equal(viewProgress(path, Infinity), 1);
+        assert.ok(path.duration <= (tracking ? 100 : 420));
+      }
+});
+
+test("exposed turns start upright, clear the rack and finish on the felt or kong below", () => {
+  const p = new Vector3(),
+    r = new Quaternion();
+  for (const seat of [0, 1, 2, 3])
+    for (const side of [-1, 1])
+      for (const upper of [false, true])
+        for (const travel of [0.12, 1.54, 13.07]) {
+          const turn = (-seat * Math.PI) / 2;
+          const up = new Vector3(0, 1, 0);
+          const tilt = seat === 0 ? -0.165 : 0;
+          const from = new Vector3(
+            6.2 - travel,
+            foot(tilt),
+            NEAR_RACK,
+          ).applyAxisAngle(up, turn);
+          const to = new Vector3(
+            6.2,
+            upper ? 0.72 : 0.24,
+            NEAR_RACK,
+          ).applyAxisAngle(up, turn);
+          const rotation = new Quaternion().setFromEuler(
+            new Euler(tilt, turn, 0, "YXZ"),
+          );
+          const rest = new Quaternion().setFromEuler(
+            new Euler((side * Math.PI) / 2, turn, 0, "YXZ"),
+          );
+          const path = {
+            from,
+            rotation,
+            order: upper ? 3 : 1,
+            deal: false,
+            across: false,
+            started: 0,
+            duration: 460,
+          };
+          let prior = rotation.clone();
+          for (let i = 0; i <= 160; i++) {
+            const t = i / 160;
+            place(path, p, r, to, rest, t);
+            assert.ok(p.y >= supportRadius(r) - 1e-7);
+            if (t > 0.22 && t < 0.69 && travel > 1.2)
+              assert.ok(p.y - supportRadius(r) > 1.14);
+            if (!i) assert.ok(p.distanceTo(from) < 1e-8);
+            assert.ok(prior.angleTo(r) < 0.035);
+            prior.copy(r);
+          }
+          assert.ok(r.angleTo(rest) < 1e-6 && p.distanceTo(to) < 1e-6);
+        }
+});
 
 test("insertion resists small direction reversals and reaches both ends with melds", () => {
   for (let groups = 0; groups <= 5; groups++) {

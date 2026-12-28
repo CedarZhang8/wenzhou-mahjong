@@ -6,11 +6,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
+import { handlingTake } from "./handling.mjs";
 
 const env = process.env;
 const shots = {
   window: { duration: 4.4 },
   lobby: { duration: 4.4 },
+  handling: { initial: "after27", duration: 8.25 },
   view: { initial: "after23", duration: 3.75 },
   // Keep one client, one animation clock and one wall across the cuts.
   // The four snapshots are the same moves used in the public preview.
@@ -72,7 +74,7 @@ const inputReplay = tasks.some((x) => shots[x].initial)
   ? JSON.parse(
       await readFile(
         env.REPLAY ||
-          (tasks.every((x) => x === "sequence")
+          (tasks.every((x) => x === "sequence" || x === "handling")
             ? "client/preview/positions.json"
             : "artifacts/capture/replay.json"),
         "utf8",
@@ -295,6 +297,7 @@ async function render(shot) {
       failures.push(r.url());
   });
   const gpu = await prepare(page, shot, scene);
+  const gestures = shot === "handling" ? await handlingTake(page, fps) : null;
   if (scene && ["fit", "contact"].includes(env.PROFILE)) {
     const report = await page.evaluate(async (contact) => {
       const { measureSupport } = await import("/tools/capture/fit.mjs");
@@ -338,6 +341,7 @@ async function render(shot) {
   const started = performance.now();
   try {
     for (let frame = 0; frame < frames; frame++) {
+      if (gestures) await gestures(frame);
       const t = frame / fps + Number(env.OFFSET || 0);
       const updates = (config.steps || [])
         .filter(([part]) => frame === Math.floor(frames * part))

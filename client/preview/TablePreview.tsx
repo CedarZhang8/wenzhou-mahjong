@@ -2,16 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { TableScene, type TablePosition } from "../TableScene";
 import { Icon } from "../components/Icon";
 import positions from "./positions.json";
+import { views } from "../views";
 import "./preview.css";
 
 // Opened only by a preview link. There is no useRoom, seat token, clock
 // from a live match, or command sender here. See tools/capture/preview.mts.
 const shots = positions as TablePosition[];
-const views = [
-  { name: "全桌", pitch: 25, zoom: 75, yaw: -7 },
-  { name: "近桌", pitch: 33, zoom: 98, yaw: 0 },
-  { name: "俯视", pitch: 68, zoom: 97, yaw: 0 },
-];
 const reduced = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -23,7 +19,6 @@ export default function TablePreview() {
   const [view, setView] = useState(0),
     [take, setTake] = useState(0);
   const [finished, setFinished] = useState(false);
-  const camera = useRef({ ...views[0] });
   useEffect(() => {
     const el = host.current!;
     let scene: TableScene;
@@ -41,7 +36,7 @@ export default function TablePreview() {
     table.current = scene;
     const canvas = el.querySelector("canvas")!;
     canvas.setAttribute("aria-label", "四人温州麻将的三维回放");
-    const { pitch, zoom, yaw } = camera.current;
+    const { pitch, zoom, yaw } = views[0];
     scene.setView(pitch, zoom, yaw);
     try {
       scene.setEconomy(localStorage.getItem("oujian.economy") === "1");
@@ -57,27 +52,8 @@ export default function TablePreview() {
   useEffect(() => {
     const scene = table.current;
     if (!scene) return;
-    const from = { ...camera.current },
-      to = views[view];
-    if (from.pitch === to.pitch && from.yaw === to.yaw && from.zoom === to.zoom)
-      return;
-    const start = performance.now();
-    let id = 0;
-    const move = (now: number) => {
-      const t = reduced() ? 1 : Math.min(1, (now - start) / 548);
-      const k = t * t * (3 - 2 * t);
-      const lerp = (a: number, b: number) => a + (b - a) * k;
-      const pose = (camera.current = {
-        name: to.name,
-        pitch: lerp(from.pitch, to.pitch),
-        yaw: lerp(from.yaw, to.yaw),
-        zoom: lerp(from.zoom, to.zoom),
-      });
-      scene.setView(pose.pitch, pose.zoom, pose.yaw);
-      if (t < 1) id = requestAnimationFrame(move);
-    };
-    move(start);
-    return () => cancelAnimationFrame(id);
+    const { pitch, zoom, yaw } = views[view];
+    scene.setView(pitch, zoom, yaw, true);
   }, [view]);
   useEffect(() => {
     const scene = table.current;

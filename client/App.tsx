@@ -10,6 +10,7 @@ import { Seat } from "./components/Seat";
 import { RoomChat } from "./components/RoomChat";
 import { Lobby } from "./components/Lobby";
 import { Icon } from "./components/Icon";
+import { views, type TableViewpoint } from "./views";
 import { tileAsset, tileName } from "./tile-names";
 import { preload } from "react-dom";
 import faces from "./art/faces.webp";
@@ -128,6 +129,14 @@ export default function App() {
     }
   }, [s?.phase, s?.game?.phase]);
   const canAct = room.status === "online";
+  const applyView = (view: TableViewpoint) => {
+    setZoom(view.zoom);
+    setPitch(view.pitch);
+    setYaw(view.yaw);
+    localStorage.setItem("oujian.zoom", String(view.zoom));
+    localStorage.setItem("oujian.pitch", String(view.pitch));
+    localStorage.setItem("oujian.yaw", String(view.yaw));
+  };
   const rotate = () => {
     if (!tile || isHand) return;
     room.send({
@@ -518,6 +527,20 @@ export default function App() {
       )}
       {viewOpen && (
         <section className="view-panel" aria-label="视角设置">
+          <div className="table-presets" role="group" aria-label="快捷视角">
+            {views.map((view) => (
+              <button
+                key={view.name}
+                type="button"
+                aria-pressed={
+                  pitch === view.pitch && zoom === view.zoom && yaw === view.yaw
+                }
+                onClick={() => applyView(view)}
+              >
+                {view.name}
+              </button>
+            ))}
+          </div>
           <label htmlFor="zoom">
             牌桌缩放 <b>{zoom}%</b>
           </label>
@@ -586,17 +609,7 @@ export default function App() {
               {immersive ? "显示操作栏" : "沉浸牌桌"}
             </button>
           )}
-          <button
-            className="text-button"
-            onClick={() => {
-              setZoom(98);
-              localStorage.setItem("oujian.zoom", "98");
-              setPitch(33);
-              localStorage.setItem("oujian.pitch", "33");
-              setYaw(0);
-              localStorage.removeItem("oujian.yaw");
-            }}
-          >
+          <button className="text-button" onClick={() => applyView(views[1])}>
             恢复默认
           </button>
         </section>

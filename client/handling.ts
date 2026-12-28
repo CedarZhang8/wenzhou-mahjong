@@ -102,6 +102,56 @@ export type ReturnPath = {
   duration: number;
 };
 
+export type PlacementPath = ReturnPath & {
+  deal: boolean;
+  across: boolean;
+  order: number;
+};
+
+// Height of the lowest point of the rounded shell below its centre.
+// Includes roll: this is also valid when an opponent turns a tile over.
+export function supportRadius(q: Quaternion) {
+  const { x, y, z, w } = q;
+  return (
+    0.058 +
+    0.362 * Math.abs(2 * (x * y + z * w)) +
+    0.512 * Math.abs(1 - 2 * (x * x + z * z)) +
+    0.182 * Math.abs(2 * (y * z - x * w))
+  );
+}
+
+// For exposing a group or using the accessible discard button. Manual
+// pointer releases go straight to their intended spot, never through here.
+export function place(
+  path: PlacementPath,
+  position: Vector3,
+  rotation: Quaternion,
+  to: Vector3,
+  rest: Quaternion,
+  t: number,
+) {
+  const { from, order, across } = path;
+  const upper = to.y > 0.69;
+  const distance = Math.hypot(from.x - to.x, from.z - to.z);
+  const carry = across ? 1 : smoothstep(distance, 0.22, 1.2);
+  // The entire group travels on the same clock, so adjacent pieces do
+  // not slide through each other. Only the turn and landing are staggered.
+  const travel = smoothstep(t, 0.208, 0.754);
+  const delay = Math.min(3, order) * 0.026;
+  const roll = smoothstep(t, 0.096 + delay, 0.734 + delay);
+  rotation.slerpQuaternions(path.rotation, rest, roll);
+  position.lerpVectors(from, to, travel);
+  const height = supportRadius(rotation);
+  const rise = smoothstep(t, 0, 0.219);
+  const land = smoothstep(t, 0.695 + delay, 0.91 + delay);
+  const lift = rise * (1 - land);
+  const crest = lerp(0.81, 1.86, carry) + (upper ? 1.12 : 0);
+  const floor = height + (upper ? 0.48 * travel : 0);
+  position.y =
+    Math.max(floor, lerp(position.y, crest, lift)) +
+    0.024 * Math.sin(Math.PI * smoothstep(t, 0.91 + delay, 1));
+}
+
 export function recover(
   path: ReturnPath,
   position: Vector3,

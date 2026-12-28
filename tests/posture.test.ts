@@ -16,6 +16,29 @@ import { collarLeaf } from "../client/garment.js";
 const still = new Vector4(-1, 0, 0, 0);
 const finite = (p: Vector4 | Vector3) => p.toArray().every(Number.isFinite);
 
+test("the three seats notice a manual discard at different times without idle blinking", () => {
+  const pose = new Posture();
+  const point = new Vector3(3.7, 0.24, -2.65);
+  const starts = [Infinity, Infinity, Infinity];
+  const strength = [0, 0, 0];
+  for (let i = 0; i < 100; i++) {
+    const t = i / 60;
+    pose.update(1 + t, still, undefined, { point, age: t }, 0.92 - t);
+    pose.sight.forEach((g, j) => {
+      assert.ok(finite(g));
+      if (g.z > 0.019) starts[j] = Math.min(starts[j], t);
+      strength[j] = Math.max(strength[j], g.z);
+      if (t > 0.92) assert.equal(pose.expression[j].x, 0);
+    });
+    if (i === 20) assert.ok(pose.sight[1].x > 0 && pose.sight[2].x < 0);
+  }
+  assert.ok(starts[1] < starts[0] && starts[0] < starts[2] && starts[1] > 0.08);
+  assert.ok(strength.every((x) => x > 0.29 && x < 0.57));
+  assert.ok(pose.sight.every((g) => g.lengthSq() === 0));
+  pose.update(0.56, still, undefined, undefined, 0);
+  assert.equal(pose.expression[0].x, 0);
+});
+
 test("the player follows the visible wall cut and settles without a clock jump", () => {
   for (const side of [1, 2, 3]) {
     const pose = new Posture();

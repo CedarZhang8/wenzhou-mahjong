@@ -7,7 +7,7 @@ permissions:
 jobs:
   review:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,6 +20,7 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps --no-shell chromium
       - run: node tools/capture/gestures.mjs
+        if: "!contains(github.event.head_commit.message, '[demo]')"
         env:
           BROWSER_CHANNEL: chromium
           SOFTWARE: 1
@@ -38,12 +39,32 @@ jobs:
           BROWSER_CHANNEL: chromium
           SOFTWARE: 1
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !contains(github.event.head_commit.message, '[demo]')
         with:
           name: table-study
           path: artifacts/gestures/
           retention-days: 2
       - run: npm test
+      - if: contains(github.event.head_commit.message, '[demo]')
+        run: |
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install --no-install-recommends -y ffmpeg)
+          node tools/capture/run.mjs handling
+          cd artifacts/capture
+          ffmpeg -loglevel error -i handling.mp4 -vf fps=5 -q:v 2 'pose-%02d.jpg'
+          ffprobe -v error -show_entries stream=nb_frames,width,height,duration handling.mp4
+        env:
+          BROWSER_CHANNEL: chromium
+          SOFTWARE: 1
+          W: 960
+          H: 540
+          FPS: 24
+          FRAMES: "0,16,22,41,48,54,68,81,87,92,107,116,127,132,142,157,191"
+      - uses: actions/upload-artifact@v4
+        if: always() && contains(github.event.head_commit.message, '[demo]')
+        with:
+          name: table-demo
+          path: artifacts/capture/
+          retention-days: 2
       - if: contains(github.event.head_commit.message, '[film]')
         run: |
           command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install --no-install-recommends -y ffmpeg)
@@ -67,4 +88,27 @@ jobs:
         with:
           name: table-clips
           path: artifacts/capture/
+          retention-days: 2
+  browser:
+    if: contains(github.event.head_commit.message, '[browser]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps --no-shell chromium
+      - run: npm run test:browser
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: table-browser
+          path: |
+            test-results/
+            artifacts/*.png
           retention-days: 2

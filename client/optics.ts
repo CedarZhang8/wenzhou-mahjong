@@ -298,6 +298,8 @@ export class Optics {
     lean: T.Vector4,
     freeze: boolean,
     tile?: T.Vector3,
+    landing?: { point: T.Vector3; age: number },
+    remaining = Infinity,
   ) {
     this.guests.uniforms.lean.value.copy(lean);
     if (!freeze)
@@ -309,6 +311,8 @@ export class Optics {
       this.sceneTime,
       lean,
       side < 0 || freeze ? undefined : tile,
+      freeze ? undefined : landing,
+      freeze ? 0 : remaining,
     );
     const subject =
       side >= 0
