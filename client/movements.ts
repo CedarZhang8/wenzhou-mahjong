@@ -4,6 +4,7 @@ import type { MeldTurn } from "./meld-turn";
 import type { TileBatch } from "./tile-batch";
 import type { Pose } from "../shared/protocol";
 import { progress } from "./transfer";
+import { adjacentSlots } from "./placement";
 
 export type Transfer = {
   side: number;
@@ -229,7 +230,8 @@ export class Movements {
         const other = proxies!.get(edge.id);
         if (
           !other ||
-          Math.abs(rack.position.x - other.position.x - 0.94) > 0.058 ||
+          !adjacentSlots(other.position.x, rack.position.x) ||
+          Math.abs(rack.position.z - other.position.z) > 0.16 ||
           Math.abs(other.position.y - rack.position.y) > 0.06
         )
           head.beside = undefined;

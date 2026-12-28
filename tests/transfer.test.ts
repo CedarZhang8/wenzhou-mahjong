@@ -6,6 +6,7 @@ import { overlap } from "../shared/tile-overlap.js";
 import { frameTable, HandShutter } from "../client/camera.js";
 import { Movements, type Transfer } from "../client/movements.js";
 import { NEAR_RACK, tableRow } from "../shared/hand-row.js";
+import { rackSlotX } from "../client/placement.js";
 
 test("changing the lens never drags a stationary sleeve across the cup", () => {
   const path = new HandShutter(),
@@ -220,6 +221,52 @@ test("a seated draw nudges one adjacent tile without changing its hit box or slo
   assert.equal(queue.rackPose("next", source), source);
   queue.advance(duration * (release + 0.09));
   assert.equal(queue.rackPose("next", source), source);
+});
+
+test("thumb contact follows a spaced draw slot but lets go of a departing neighbour", () => {
+  for (const groups of [[], [3], [3, 4, 3, 4, 3]]) {
+    const count = 17 - 3 * groups.length;
+    const row = tableRow(count, groups).hand;
+    const { queue, visible, move } = actor();
+    const tile = new Object3D(),
+      neighbour = new Object3D();
+    const proxies = new Map([
+      ["piece", tile],
+      ["edge", neighbour],
+    ]);
+    tile.position.set(
+      rackSlotX(row[count - 1], count - 1, count) + 0.0215,
+      0.57,
+      NEAR_RACK - 0.076,
+    );
+    neighbour.position.set(
+      rackSlotX(row[count - 2], count - 2, count) - 0.0215,
+      0.57,
+      NEAR_RACK + 0.076,
+    );
+    const target = tile.position.clone(),
+      rest = neighbour.position.clone();
+    const duration = queue.enqueue(
+      {
+        ...move,
+        side: 0,
+        draw: true,
+        to: target,
+        beside: { id: "edge", at: rest.clone(), tilt: 0, yaw: 0 },
+      },
+      0,
+    );
+    const { release } = progress(true, 0, true);
+    queue.advance(duration * (release + 0.077), proxies);
+    assert.notEqual(queue.rackPose("edge", neighbour), neighbour);
+    assert.ok(neighbour.position.equals(rest));
+    assert.ok(tile.position.equals(target));
+    neighbour.position.z -= 0.7;
+    queue.advance(duration * (release + 0.09), proxies);
+    assert.equal(queue.rackPose("edge", neighbour), neighbour);
+    queue.advance(duration * 0.966, proxies);
+    assert.ok(visible()[0].position.distanceTo(target) < 1e-7);
+  }
 });
 
 test("a draw tracks the eased insertion slot and live rack angle until handoff", () => {

@@ -41,6 +41,7 @@ import {
   grain,
   localRackOffset,
   rackSlotX,
+  adjacentSlots,
   wallPlacement,
   concealedRack,
   rackTilt,
@@ -823,9 +824,7 @@ export class TableScene {
           if (!src || !dst) continue;
           const near = side === 0;
           const beside = near
-            ? next.find(
-                (t) => t.type === "hand" && dst.x > t.x && dst.x - t.x < 1.13,
-              )
+            ? next.find((t) => t.type === "hand" && adjacentSlots(t.x, dst.x))
             : undefined;
           const delay = this.movements.enqueue(
             {

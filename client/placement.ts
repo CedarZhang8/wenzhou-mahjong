@@ -21,6 +21,13 @@ export function rackSlotX(x: number, slot: number, count: number) {
   return count % 3 === 2 && slot === count - 1 ? x + 0.097 : x;
 }
 
+// A compressed seam starts at 0.9338. The loosest draw slot is 1.037.
+// Each neighbour can sit at most 0.0215 either way inside its own slot.
+export function adjacentSlots(left: number, right: number) {
+  const space = right - left;
+  return space >= 0.89 && space <= 1.081;
+}
+
 // The carry, reach and rest poses share a physical slot. Keep the surface
 // tone, small misalignments and grip angle attached to the same piece.
 export function localRackOffset(id: string) {
