@@ -1194,6 +1194,48 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   });
   await page.mouse.up();
   expect(capture).toEqual([1, 0, "grab"]);
+  // Moving someone else's discard in a snapshot must use a smooth
+  // path with no stale position left over once the scene has gone idle.
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  const slide = await page.evaluate(() => {
+    const w = window as any,
+      s = w.testScene;
+    const update = (x: number, angle: number) =>
+      s.update({
+        ...w.testState,
+        hand: [],
+        publicTiles: [{ ...w.obstacle, x, angle }],
+      });
+    const root = s.items.get("other");
+    update(3.18, Math.PI - 0.025);
+    update(3.33, -Math.PI + 0.075);
+    return [!!root.track, root === s.items.get("other"), root.x];
+  });
+  expect(slide).toEqual([true, true, 3.33]);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  expect(
+    await page.evaluate(() => {
+      const s = (window as any).testScene;
+      const tile = s.meshes.get("other");
+      return [!!s.items.get("other").track, tile.position.x, tile.position.y];
+    }),
+  ).toEqual([false, 3.33, 0.24]);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.testScene.update(w.testState);
+    w.testCommand = undefined;
+  });
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 3 });
+  expect(await page.evaluate(() => (window as any).testScene.held.size)).toBe(
+    1,
+  );
+  await page.setViewportSize({ width: 1052, height: 756 });
+  await page.waitForFunction(() => !(window as any).testScene.drags.size);
+  await page.mouse.up();
+  expect(await page.evaluate(() => !!(window as any).testCommand)).toBe(false);
   await page.evaluate(() => (window as any).testScene.dispose());
 });
 

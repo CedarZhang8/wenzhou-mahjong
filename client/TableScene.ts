@@ -24,6 +24,7 @@ import { Movements } from "./movements";
 import { MeldTurn } from "./meld-turn";
 import { overlap } from "../shared/tile-overlap";
 import { layoutUpdate } from "./layout-update";
+import { FeltTrack } from "./felt-track";
 import { approachVector } from "./transfer";
 import { Hands } from "./hands";
 import gripURL from "./art/grasp.bin?url";
@@ -77,6 +78,7 @@ type Item = {
   seat?: number;
   order?: number;
   owner?: string;
+  track?: FeltTrack;
   scale?: number;
   tipDelay?: number;
 };
@@ -281,6 +283,11 @@ export class TableScene {
     this.invalidate(0);
     const w = this.host.clientWidth,
       h = this.host.clientHeight;
+    // A captured pointer is tied to the camera projection at pickup.
+    // Rotating an iPad or hiding its split view can invalidate that ray
+    // before the next pointerup. Never commit the old projected pose.
+    if (this.drags.size && (w !== this.viewport.x || h !== this.viewport.y))
+      this.cancelAll();
     if (!w || !h) return;
     const pixels = this.software
       ? this.economy
@@ -463,12 +470,22 @@ export class TableScene {
         this.snapshot = snapshot;
         if (change === "discards") {
           const yaw = (this.seat() * Math.PI) / 2;
+          const now = performance.now();
           for (let i = 0; i < snapshot.publicTiles.length; i++) {
             const a = previous.publicTiles[i],
               b = snapshot.publicTiles[i];
             if (a.x === b.x && a.z === b.z && a.angle === b.angle) continue;
             const item = this.items.get(b.id)!;
             const local = this.rotate(b.x, b.z, -yaw);
+            if (
+              b.ownerId !== snapshot.myId &&
+              !this.reduced.matches &&
+              !this.flights.has(b.id) &&
+              !this.movements.has(b.id)
+            ) {
+              item.track ??= new FeltTrack();
+              item.track.move(now, item, local.x, local.z, b.angle - yaw);
+            }
             item.x = local.x;
             item.z = local.z;
             item.angle = b.angle - yaw;
@@ -739,6 +756,17 @@ export class TableScene {
           const src = this.items.get(publicId);
           const dst = next.find((t) => t.id === publicId);
           if (!src || src.type !== "public" || dst?.type !== "meld") continue;
+          // An immediate claim can interrupt a remote drag. Start the
+          // reach where that discard was actually visible on this client.
+          const origin =
+            src.track && src.track.sample(now)
+              ? {
+                  ...src,
+                  x: src.track.x,
+                  z: src.track.z,
+                  angle: src.track.angle,
+                }
+              : src;
           this.invalidate(
             this.movements.enqueue(
               {
@@ -748,7 +776,7 @@ export class TableScene {
                 uncover: this.uncover(m.seat, next),
                 target: dst.id,
                 kind: dst.kind,
-                ...this.route(src, dst),
+                ...this.route(origin, dst),
               },
               now,
             ) + 50,
@@ -837,6 +865,15 @@ export class TableScene {
       }
       const mesh = this.meshes.get(item.id)!;
       const old = previousItems.get(item.id);
+      if (
+        !changedRound &&
+        old?.track &&
+        item.type === "public" &&
+        item.x === old.x &&
+        item.z === old.z &&
+        item.angle === old.angle
+      )
+        item.track = old.track;
       if (old && old.type !== item.type) {
         this.flights.delete(item.id);
         if (item.type !== "public") this.lifted.delete(item.id);
@@ -947,13 +984,21 @@ export class TableScene {
   };
   private aim(e: PointerEvent) {
     const box = this.renderer.domElement.getBoundingClientRect();
+    if (!box.width || !box.height) {
+      this.cancelAll();
+      return false;
+    }
     const x = (e.clientX - box.left) / box.width;
     const y = 1 - (e.clientY - box.top) / box.height;
     this.pointer.set(2 * x - 1, 2 * y - 1);
-    if (e.pointerType !== "mouse" || this.snapshot?.phase !== "playing")
-      return this.homeFocus();
-    if (!(x >= 0 && x < 1 && y > 0 && y <= 1)) return this.homeFocus();
-    if (this.optics.focusAt(x, y)) this.requestFocusFrame();
+    if (
+      e.pointerType !== "mouse" ||
+      this.snapshot?.phase !== "playing" ||
+      !(x >= 0 && x < 1 && y > 0 && y <= 1)
+    )
+      this.homeFocus();
+    else if (this.optics.focusAt(x, y)) this.requestFocusFrame();
+    return true;
   }
   private flatDrag() {
     if (this.drags.size !== 1 || this.held.size !== 1) return;
@@ -984,8 +1029,12 @@ export class TableScene {
       canvas.releasePointerCapture(pointer);
   }
   private down = (e: PointerEvent) => {
-    this.aim(e);
-    if (!this.active || e.button !== 0 || this.snapshot?.phase !== "playing")
+    if (
+      !this.aim(e) ||
+      !this.active ||
+      e.button !== 0 ||
+      this.snapshot?.phase !== "playing"
+    )
       return;
     const point = this.project();
     if (!point) return;
@@ -1074,7 +1123,7 @@ export class TableScene {
     e.preventDefault();
   };
   private move = (e: PointerEvent, releasing = false) => {
-    this.aim(e);
+    if (!this.aim(e)) return;
     if (this.twist?.pointer === e.pointerId) {
       const point = this.project();
       if (point) {
@@ -1306,6 +1355,7 @@ export class TableScene {
     if (!drag) return;
     this.invalidate();
     this.move(e, true);
+    if (!this.drags.has(e.pointerId)) return;
     this.sendDrag(drag, true);
     this.forgetDrag(drag);
     this.previewRow();
@@ -1357,7 +1407,12 @@ export class TableScene {
         dz = z - pose.z;
       if (
         dx * dx + dz * dz < 2.06 &&
-        overlap(pose, { x, z, angle: other.angle }, 0.841, 1.141)
+        overlap(
+          pose,
+          { x, z, angle: other.track?.angle ?? other.angle },
+          0.841,
+          1.141,
+        )
       )
         return true;
     }
@@ -1536,6 +1591,18 @@ export class TableScene {
         mesh.position.set(drop.x, 0.24, drop.z);
         mesh.rotation.set(0, -drop.angle, 0);
         mesh.rotateX(-Math.PI / 2);
+        continue;
+      }
+      if (item.track) {
+        const track = item.track;
+        if (!this.reduced.matches && !finalFrame && track.sample(now)) {
+          mesh.position.set(track.x, item.y, track.z);
+          mesh.rotation.set(-Math.PI / 2, -track.angle, 0, "YXZ");
+        } else {
+          item.track = undefined;
+          mesh.position.set(item.x, item.y, item.z);
+          mesh.rotation.set(-Math.PI / 2, -item.angle, 0, "YXZ");
+        }
         continue;
       }
       const rack = item.type === "hand";
