@@ -34,6 +34,7 @@ varying vec3 n,w;
 varying vec2 st;
 uniform sampler2D skin;
 uniform mat4 palmTile;
+uniform vec3 fingers[10];
 uniform float pressure;
 uniform vec2 articulation;
 // Cleavage contrast, vein contrast and skin-detail phase per seat.
@@ -120,7 +121,14 @@ void main(){
          .052*foldIn-.021*articulation.y;
  float rise=exp(-sq(23.*line))-.61*exp(-sq(29.*(line+.042)));
  float webFold=web*rise*(.28+.46*foldIn);
- albedo*=1.-.247*webFold;
+ // The saddle fold continues from the edge of the thumb into the
+ // palm. A second, shorter crease appears when the thumb bears weight.
+ float saddle=p.x-.177-.413*p.y+.63*p.y*p.y+.025*foldIn+.009*warmth;
+ float creaseWidth=.010+.56*fwidth(saddle);
+ float saddleLine=exp(-sq(saddle/creaseWidth))-.42*exp(-sq((saddle-.023)/creaseWidth));
+ float hollow=web*(1.-dorsal)*(.27+.73*foldIn);
+ float opposition=hollow*(saddleLine+.48*exp(-sq((saddle+.051)/creaseWidth)));
+ albedo*=1.-.295*webFold-.315*opposition;
  N=normalize(N+webFold*(.289*N.zxy-.164*N.yzx));
  float flex=thumbJoint*.71+thumbBase*(.29+.47*foldIn);
  float skinfold=features.z+172.*p.y+5.3*sin(16.*p.x+p.y*3.)+2.8*grain(p.xy*19.)+3.*p.z;
@@ -149,7 +157,7 @@ void main(){
  float wave=6.283185*(across+.035);
  float peak=cos(wave);
  float relief=extensor*(.76+.29*foldIn+.39*knuckle)*features.y;
- N=normalize(N+tx*relief*(.155*sin(wave)+.031*sin(2.*wave)));
+ N=normalize(N+tx*(relief*(.155*sin(wave)+.031*sin(2.*wave))+.16*opposition));
  albedo*=1.+relief*(.064*peak-.048+.033*warmth);
  albedo*=1.-.14*extensor*knuckle*(1.-peak);
  albedo+=.024*fold*max(0.,-narrow);
@@ -179,6 +187,20 @@ void main(){
  power+=through*vec3(.071,.059,.052)*(.72+.28*ao);
  float blood=1.-abs(dot(N,incoming(w)));
  vec3 rgb=albedo*(power+vec3(.072,.037,.027)*blood*blood);
+ // The overhead field cannot see between two curled fingers. Use the
+ // same moving finger segments as the tile shadow. A segment behind
+ // the visible surface cannot darken its own skin.
+ float shade=1.;
+ for(int i=0;i<5;i++){
+   vec3 root=fingers[2*i],axis=fingers[2*i+1]-root;
+   float along=clamp(dot(w-root,axis)/max(.0001,dot(axis,axis)),.0,1.);
+   vec3 d=root+along*axis-w;
+   float r=(i==4?.206:i==3?.133:.171)*(1.-.121*along);
+   float facing=smoothstep(-.028,.139,dot(N,d));
+   float near=1.-smoothstep(r*r,5.79*r*r,dot(d,d));
+   shade*=1.-facing*near*.576;
+ }
+ rgb*=mix(vec3(.21,.122,.092),vec3(1.),shade);
  // A broad diffuse lobe through thinner pads, a separate, smaller
  // surface reflection. Contact brightens the compressed nail bed.
  float forward=pow(max(.0,dot(v,-incoming(w))),3.);
@@ -196,11 +218,11 @@ void main(){
  rgb*=mix(vec3(1.),vec3(.51,.41,.36),contact);
  // Shade the skin beneath the cuff, preserving the two shallow wrist
  // creases as the radius turns. This stays in the hand's own frame.
- float sleeve=p.y+.023*projectedNormal.y+.018*articulation.y;
- float wristBand=1.-smoothstep(-.463,-.333,sleeve);
+ float sleeve=p.y+.036*projectedNormal.y+.024*articulation.y+.042*projectedNormal.x;
+ float wristBand=1.-smoothstep(-.471,-.257,sleeve);
  float tendon=p.y+.038*sin(13.*p.x-.46*articulation.y)+.011*warmth;
  float wristLine=exp(-sq((tendon+.276)*72.))+.63*exp(-sq((tendon+.314)*98.));
- rgb*=(1.-.465*wristBand)*(1.-.118*wristLine*(1.-.79*dorsal));
+ rgb*=(1.-.626*wristBand)*(1.-.167*wristLine*(1.-.68*dorsal));
  gl_FragColor=vec4(photograph(rgb,w).rgb,movingFocus(w));
 }`;
 const clothShader =

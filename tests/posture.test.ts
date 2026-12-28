@@ -9,12 +9,36 @@ import { test } from "node:test";
 import { Vector3, Vector4 } from "three";
 import { Posture } from "../client/posture.js";
 import { HairMotion } from "../client/hair.js";
-import { tray } from "../client/teacup.js";
+import { tray, teacup } from "../client/teacup.js";
 import { Drape } from "../client/drape.js";
 import { collarLeaf } from "../client/garment.js";
 
 const still = new Vector4(-1, 0, 0, 0);
 const finite = (p: Vector4 | Vector3) => p.toArray().every(Number.isFinite);
+
+test("tea and the recessed cup rest face the skylight, with the foot facing down", () => {
+  const points: Vector3[] = [],
+    parts: number[] = [],
+    indices: number[] = [];
+  teacup(0, indices, (p, part) => {
+    points.push(p.clone());
+    parts.push(part);
+  });
+  const seen = new Set<number>();
+  for (let i = 0; i < indices.length; i += 3) {
+    const index = indices[i],
+      part = parts[index];
+    const a = points[index],
+      b = points[indices[i + 1]],
+      c = points[indices[i + 2]];
+    const h = part === 10 ? -1.545 : 0;
+    if ([a, b, c].some((p) => p.y !== h)) continue;
+    const normal = b.clone().sub(a).cross(c.clone().sub(a));
+    assert.ok(part === 10 ? normal.y < 0 : normal.y > 0);
+    seen.add(part);
+  }
+  assert.deepEqual(seen, new Set([10, 11, 12]));
+});
 
 test("the three seats notice a manual discard at different times without idle blinking", () => {
   const pose = new Posture();

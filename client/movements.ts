@@ -688,7 +688,14 @@ export class Movements {
       // From a side rack, bring the fingers over the wood on a
       // short diagonal. The elbow clears the apron behind the wrist.
       const onWayUp = side === 1 && !draw && t < contact;
-      const radius = onWayUp ? 0.61 + 0.36 * wide : 2.78 + 0.94 * wide;
+      // Once the left player has let go, retract inside the elbow.
+      // Overswinging towards the viewer used to sweep the wrist out of
+      // the frame while its shoulder was still visible over the rail.
+      const radius = onWayUp
+        ? 0.61 + 0.36 * wide
+        : side === 1 && !draw
+          ? 1.15 + 0.61 * wide
+          : 2.78 + 0.94 * wide;
       const flare = radius * swingOut * mirror;
       const clearRail =
         0.31 *

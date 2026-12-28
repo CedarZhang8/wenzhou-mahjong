@@ -434,8 +434,20 @@ export class Fingers {
       const cradle = phase(0.472, 0.516, 0.545, 0.635);
       curl[0] += 0.224 * tuck;
       curl[1] += 0.26 * cradle;
-      shape[2] = T.MathUtils.lerp(shape[2], 0.591, tuck);
-      shape[3] = T.MathUtils.lerp(shape[3], 0.754, cradle);
+      shape[2] = T.MathUtils.lerp(shape[2], 0.702, tuck);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.811, cradle);
+      // Bring the free fingers in behind the pinch before the lifted
+      // back turns to the table. Keep their release out of phase.
+      shape[2] = T.MathUtils.lerp(
+        shape[2],
+        0.465,
+        phase(0.378, 0.451, 0.484, 0.55),
+      );
+      shape[3] = T.MathUtils.lerp(
+        shape[3],
+        0.626,
+        phase(0.361, 0.428, 0.493, 0.568),
+      );
       const reachPast = piece?.userData.clearStack
         ? 0.62 * phase(0.145, 0.254, 0.317, 0.451)
         : 0;
@@ -463,8 +475,8 @@ export class Fingers {
       // instead of reaching into the next tile with all four.
       const cradle = phase(0.118, 0.224, 0.411, 0.573);
       const loose = phase(0.151, 0.266, 0.347, 0.46);
-      shape[2] = T.MathUtils.lerp(shape[2], 0.417, loose);
-      shape[3] = T.MathUtils.lerp(shape[3], 0.531, cradle);
+      shape[2] = T.MathUtils.lerp(shape[2], 0.243, loose);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.635, cradle);
       curl[1] -= 0.183 * loose;
     }
     if (inspect) {
@@ -478,6 +490,21 @@ export class Fingers {
       shape[2] = T.MathUtils.lerp(shape[2], 0.472, load);
       curl[1] += 0.345 * tuck - 0.167 * release;
       curl[4] += 0.213 * load - 0.117 * release;
+      shape[2] = T.MathUtils.lerp(
+        shape[2],
+        -0.091,
+        phase(0.374, 0.426, 0.446, 0.492),
+      );
+      shape[3] = T.MathUtils.lerp(
+        shape[3],
+        0.744,
+        phase(0.395, 0.463, 0.511, 0.579),
+      );
+    } else if (piece?.userData.sideDraw) {
+      const trail = phase(0.644, 0.721, 0.797, 0.884);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.235, trail);
+      curl[3] += 0.33 * trail;
+      curl[2] += 0.204 * phase(0.701, 0.797, 0.831, 0.918);
     }
     shape[0] *= relaxed;
     shape[1] *= relaxed;

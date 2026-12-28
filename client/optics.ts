@@ -130,17 +130,24 @@ void main(){
  vec2 radius=(mix(.37,.0,lens.y)+3.21*coc)*px;
  // The centre stays at native sampling density. Distant objects lose
  // contrast gradually, without a halo on the sharp edge of a printed tile.
- vec3 col=center.rgb*3.;
- float weight=3.;
+ // Offset two four-ray crosses and give them different radii. A single
+ // row of horizontal samples repeats a narrow highlight on both sides
+ // of a blurred rim and leaves isolated subpixel hairs at full contrast.
+ float openLens=smoothstep(.086,.42,coc);
+ float core=mix(3.,economy?1.09:1.64,openLens);
+ vec3 col=center.rgb*core;
+ float weight=core;
  float marked=center.a;
- // Sample every other ray on battery. Keep the same focal plane.
+ // Keep the same focal plane and four/eight texture reads as before.
+ vec2 dir=vec2(.90897,.41686);
  if(radius.x>.185*px.x) for(int i=0;i<8;i++){
   if(economy && i>=4)break;
-  float phi=(economy?1.570796:.785398)*float(i);
-  vec2 dir=vec2(cos(phi),sin(phi));
-  vec4 sampleColor=sampleLens(v+radius*dir);
+  if(i==4)dir=vec2(.34784,.93755);
+  float ring=mix(1.,economy?.849:i<4?.61:1.053,openLens);
+  vec4 sampleColor=sampleLens(v+radius*dir*ring);
+  dir=vec2(-dir.y,dir.x);
   marked=max(marked,sampleColor.a);
-  float w=1.-smoothstep(.0,.35,abs(unpackDepth(sampleColor.a)-depth)*lens.x)*.80;
+  float w=1.-smoothstep(.0,.35,abs(unpackDepth(sampleColor.a)-depth)*lens.x)*(.8-.254*openLens);
   col+=sampleColor.rgb*w;
   weight+=w;
  }

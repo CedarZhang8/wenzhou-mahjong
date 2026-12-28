@@ -2118,7 +2118,11 @@ void main(){
     float gather=along*76.+1.17*sheet.z-1.736*sheet.w+3.28*bend+.82*lean.w;
     float bunched=sin(gather)-.32*sin(2.*gather+.69);
     ripples*=1.+.54*min(.0,bend);
-    ripples+=pinch*(.155*bunched-.097);
+    // Wool gathers into deeper folds on the inside of the elbow. Let
+    // the crease open as the elbow extends, before the cuff catches up.
+    float wool=s>.5?1.:0.;
+    float gatherDepth=pinch*(1.+wool*.48);
+    ripples+=gatherDepth*(.155*bunched-.097);
     float volume=(1.-.13*max(.0,s))*(center.w+ripples*(1.-.76*cuff));
     // Continue the shirt over the shoulder. The first rings tuck
     // under the yoke, the outer seam stays rounded as the elbow rises.
@@ -2132,7 +2136,7 @@ void main(){
     normal2=normalize(normal2+seam*vec3(.0,.183,.0));
     vec3 elbowAxis=normalize(cross(horizontal,radial));
     destination+=elbowAxis*pinch*.077*cos(gather);
-    normal2=normalize(normal2-elbowAxis*pinch*.725*(cos(gather)-.64*cos(2.*gather+.69)));
+    normal2=normalize(normal2-elbowAxis*gatherDepth*.725*(cos(gather)-.64*cos(2.*gather+.69)));
     // The forearm is already on its way back when the loose cloth
     // catches up. Torquing the section carries the weave with it.
     float hem=smoothstep(.42,.966,along);
@@ -2163,9 +2167,15 @@ void main(){
     float raised=(s>.5?.014:.038)*rimRoll;
     destination+=normal2*(rib*(biasCut+hang)+raised*(1.+pleat*.61));
     if(s<.5){
-      float overhang=(s<-.5?-.082:.052)+.106*under+.127*lowEdge;
+      // A diagonal placket rides over the wrist bone. Return its last
+      // edge inwards instead of leaving a bright open tube around skin.
+      float notch=sheet.z*.154+sheet.w*.136+.062*knuckle;
+      float overhang=(s<-.5?-.048:.052)+.106*under+.127*lowEdge+notch;
       destination+=elbowAxis*rib*(overhang+.15*axialSlip+.119*wristCloth.z);
-      ripples+=rimRoll*(.092+.134*pleat)-.423*smoothstep(.976,1.,along);
+      float inside=smoothstep(.96,1.,along);
+      destination-=normal2*.118*inside;
+      normal2=normalize(normal2+elbowAxis*(.43*rimRoll+.78*inside));
+      ripples+=rimRoll*(.092+.134*pleat)-.599*inside;
     }
     destination.y-=rib*(.073+.048*lowEdge);
     normal2=normalize(normal2-elbowAxis*rimRoll*(.24*pleat+.16*under));
@@ -2736,12 +2746,16 @@ void main(){
      float height=max(0.,cupWorld.y-world.y-1.545);
      vec2 shadowUV=world.xz-cupWorld.xz+vec2(.394,-.326)*height;
      float soft=1.-smoothstep(.14,1.59+.39*height,length(shadowUV));
-     float contact=restCup.w*(1.-smoothstep(.612,1.32,r));
+     // The unglazed foot bears on a narrow ring, with a softer penumbra
+     // on the inside of the turned recess as the cup leaves the tray.
+     float separation=length(world.xz-cupWorld.xz);
+     float footShade=(1.-smoothstep(.651,.849+.16*height,separation))*exp(-7.4*height);
+     float contact=restCup.w*(1.-smoothstep(.66,1.21,r));
      float polish=pow(max(0.,dot(N,normalize(v+vec3(.66,.72,.46)))),23.);
-     rgb=vec3(.158,.057,.032)*(.883+.062*wood+.083*fibre+.046*turned);
-     rgb*=(1.-.175*groove-.29*contact)*(1.-.46*soft*exp(-.711*height));
+     rgb=vec3(.102,.035,.019)*(.883+.062*wood+.083*fibre+.046*turned);
+     rgb*=(1.-.175*groove-.29*contact)*(1.-.46*soft*exp(-.711*height))*(1.-.62*footShade);
      rgb*=.69+.31*smoothstep(.0,.36,1.32-bind.z);
-     rgb+=.089*polish*(1.-contact);
+     rgb+=.048*polish*(1.-contact)*(1.-footShade);
   }else if(part>=10.){
      // Flecks in the porcelain, two underglaze lines and the reflected
      // mullions. Calculate in linear space before applying the lens.
