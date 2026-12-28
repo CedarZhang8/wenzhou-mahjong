@@ -1499,6 +1499,13 @@ export class TableScene {
       updated,
       this.actor.side >= 0 || this.dice.mesh.visible,
       this.actor,
+      !this.reduced.matches &&
+        !reveal &&
+        (this.movements.busy ||
+          this.flights.size > 0 ||
+          this.returns.size > 0 ||
+          (!!this.view && !this.drags.size) ||
+          (!finalFrame && dragging.size > 0)),
     );
     const canvas = this.renderer.domElement;
     if (

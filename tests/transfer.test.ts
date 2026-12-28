@@ -620,6 +620,48 @@ test("the cuff follows a wrist turn with inertia and resets at seat and clock ch
     }
 });
 
+test("the player's cuff turns with the fabric but its inner lip and lighting seam stay closed", () => {
+  const sleeve = new Sleeve();
+  const params = [
+    new Vector3(1.3, 1.6, 4.1),
+    new Vector3(0.14, 0.1, 0.97).normalize(),
+    new Vector3(4.9, 3.3, 17.2),
+    new Vector3(0.7, -0.65, 0.7),
+    1,
+    0,
+  ] as const;
+  sleeve.fit(...params);
+  const front = sleeve.geometry.attributes.position.array.slice();
+  sleeve.fit(
+    ...params,
+    undefined,
+    false,
+    new Vector4(0.108, -0.37, 0.72, 0.09),
+  );
+  const { normal, position, uv } = sleeve.geometry.attributes;
+  const stride = 33;
+  let motion = 0;
+  for (let k = 0; k < position.count; k++) {
+    const n = new Vector3().fromBufferAttribute(normal, k);
+    assert.ok(Math.abs(n.lengthSq() - 1) < 1e-5);
+    if (!(k % stride)) {
+      assert.equal(uv.getX(k), 0);
+      assert.equal(uv.getX(k + stride - 1), 1);
+      assert.deepEqual(
+        n,
+        new Vector3().fromBufferAttribute(normal, k + stride - 1),
+      );
+    }
+    const before = new Vector3().fromArray(front, k * 3);
+    const d = before.distanceTo(new Vector3().fromBufferAttribute(position, k));
+    if (k < stride || k > stride * 32) assert.ok(d < 1e-6);
+    motion = Math.max(motion, d);
+  }
+  assert.ok(motion > 0.2 && motion < 0.85);
+  sleeve.geometry.dispose();
+  sleeve.shadow.dispose();
+});
+
 test("sleeve shadows reuse the visible positions without displacing a joint", () => {
   const detailed = new Sleeve(),
     shadow = new Sleeve();

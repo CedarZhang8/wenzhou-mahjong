@@ -75,6 +75,7 @@ export class Sleeve {
     new Float32Array(RINGS * (SIDES + 1) * 2),
     2,
   ).setUsage(T.DynamicDrawUsage);
+  private normals?: T.Float32BufferAttribute;
   constructor() {
     const idx = [];
     for (let i = 1; i < RINGS; i++)
@@ -109,6 +110,7 @@ export class Sleeve {
     seat = 2,
     frames?: T.Vector4[],
     shadowOnly = false,
+    cloth?: T.Vector4,
   ) {
     // Two-link elbow solve with a lateral pole vector. Bending the sleeve
     // around that joint keeps its length stable when the wrist pulls back.
@@ -320,14 +322,27 @@ export class Sleeve {
       // Keep the transported sections above even when a dressed player
       // needs this mesh only in the height field.
       if (shadowOnly && i % 2 && i !== RINGS - 1) continue;
+      // Keep the inner lip registered to the wrist. The outer knit
+      // twists after the hand and bunches on the forearm as it stops.
+      // Other players already get this response in their garment shader.
+      const follow =
+        seat === 0 && cloth
+          ? T.MathUtils.smoothstep(distance, -0.06, 0.59) *
+            (1 - T.MathUtils.smoothstep(distance, 1.04, 4.37))
+          : 0;
+      const twist = follow * (cloth?.y ?? 0);
+      const bunch = follow * (cloth?.z ?? 0);
+      const drift = follow * (cloth?.x ?? 0);
+      const sag = follow * (cloth?.w ?? 0);
       for (let j = 0; j <= SIDES; j += shadowOnly ? 2 : 1) {
         const u = j / SIDES,
-          phi = u * 2 * Math.PI;
+          phi = u * 2 * Math.PI + twist;
         const fold =
           distance * 4.35 +
           2.26 * Math.sin(phi + distance * 0.87) +
           1.58 * Math.sin(phi * 2.0 + 4.4) +
-          0.29 * flex;
+          0.29 * flex -
+          1.7 * bunch;
         const ripple =
           0.091 * Math.cos(fold) +
           0.065 * Math.sin(fold * 1.74) +
@@ -339,25 +354,34 @@ export class Sleeve {
         // Twisting the wrist pulls its upper edge back along the arm.
         const cuff =
           seat === 0 ? 1 - T.MathUtils.smoothstep(distance, 0.49, 1.38) : 0;
-        const up = a.y * Math.cos(phi) + b.y * Math.sin(phi);
+        const cx = Math.cos(phi),
+          sy = Math.sin(phi);
+        const up = a.y * cx + b.y * sy;
         const drape =
           cuff *
           (0.071 * Math.sin(2 * phi + 0.69 - 0.74 * through.y) - 0.059 * up);
         const slip =
-          cuff * (0.118 * up - 0.051 + 0.047 * Math.cos(3 * phi - through.y));
+          cuff * (0.118 * up - 0.051 + 0.047 * Math.cos(3 * phi - through.y)) +
+          drift * (0.74 - 0.33 * up);
         const r =
           (broad +
             drape +
+            0.081 * bunch * Math.sin(distance * 6.9 + 2 * phi) +
             (i >= 6 ? ripple + slack : 0) +
             0.033 * Math.cos(phi * 4 + distance * 0.7)) *
           Math.cos(cap);
-        const cos = r * Math.cos(phi),
-          sin = r * 0.94 * Math.sin(phi);
+        const cos = r * cx,
+          sin = r * 0.94 * sy;
         const jn = i * (SIDES + 1) + j;
         this.p.setXYZ(
           jn,
           c.x + a.x * cos + b.x * sin + slip * dir.x,
-          c.y + a.y * cos + b.y * sin + slip * dir.y - 0.038 * cuff,
+          c.y +
+            a.y * cos +
+            b.y * sin +
+            slip * dir.y -
+            0.038 * cuff -
+            0.62 * sag,
           c.z + a.z * cos + b.z * sin + slip * dir.z,
         );
         if (!shadowOnly) this.uv.setXY(jn, u, distance + cap);
@@ -403,7 +427,60 @@ export class Sleeve {
     this.p.needsUpdate = true;
     if (!shadowOnly) {
       this.uv.needsUpdate = true;
-      this.geometry.computeVertexNormals();
+      this.fitNormals();
     }
+  }
+
+  // The knit needs two UVs at the seam but only one lighting normal.
+  // Take the circumferential and axial derivatives directly on the
+  // rings, avoiding a triangle accumulation and a second normalisation
+  // pass over the whole sleeve every time the wrist moves.
+  private fitNormals() {
+    if (!this.normals) {
+      this.normals = new T.Float32BufferAttribute(
+        new Float32Array(this.p.array.length),
+        3,
+      ).setUsage(T.DynamicDrawUsage);
+      this.geometry.setAttribute("normal", this.normals);
+    }
+    const stride = 3 * (SIDES + 1),
+      p = this.p.array,
+      n = this.normals.array;
+    for (let i = 0; i < RINGS; i++) {
+      const row = i * stride;
+      for (let j = 0; j < SIDES; j++) {
+        const k = row + 3 * j;
+        const left = j ? k - 3 : row + 3 * (SIDES - 1),
+          right = k + 3;
+        const up = i < RINGS - 1 ? k + stride : k,
+          down = i ? k - stride : k;
+        const a = p[right] - p[left],
+          b = p[right + 1] - p[left + 1],
+          c = p[right + 2] - p[left + 2];
+        const x = p[up] - p[down],
+          y = p[up + 1] - p[down + 1],
+          z = p[up + 2] - p[down + 2];
+        const nx = b * z - c * y,
+          ny = c * x - a * z,
+          nz = a * y - b * x;
+        const length2 = nx * nx + ny * ny + nz * nz;
+        if (length2 > 1e-16) {
+          const scale = 1 / Math.sqrt(length2);
+          n[k] = nx * scale;
+          n[k + 1] = ny * scale;
+          n[k + 2] = nz * scale;
+        } else {
+          // The closed shoulder cap converges to a single point.
+          n[k] = i ? n[k - stride] : 0;
+          n[k + 1] = i ? n[k + 1 - stride] : 1;
+          n[k + 2] = i ? n[k + 2 - stride] : 0;
+        }
+      }
+      const seam = row + SIDES * 3;
+      n[seam] = n[row];
+      n[seam + 1] = n[row + 1];
+      n[seam + 2] = n[row + 2];
+    }
+    this.normals.needsUpdate = true;
   }
 }

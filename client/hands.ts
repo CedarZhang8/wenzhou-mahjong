@@ -453,7 +453,7 @@ export class Hands {
     // other seats. Its proxy only needs positions for shadow casting.
     const shadowOnly = side !== 0 && posture.dressed;
     this.sleeve.visible = !shadowOnly;
-    if (shadowOnly) posture.cuff.step(time, side, wrist, through, m.rotation.z);
+    posture.cuff.step(time, side, wrist, through, m.rotation.z);
     this.cuff.fit(
       wrist,
       through,
@@ -463,6 +463,7 @@ export class Hands {
       side,
       posture.sleeve,
       shadowOnly,
+      posture.cuff.state,
     );
   }
   dispose() {

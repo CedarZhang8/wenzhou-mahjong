@@ -20,7 +20,7 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps --no-shell chromium
       - run: node tools/capture/gestures.mjs
-        if: "!contains(github.event.head_commit.message, '[demo]')"
+        if: "!contains(github.event.head_commit.message, '[demo]') && !contains(github.event.head_commit.message, '[lens]')"
         env:
           BROWSER_CHANNEL: chromium
           SOFTWARE: 1
@@ -39,12 +39,14 @@ jobs:
           BROWSER_CHANNEL: chromium
           SOFTWARE: 1
       - uses: actions/upload-artifact@v4
-        if: always() && !contains(github.event.head_commit.message, '[demo]')
+        if: always() && !contains(github.event.head_commit.message, '[demo]') && !contains(github.event.head_commit.message, '[lens]')
         with:
           name: table-study
           path: artifacts/gestures/
           retention-days: 2
       - run: npm test
+      - if: contains(github.event.head_commit.message, '[lens]')
+        run: npm run test:browser -- -g 'development scene|idle table|table preview'
       - if: contains(github.event.head_commit.message, '[demo]')
         run: |
           command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install --no-install-recommends -y ffmpeg)

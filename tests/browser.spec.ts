@@ -996,6 +996,74 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   const passes = await page.evaluate(() => (window as any).passes);
   expect(passes.render).toBe(0);
   expect(passes.present).toBeLessThanOrEqual(4);
+  // Use a bright guard colour outside the scaled 3D viewport. Neither
+  // the depth-of-field taps nor the centre pixel may sample the strip.
+  const crops = await page.evaluate(() => {
+    const s = (window as any).testScene;
+    const r = s.renderer,
+      o = s.optics,
+      gl = r.getContext();
+    const { width, height } = r.domElement;
+    const samples = [];
+    const step = o.motionScale.step;
+    for (const scale of [1, 0.768, 1]) {
+      o.motionScale.step = () => scale;
+      o.buffer.scissorTest = false;
+      r.setRenderTarget(o.buffer);
+      r.setClearColor(0xff00ff, 1);
+      r.clear();
+      r.setClearColor(0x000000, 0);
+      r.setRenderTarget(null);
+      o.render(
+        r,
+        s.scene,
+        s.camera,
+        performance.now(),
+        false,
+        false,
+        s.actor,
+        true,
+      );
+      o.present(r, s.camera, true);
+      const a = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, a);
+      let guard = 0,
+        brightness = 0,
+        edge = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        if (a[i] > 220 && a[i + 1] < 20 && a[i + 2] > 220) guard++;
+        brightness += a[i] + a[i + 1] + a[i + 2];
+        if (i >= (height - 2) * width * 4 || i % (width * 4) >= (width - 2) * 4)
+          edge += a[i] + a[i + 1] + a[i + 2];
+      }
+      const aim = s.camera.position
+        .clone()
+        .set(1.4, 0.48, -0.6)
+        .project(s.camera);
+      s.pointer.set(aim.x, aim.y);
+      const point = s.project();
+      samples.push({
+        guard,
+        edge,
+        brightness,
+        texels: o.buffer.viewport.z,
+        width,
+        error: gl.getError(),
+        hit: Math.hypot(point.x - 1.4, point.z + 0.6),
+      });
+    }
+    o.motionScale.step = step;
+    return samples;
+  });
+  for (const sample of crops) {
+    expect(sample.error).toBe(0);
+    expect(sample.hit).toBeLessThan(0.00001);
+    expect(sample.guard).toBe(0);
+    expect(sample.brightness / crops[0].brightness).toBeCloseTo(1, 1);
+    expect(sample.edge / crops[0].edge).toBeGreaterThan(0.85);
+  }
+  expect(crops[1].texels).toBe(Math.round(0.768 * crops[0].width));
+  expect(crops[2].texels).toBe(crops[0].width);
   await page.evaluate(() => (window as any).testScene.dispose());
 });
 

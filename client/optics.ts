@@ -1,4 +1,5 @@
 import * as T from "three";
+import { MotionScale } from "./motion-scale";
 import type { Hands } from "./hands";
 import { frameTable, HandShutter } from "./camera";
 import { Daylight, focus } from "./daylight";
@@ -64,6 +65,7 @@ void main(){
 
 const depthCode = `
 uniform sampler2D exposure;
+uniform vec4 crop;
 varying vec2 lens;
 float unpackDepth(float a){
   return a>.73?max(.0,(a-.747)/.37):a;
@@ -81,7 +83,7 @@ void main(){
   float rack=-(viewMatrix*vec4(0.,.64,8.62,1.)).z;
   float home=4.5/max(2.,rack+.81);
   vec2 target=vec2(0.);
-  ivec2 size=textureSize(exposure,0);
+  ivec2 size=ivec2(vec2(textureSize(exposure,0))*crop.xy+.5);
   for(int i=0;i<4;i++){
     vec2 at=focusUV[i];
     vec2 sampleFocus=vec2(home,0.);
@@ -104,6 +106,11 @@ uniform float exposureTime;
 uniform bool economy;
 uniform float noiseSeed;
 varying vec2 v;
+// Use normalised lens coordinates even at a fractional internal size.
+// Clamp taps to the last drawn texel, never the stale strip beyond it.
+vec4 sampleLens(vec2 at){
+  return texture2D(exposure,min(at*crop.xy,crop.zw));
+}
 float grain(vec2 p){
   vec3 p3=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
   p3+=dot(p3,p3.yxz+33.33+noiseSeed);
@@ -112,7 +119,7 @@ float grain(vec2 p){
 void main(){
  vec2 c=v-.5;
  float d2=dot(c,c);
- vec4 center=texture2D(exposure,v);
+ vec4 center=sampleLens(v);
  float depth=unpackDepth(center.a);
  float ratio=depth*lens.x;
  // Keep the old near-rack tolerance at rest. When aiming, let objects
@@ -131,7 +138,7 @@ void main(){
   if(economy && i>=4)break;
   float phi=(economy?1.570796:.785398)*float(i);
   vec2 dir=vec2(cos(phi),sin(phi));
-  vec4 sampleColor=texture2D(exposure,v+radius*dir);
+  vec4 sampleColor=sampleLens(v+radius*dir);
   marked=max(marked,sampleColor.a);
   float w=1.-smoothstep(.0,.35,abs(unpackDepth(sampleColor.a)-depth)*lens.x)*.80;
   col+=sampleColor.rgb*w;
@@ -145,10 +152,10 @@ void main(){
  // probing the swept edges of a sleeve moving across a static tile.
  if(exposureTime>.0 && marked<.73){
    vec2 stepUV=.366*swipe.xy;
-   marked=max(texture2D(exposure,v+stepUV).a,texture2D(exposure,v-stepUV).a);
+   marked=max(sampleLens(v+stepUV).a,sampleLens(v-stepUV).a);
    if(!economy&&marked<.73){
      stepUV*=.41;
-     marked=max(texture2D(exposure,v+stepUV).a,texture2D(exposure,v-stepUV).a);
+     marked=max(sampleLens(v+stepUV).a,sampleLens(v-stepUV).a);
    }
  }
  if(exposureTime>.0 && marked>=.73){
@@ -172,7 +179,7 @@ void main(){
       float ring=fract(.226+float(i)*.57142857);
       vec2 aperturePoint=pupil*sqrt(1.45*ring+.046);
       pupil=spin*pupil;
-      vec4 tap=texture2D(exposure,v+path*f+aperturePoint*radius);
+      vec4 tap=sampleLens(v+path*f+aperturePoint*radius);
       float visible=step(.73,tap.a);
       float w=1.-f*f*.85;
       scan+=mix(col,tap.rgb,max(inside,visible))*w;
@@ -203,6 +210,7 @@ export class Optics {
   private prevAt = 0;
   private shadowsInvalid = true;
   private sceneTime = 0;
+  private readonly motionScale = new MotionScale();
   private guests: ReturnType<typeof makeGuests>;
   private textures: T.Texture[];
   constructor(
@@ -256,6 +264,7 @@ export class Optics {
       new T.ShaderMaterial({
         uniforms: {
           exposure: { value: this.buffer.texture },
+          crop: { value: new T.Vector4(1, 1, 1, 1) },
           focusUV: { value: this.focusUV },
           px: { value: new T.Vector2(1, 1) },
           noiseSeed: { value: 0 },
@@ -362,6 +371,7 @@ export class Optics {
     refresh: boolean,
     dynamic: boolean,
     actor: Hands,
+    moving = false,
   ) {
     const { width, height } = renderer.domElement;
     if (this.width !== width || this.height !== height) {
@@ -374,7 +384,24 @@ export class Optics {
         density / height,
       );
     }
-    this.output.material.uniforms.noiseSeed.value = (now * 0.001) % 7;
+    const u = this.output.material.uniforms;
+    const scale = this.motionScale.step(
+      now,
+      moving && !this.software && !u.economy.value,
+      renderer.getPixelRatio(),
+    );
+    const w = Math.max(1, Math.round(width * scale)),
+      h = Math.max(1, Math.round(height * scale));
+    this.buffer.viewport.set(0, 0, w, h);
+    this.buffer.scissor.set(0, 0, w, h);
+    this.buffer.scissorTest = scale < 1;
+    u.crop.value.set(
+      w / width,
+      h / height,
+      (w - 0.5) / width,
+      (h - 0.5) / height,
+    );
+    u.noiseSeed.value = (now * 0.001) % 7;
     renderer.info.autoReset = false;
     renderer.info.reset();
     if (refresh || dynamic || this.shadowsInvalid)
