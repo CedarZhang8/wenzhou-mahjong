@@ -921,6 +921,71 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   // Rejection restores the original hand without mutating the authoritative snapshot.
   await page.evaluate(() => (window as any).testDone(false));
   await expect.poll(position).toEqual(resting);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  // Twist the carried tile about the same release point on a tablet.
+  // No finger is allowed to submit a second discard.
+  const touch = await page.context().newCDPSession(page);
+  const finger = { id: 1, ...to };
+  const east = { id: 2, ...project(box, 3.2, -0.6, 0.48) };
+  const south = { id: 2, ...project(box, 1.4, 1.2, 0.48) };
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ id: 1, ...from }],
+  });
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [finger],
+  });
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [finger, east],
+  });
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [finger, south],
+  });
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await touch.detach();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).testCommand.angle))
+    .toBeCloseTo(Math.PI / 2, 1);
+  const twisted = await page.evaluate(() => {
+    const w = window as any;
+    return {
+      ...w.testCommand,
+      held: w.testScene.held.size,
+      active: !!w.testScene.twist,
+    };
+  });
+  expect(twisted.x).toBeCloseTo(c.x, 1);
+  expect(twisted.z).toBeCloseTo(c.z, 1);
+  expect(twisted.held).toEqual(0);
+  expect(twisted.active).toEqual(false);
+  await page.evaluate(() => (window as any).testDone(false));
+  await expect.poll(position).toEqual(resting);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  // The wheel is scoped to a held tile, and a normal release preserves yaw.
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 4 });
+  await page.mouse.wheel(0, 100);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as any).testScene.held.get("tile")?.pose.angle,
+      ),
+    )
+    .toBeCloseTo(Math.PI / 12, 3);
+  await page.mouse.up();
+  const turned = await page.evaluate(() => (window as any).testCommand);
+  expect(turned.angle).toBeCloseTo(Math.PI / 12, 3);
+  expect(turned.x).toBeCloseTo(c.x, 3);
+  expect(turned.z).toBeCloseTo(c.z, 3);
+  await page.evaluate(() => (window as any).testDone(false));
+  await expect.poll(position).toEqual(resting);
   await drag();
   await page.waitForTimeout(100);
   const confirmed = await position();

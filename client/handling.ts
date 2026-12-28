@@ -25,6 +25,31 @@ export function inField(x: number, z: number, seat: number) {
   return Math.abs(z) <= reach(seat) && Math.abs(x) <= reach(seat + 1);
 }
 
+export const wrapAngle = (radians: number) =>
+  Math.atan2(Math.sin(radians), Math.cos(radians));
+
+// A wheel notch is about 100 CSS pixels or three lines. Preserve fine
+// trackpad deltas and keep one large event from spinning all the way round.
+export function wheelTurn(delta: number, mode: number) {
+  const turns = mode === 0 ? delta / 100 : mode === 1 ? delta / 3 : delta;
+  return (Math.PI / 12) * clamp(turns, -2, 2);
+}
+
+// Read a two-finger turn in the physical plane of the felt. At the
+// centre the direction is undefined; resume from a new baseline as the
+// fingers separate instead of flipping the tile over by half a turn.
+export class TileTwist {
+  private bearing?: number;
+  turn(pose: Pose, finger: Point) {
+    const x = finger.x - pose.x,
+      z = finger.z - pose.z;
+    const angle = x * x + z * z < 0.114 ? undefined : Math.atan2(z, x);
+    if (angle !== undefined && this.bearing !== undefined)
+      pose.angle = wrapAngle(pose.angle + angle - this.bearing);
+    this.bearing = angle;
+  }
+}
+
 // An extra tenth of a seam keeps a pen or finger on one side of a
 // boundary until it has unambiguously crossed into the next slot.
 export function insertSlot(
@@ -105,7 +130,13 @@ export function crossing(
   const reference = Math.min(horizontal, anchor.pointerZ);
   const edge = Math.min(reach(seat), reference - 0.71);
   const start = Math.max(edge + 0.2, reference - 0.27);
-  return clamp((start - z) / (start - edge), 0, 1);
+  const inRow = clamp((start - z) / (start - edge), 0, 1);
+  // Cross-fade into the ground plane before arrival. A hard switch
+  // at the slot boundary would skip part of the turn on a diagonal.
+  const flat = reach(seat);
+  const begin = Math.max(flat + 0.2, anchor.pointerZ - 0.27);
+  const direct = clamp((begin - z) / (begin - flat), 0, 1);
+  return lerp(inRow, direct, smoothstep(inRow, 0.21, 0.86));
 }
 
 export function foot(tilt: number) {

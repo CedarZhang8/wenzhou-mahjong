@@ -20,6 +20,9 @@ import {
   landingHeight,
   place,
   RackRail,
+  TileTwist,
+  wheelTurn,
+  wrapAngle,
   supportRadius,
   reach,
   recover,
@@ -28,6 +31,31 @@ import { rackTilt } from "../client/placement.js";
 import { NEAR_RACK, tableRow } from "../shared/hand-row.js";
 import { PUBLIC_BOUNDS } from "../server/physics.js";
 import { views, viewPath, viewProgress } from "../client/views.js";
+
+test("turning a held tile preserves its centre and crosses the angle seam continuously", () => {
+  assert.equal(wheelTurn(100, 0), wheelTurn(3, 1));
+  assert.equal(wheelTurn(-1, 2), -Math.PI / 12);
+  assert.ok(wheelTurn(1408, 0) <= Math.PI / 6);
+  const pose = { x: 1.32, z: 2.17, angle: Math.PI - 0.016 };
+  const first = pose.angle;
+  const twist = new TileTwist();
+  for (const arc of [
+    0, 0.01, 0.03, 0.063, 0.16, 0.32, 0.65, 0.88, 1.411, 1.62,
+  ]) {
+    const theta = Math.PI - 0.11 + arc;
+    twist.turn(pose, {
+      x: pose.x + Math.cos(theta),
+      z: pose.z + Math.sin(theta),
+    });
+    assert.ok(Math.abs(wrapAngle(pose.angle - first) - arc) < 1e-10);
+    assert.equal(pose.x, 1.32);
+    assert.equal(pose.z, 2.17);
+  }
+  const current = pose.angle;
+  twist.turn(pose, { x: pose.x + 0.01, z: pose.z });
+  twist.turn(pose, { x: pose.x - 1, z: pose.z });
+  assert.equal(pose.angle, current);
+});
 
 test("a stacked release clears the other tile and stays on its face ray while it lands", () => {
   const camera = new PerspectiveCamera();

@@ -4,6 +4,9 @@ import {
   type PlacementPath,
   type ReturnPath,
   RackRail,
+  TileTwist,
+  wheelTurn,
+  wrapAngle,
   carry,
   crossing,
   foot,
@@ -93,6 +96,7 @@ type Drag = {
   startX: number;
   startY: number;
   moved: boolean;
+  touch: boolean;
   wasSelected: boolean;
 };
 export type SceneCommand = (
@@ -127,6 +131,7 @@ export class TableScene {
   private items = new Map<string, Item>();
   private drags = new Map<number, Drag>();
   private held = new Map<string, Drag>();
+  private twist?: { pointer: number; drag: Drag; turn: TileTwist };
   private returns = new Map<string, ReturnPath>();
   private publicMoves = new Map<string, Pose>();
   private lifted = new Map<string, number | null>();
@@ -230,6 +235,7 @@ export class TableScene {
     canvas.addEventListener("pointerleave", this.homeFocus);
     canvas.addEventListener("pointercancel", this.homeFocus);
     canvas.addEventListener("pointerup", this.up);
+    canvas.addEventListener("wheel", this.wheel, { passive: false });
     canvas.addEventListener("pointercancel", this.cancel);
     canvas.addEventListener("lostpointercapture", this.cancel);
     canvas.addEventListener("contextmenu", this.context);
@@ -949,6 +955,34 @@ export class TableScene {
     if (!(x >= 0 && x < 1 && y > 0 && y <= 1)) return this.homeFocus();
     if (this.optics.focusAt(x, y)) this.requestFocusFrame();
   }
+  private flatDrag() {
+    if (this.drags.size !== 1 || this.held.size !== 1) return;
+    const drag = this.held.values().next().value;
+    if (
+      !drag ||
+      (drag.type === "hand" && (drag.slot >= 0 || !this.canDiscard()))
+    )
+      return;
+    if (inField(drag.pose.x, drag.pose.z, this.seat())) return drag;
+  }
+  private wheel = (e: WheelEvent) => {
+    if (!this.active || e.ctrlKey || e.metaKey || !e.deltaY) return;
+    const drag = this.flatDrag();
+    if (!drag || drag.touch) return;
+    e.preventDefault();
+    drag.pose.angle = wrapAngle(
+      drag.pose.angle + wheelTurn(e.deltaY, e.deltaMode),
+    );
+    this.invalidate(0);
+  };
+  private endTwist() {
+    if (!this.twist) return;
+    const { pointer } = this.twist;
+    this.twist = undefined;
+    const canvas = this.renderer.domElement;
+    if (canvas.hasPointerCapture(pointer))
+      canvas.releasePointerCapture(pointer);
+  }
   private down = (e: PointerEvent) => {
     this.aim(e);
     if (!this.active || e.button !== 0 || this.snapshot?.phase !== "playing")
@@ -963,6 +997,22 @@ export class TableScene {
     }
     const hits = this.ray.intersectObjects(proxies, true);
     const id = hits[0]?.object.userData.id as string | undefined;
+    // A second finger on a different tile always starts its own drag.
+    // Only a finger on this tile or nearby empty felt twists the first.
+    const flat =
+      e.pointerType === "touch" && !this.twist ? this.flatDrag() : undefined;
+    if (
+      flat?.touch &&
+      (!id || id === flat.id) &&
+      Math.hypot(point.x - flat.pose.x, point.z - flat.pose.z) < 3.4
+    ) {
+      const turn = new TileTwist();
+      turn.turn(flat.pose, point);
+      this.twist = { pointer: e.pointerId, drag: flat, turn };
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      return;
+    }
     if (!id) {
       if (!this.drags.size) {
         this.select(null);
@@ -1016,6 +1066,7 @@ export class TableScene {
       startX: e.clientX,
       startY: e.clientY,
       moved: false,
+      touch: e.pointerType === "touch",
       wasSelected,
     });
     this.renderer.domElement.setPointerCapture(e.pointerId);
@@ -1024,6 +1075,15 @@ export class TableScene {
   };
   private move = (e: PointerEvent, releasing = false) => {
     this.aim(e);
+    if (this.twist?.pointer === e.pointerId) {
+      const point = this.project();
+      if (point) {
+        this.twist.turn.turn(this.twist.drag.pose, point);
+        this.invalidate(0);
+      }
+      e.preventDefault();
+      return;
+    }
     const drag = this.drags.get(e.pointerId);
     if (!drag) return;
     if (
@@ -1050,8 +1110,8 @@ export class TableScene {
       if (!hand?.length) return;
       const horizontal = drag.rail!.follow(this.pointer.x);
       const x = drag.rail!.x;
-      drag.progress = crossing(anchor, point.z, this.seat(), horizontal);
       const previous = drag.slot;
+      drag.progress = crossing(anchor, point.z, this.seat(), horizontal);
       // The decision to insert changes only after a deliberate forward
       // motion. The rendered tilt is continuous through this boundary.
       drag.slot =
@@ -1060,6 +1120,10 @@ export class TableScene {
           : -1;
       drag.pose.x = drag.slot < 0 ? drag.point.x : hand[drag.slot].x;
       drag.pose.z = drag.slot < 0 ? drag.point.z : 8;
+      if (drag.slot >= 0) {
+        drag.pose.angle = 0;
+        if (this.twist?.drag === drag) this.endTwist();
+      }
       if (first || previous !== drag.slot) this.previewRow();
       drag.pickedUp = Math.max(
         drag.pickedUp,
@@ -1218,6 +1282,7 @@ export class TableScene {
     this.invalidate(duration + 24);
   }
   private forgetDrag(drag: Drag) {
+    if (this.twist?.drag === drag) this.endTwist();
     this.drags.delete(drag.pointer);
     if (this.view && !this.drags.size) {
       // Freeze the hit plane while a finger is down. Resume from the
@@ -1231,6 +1296,11 @@ export class TableScene {
     canvas.style.cursor = this.drags.size ? "grabbing" : "grab";
   }
   private up = (e: PointerEvent) => {
+    if (this.twist?.pointer === e.pointerId) {
+      this.move(e, true);
+      this.endTwist();
+      return;
+    }
     const drag = this.drags.get(e.pointerId);
     if (!drag) return;
     this.invalidate();
@@ -1241,6 +1311,10 @@ export class TableScene {
     this.returnToRow(drag);
   };
   private cancel = (e: PointerEvent) => {
+    if (this.twist?.pointer === e.pointerId) {
+      this.endTwist();
+      return;
+    }
     const drag = this.drags.get(e.pointerId);
     if (!drag) return;
     this.invalidate();
@@ -1365,7 +1439,9 @@ export class TableScene {
       over,
       drag.rail,
     );
-    const yaw = mesh.userData.jitter * 0.08 * (1 - drag.progress);
+    const yaw =
+      mesh.userData.jitter * 0.08 * (1 - drag.progress) -
+      drag.pose.angle * THREE.MathUtils.smoothstep(drag.progress, 0.49, 0.945);
     mesh.rotation.set(tilt, yaw, 0, "YXZ");
   }
   // Software WebGL may take longer than a frame to draw a hand. Let
@@ -1526,7 +1602,21 @@ export class TableScene {
         // rejected drop returns to a slot near the center line.
         mesh.position.copy(to);
       } else mesh.position.lerp(to, 1 - Math.exp(-seconds * 18));
-      mesh.rotation.set(0, -item.angle + grainZ * 0.08, 0);
+      let yaw = -item.angle + grainZ * 0.08;
+      if (
+        item.type === "public" &&
+        !flight &&
+        mesh.userData.presented &&
+        !finalFrame
+      ) {
+        // The network normalises yaw to +/-pi. Travel along the short
+        // arc even when the response crosses that seam.
+        const q = mesh.quaternion;
+        const last = 2 * Math.atan2(q.y, q.w);
+        const delta = wrapAngle(last - yaw);
+        if (Math.abs(delta) > 0.0001) yaw += delta * Math.exp(-seconds * 26);
+      }
+      mesh.rotation.set(0, yaw, 0);
       if (item.flat) mesh.rotateX(item.hidden ? Math.PI / 2 : -Math.PI / 2);
       else if (item.type === "hand") mesh.rotateX(handTilt);
     }
@@ -1661,6 +1751,7 @@ export class TableScene {
     c.removeEventListener("pointerleave", this.homeFocus);
     c.removeEventListener("pointercancel", this.homeFocus);
     c.removeEventListener("pointerup", this.up);
+    c.removeEventListener("wheel", this.wheel);
     c.removeEventListener("pointercancel", this.cancel);
     c.removeEventListener("lostpointercapture", this.cancel);
     c.removeEventListener("contextmenu", this.context);
