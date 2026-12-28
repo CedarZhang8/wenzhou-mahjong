@@ -5,6 +5,79 @@ on:
 permissions:
   contents: read
 jobs:
+  panels:
+    if: contains(github.event.head_commit.message, '[panels]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { part: A1, first: 0, end: 84 }
+          - { part: A2, first: 84, end: 163 }
+          - { part: B, first: 163, end: 249 }
+          - { part: C, first: 249, end: 360 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps --no-shell chromium
+      - run: |
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install --no-install-recommends -y ffmpeg)
+          node tools/capture/run.mjs sequence
+          cd artifacts/capture
+          mv sequence.mp4 "$PART.mp4"
+          mv sequence/metrics.json "$PART-metrics.json"
+          test "$(ffprobe -v error -show_entries stream=nb_frames -of csv=p=0 "$PART.mp4")" = "$(( END - FIRST ))"
+        env:
+          BROWSER_CHANNEL: chromium
+          SOFTWARE: '1'
+          W: 960
+          H: 540
+          FPS: 24
+          DESKTOP: '1'
+          FRAMES: '61,92,96,112,119,124,141,192,223,269,276,296,303,309,336'
+          PART: ${{ matrix.part }}
+          FIRST: ${{ matrix.first }}
+          END: ${{ matrix.end }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: table-part-${{ matrix.part }}
+          path: artifacts/capture/
+          retention-days: 1
+  join:
+    runs-on: ubuntu-latest
+    needs: panels
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: table-part-*
+          merge-multiple: true
+          path: clips
+      - run: |
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install --no-install-recommends -y ffmpeg)
+          cd clips
+          printf "file '%s.mp4'\n" A1 A2 > list
+          ffmpeg -loglevel error -f concat -i list -c copy -movflags +faststart A.mp4
+          printf "file '%s.mp4'\n" A B C > list
+          ffmpeg -loglevel error -f concat -i list -c copy -movflags +faststart sequence.mp4
+          test "$(ffprobe -v error -show_entries stream=nb_frames -of csv=p=0 sequence.mp4)" = 360
+          rm list A1.mp4 A2.mp4
+          for part in A B C; do
+            mkdir "$part"
+            ffmpeg -loglevel error -i "$part.mp4" -vf fps=4 -q:v 2 "$part/%02d.jpg"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: table-clips
+          path: clips/
+          retention-days: 2
   public:
     if: contains(github.event.head_commit.message, '[public-')
     runs-on: ubuntu-latest

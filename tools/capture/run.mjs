@@ -318,6 +318,19 @@ async function render(shot) {
     shot === "still"
       ? 1
       : Math.round(Number(env.LENGTH || config.duration) * fps);
+  // Split a long take into jobs. The simulation still starts at zero and
+  // advances every gesture at the full time base, even in the lead-in.
+  const first = Number(env.FIRST || 0);
+  const end = Number(env.END || frames);
+  if (
+    first < 0 ||
+    end > frames ||
+    first >= end ||
+    !Number.isInteger(first) ||
+    !Number.isInteger(end) ||
+    (shot !== "sequence" && (first || end !== frames))
+  )
+    throw Error("Invalid range for the replay");
   const direct =
     scene &&
     frames > 1 &&
@@ -346,7 +359,8 @@ async function render(shot) {
           economy: o.output.material.uniforms.economy.value,
         };
       }))),
-    frames,
+    frames: end - first,
+    first,
     fps,
     viewport,
     pitch,
@@ -358,7 +372,7 @@ async function render(shot) {
   };
   const started = performance.now();
   try {
-    for (let frame = 0; frame < frames; frame++) {
+    for (let frame = 0; frame < end; frame++) {
       if (gestures) await gestures(frame);
       const t = frame / fps + Number(env.OFFSET || 0);
       const updates = (config.steps || [])
@@ -370,6 +384,7 @@ async function render(shot) {
       const info = await page.evaluate(
         async ({
           frame,
+          first,
           frames,
           change,
           shot,
@@ -428,7 +443,22 @@ async function render(shot) {
             s.setView(pitch + dp, zoom, yaw + dy);
           } else if (!frame) s.setView(pitch, zoom, yaw);
           for (const key of updates) s.update(window.replay[key]);
+          if (frame < first - 2) {
+            const { render, present } = s.optics;
+            s.optics.render = s.optics.present = () => false;
+            try {
+              s.animate();
+            } finally {
+              Object.assign(s.optics, {
+                render,
+                present,
+                shadowsInvalid: true,
+              });
+            }
+            return null;
+          }
           s.animate();
+          if (frame < first) return null;
           const { calls, triangles } = s.renderer.info.render;
           const gl = s.renderer.getContext();
           if (gl.isContextLost()) throw Error("WebGL context lost");
@@ -445,6 +475,7 @@ async function render(shot) {
         },
         {
           frame,
+          first,
           frames,
           shot,
           pitch,
@@ -456,10 +487,12 @@ async function render(shot) {
           upload: direct,
         },
       );
-      if (direct && ((frame + 1) % batchSize === 0 || frame === frames - 1)) {
-        await drainFrames(page, film, (frame % batchSize) + 1);
-      }
       if (failures.length) throw Error(failures.join("\n"));
+      if (frame < first) continue;
+      const index = frame - first;
+      if (direct && ((index + 1) % batchSize === 0 || frame === end - 1)) {
+        await drainFrames(page, film, (index % batchSize) + 1);
+      }
       if (info) {
         if (env.PROFILE === "1")
           console.log(
