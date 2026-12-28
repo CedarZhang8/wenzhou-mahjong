@@ -1392,6 +1392,7 @@ async function focusDetail(page: Page, x: number, y: number, shot: string) {
 
 test("table preview lets a visitor practise and retrieve one discard without a room", async ({
   page,
+  hasTouch,
 }) => {
   const sockets: string[] = [];
   const errors: string[] = [];
@@ -1416,7 +1417,21 @@ test("table preview lets a visitor practise and retrieve one discard without a r
     timeout: 45000,
   });
   const box = (await canvas.boundingBox())!;
-  const touch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+  // A WebKit device context can deliver trusted touch events while
+  // reporting zero hardware touch points on a desktop runner.
+  if (hasTouch)
+    await page.evaluate(() => {
+      const w = window as any;
+      w.receivedTouch = 0;
+      document.addEventListener(
+        "pointerdown",
+        (event) => {
+          if (event.isTrusted && event.pointerType === "touch")
+            w.receivedTouch++;
+        },
+        true,
+      );
+    });
   for (const x of [0, 1.88]) {
     const a = project(box, x, 8);
     const b = project(box, -2.9, 3.31, 0.48);
@@ -1430,7 +1445,7 @@ test("table preview lets a visitor practise and retrieve one discard without a r
       timeout: 15000,
     });
     if (x === 0) await page.screenshot({ path: "artifacts/practice.png" });
-    if (touch) await back.tap();
+    if (hasTouch) await back.tap();
     else await back.click();
     await expect(page.getByRole("button", { name: "重摆" })).toBeEnabled();
     await expect(canvas).toHaveAttribute("aria-busy", "false", {
@@ -1443,11 +1458,20 @@ test("table preview lets a visitor practise and retrieve one discard without a r
   ).toBeVisible();
   await page.getByRole("button", { name: "试手" }).click();
   await expect(canvas).toBeVisible();
-  if (touch) {
+  if (hasTouch) {
     const top = page.getByRole("button", { name: "俯视" });
     await top.tap();
     await expect(top).toHaveAttribute("aria-pressed", "true");
-    await page.screenshot({ path: "artifacts/tablet-overhead.png" });
+    expect(
+      await page.evaluate(() => (window as any).receivedTouch),
+    ).toBeGreaterThanOrEqual(3);
+    await page.evaluate(async () => {
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    });
+    await page.screenshot({
+      path: "artifacts/tablet-overhead.png",
+      scale: "css",
+    });
   }
   for (const [width, height] of [
     [1024, 768],

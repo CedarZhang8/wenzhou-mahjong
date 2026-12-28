@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   review:
+    if: "!contains(github.event.head_commit.message, '[tablet-only]')"
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -121,7 +122,7 @@ jobs:
           path: artifacts/capture/
           retention-days: 2
   tablet:
-    if: contains(github.event.head_commit.message, '[tablet]')
+    if: contains(github.event.head_commit.message, '[tablet]') || contains(github.event.head_commit.message, '[tablet-only]')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
