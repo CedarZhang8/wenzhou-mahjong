@@ -120,6 +120,32 @@ jobs:
           name: table-clips
           path: artifacts/capture/
           retention-days: 2
+  tablet:
+    if: contains(github.event.head_commit.message, '[tablet]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps webkit
+      - run: xvfb-run -a npx playwright test --config playwright.tablet.config.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: table-tablet
+          path: |
+            test-results/
+            artifacts/*.png
+          retention-days: 2
   browser:
     if: contains(github.event.head_commit.message, '[browser]')
     runs-on: ubuntu-latest

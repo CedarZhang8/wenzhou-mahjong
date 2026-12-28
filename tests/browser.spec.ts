@@ -1394,8 +1394,18 @@ test("table preview lets a visitor practise and retrieve one discard without a r
   page,
 }) => {
   const sockets: string[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("console", (entry) => {
+    if (
+      /Shader Error|program not valid|GL_INVALID_FRAMEBUFFER_OPERATION/i.test(
+        entry.text(),
+      )
+    )
+      errors.push(entry.text().slice(0, 300));
+  });
   page.on("websocket", (socket) => {
-    if (["/ws", "/chat"].includes(new URL(socket.url()).pathname))
+    if (["/ws", "/ws/chat"].includes(new URL(socket.url()).pathname))
       sockets.push(socket.url());
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -1406,6 +1416,7 @@ test("table preview lets a visitor practise and retrieve one discard without a r
     timeout: 45000,
   });
   const box = (await canvas.boundingBox())!;
+  const touch = await page.evaluate(() => navigator.maxTouchPoints > 0);
   for (const x of [0, 1.88]) {
     const a = project(box, x, 8);
     const b = project(box, -2.9, 3.31, 0.48);
@@ -1419,7 +1430,8 @@ test("table preview lets a visitor practise and retrieve one discard without a r
       timeout: 15000,
     });
     if (x === 0) await page.screenshot({ path: "artifacts/practice.png" });
-    await back.click();
+    if (touch) await back.tap();
+    else await back.click();
     await expect(page.getByRole("button", { name: "重摆" })).toBeEnabled();
     await expect(canvas).toHaveAttribute("aria-busy", "false", {
       timeout: 15000,
@@ -1431,14 +1443,40 @@ test("table preview lets a visitor practise and retrieve one discard without a r
   ).toBeVisible();
   await page.getByRole("button", { name: "试手" }).click();
   await expect(canvas).toBeVisible();
-  for (const width of [820, 768, 375, 320]) {
-    await page.setViewportSize({ width, height: 680 });
+  if (touch) {
+    const top = page.getByRole("button", { name: "俯视" });
+    await top.tap();
+    await expect(top).toHaveAttribute("aria-pressed", "true");
+    await page.screenshot({ path: "artifacts/tablet-overhead.png" });
+  }
+  for (const [width, height] of [
+    [1024, 768],
+    [844, 390],
+    [820, 680],
+    [768, 680],
+    [375, 680],
+    [320, 680],
+  ]) {
+    await page.setViewportSize({ width, height });
     expect(
       await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
+        () =>
+          document.documentElement.scrollWidth <= innerWidth &&
+          [...document.querySelectorAll(".preview-tools button")].every(
+            (button) => {
+              const r = button.getBoundingClientRect();
+              return (
+                r.left >= 0 &&
+                r.right <= innerWidth + 0.5 &&
+                r.bottom <= innerHeight + 0.5 &&
+                r.height >= 32
+              );
+            },
+          ),
       ),
     ).toBe(true);
   }
+  expect(errors).toEqual([]);
   expect(sockets).toEqual([]);
 });
 
@@ -1448,7 +1486,8 @@ test("table preview plays without joining or replacing a saved game", async ({
   const sockets: string[] = [],
     errors: string[] = [];
   page.on("websocket", (s) => {
-    if (new URL(s.url()).pathname === "/ws") sockets.push(s.url());
+    if (["/ws", "/ws/chat"].includes(new URL(s.url()).pathname))
+      sockets.push(s.url());
   });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => {

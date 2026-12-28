@@ -36,7 +36,9 @@ W=960 H=540 FPS=24 node tools/capture/run.mjs sequence handling
 node tools/capture/gestures.mjs
 ```
 
-第二条命令在 1280 × 720 的 Chromium 窗口中注入相同的指针轨迹，跨过四张牌再向桌心拖动，松手后模拟出牌被拒。输出 `artifacts/gestures/metrics.json` 和对应静帧。可用 `CAPTURE_DIR` 换目录。比较版本时用相同浏览器、机器和脚本。脚本记录牌心投影位移、旋转、实例矩阵上传量，并单独测量连续 128 份弃牌位置快照的场景更新耗时。
+第二条命令在 1280 × 720 的 Chromium 窗口中注入相同的指针轨迹，跨过四张牌再向桌心拖动，松手后模拟出牌被拒。输出 `artifacts/gestures/metrics.json` 和对应静帧。可用 `CAPTURE_DIR` 换目录。比较版本时用相同浏览器、机器和脚本。脚本记录牌心投影位移、旋转、实例矩阵上传量，并单独测量连续 128 份弃牌位置快照的场景更新耗时。提牌的前五个采样时刻另检查牌左侧与相邻牌的穿插，每次抽查 41 × 25 个点。
+
+在安装了 WebKit 的环境中运行 `npx playwright test --config playwright.tablet.config.ts`，单独检查横屏试手、触屏切换视角和收回。测试使用双倍像素密度和模拟触摸，仍需用真机评估帧率和温度。
 
 可用环境变量 `W`、`H`、`DPR`、`FPS` 控制分辨率和帧率，用 `PITCH`、`YAW`、`ZOOM` 控制取景，`OFFSET` 指定开房影片的起始秒数。设置 `FRAMES=0,12,25` 另存指定帧，`ONLY=1` 只留这些静帧。设置 `SOFTWARE=1` 在隔离的本机测试浏览器中使用软件渲染。
 
