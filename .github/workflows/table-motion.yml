@@ -5,8 +5,68 @@ on:
 permissions:
   contents: read
 jobs:
+  public:
+    if: contains(github.event.head_commit.message, '[public-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLIENT: ${{ contains(github.event.head_commit.message, '[public-after]') && '0.4.13' || '0.4.12' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Reach site and ping public game and chat sockets without joining
+        run: |
+          node --input-type=module - <<'ENDPROBE'
+          import WebSocket from "ws";
+          import {once} from 'node:events';
+          import {execFileSync} from 'node:child_process';
+          import assert from 'node:assert/strict';
+          const origin="https://mahjong.nederlands.com.cn";
+          const fetchTLS=(path)=>execFileSync("curl",["-fsS","--retry","3","--retry-all-errors","--retry-delay","1","--connect-timeout","6","--max-time","14",origin+path],{encoding:"utf8",maxBuffer:4*1024*1024});
+          const lobby=fetchTLS("/");
+          assert.equal(fetchTLS("/?preview=table&practice=1"),lobby);
+          assert.ok(lobby.includes('name="oujian-client" content="'+process.env.CLIENT+'"'));
+          const deps=Array.from(lobby.matchAll(/(?:src|href)="(\/assets\/[\w.-]+\.(?:js|css))"/g),m=>m[1]);
+          assert.ok(deps.length>=2);
+          for(const dep of deps){
+           const data=fetchTLS(dep);assert.ok(data.length>2000&&!data.includes('<html lang="zh-CN">'));
+           console.log("client",dep,data.length);
+          }
+          assert.equal(JSON.parse(fetchTLS("/api/health")).ok,true);
+          console.log('lobby + offline practice',process.env.CLIENT,'ok');
+          for (const path of ["/ws","/ws/chat"]){
+           let client;for(let tries=0; tries<3; tries++){ client=new WebSocket(origin.replace("https","wss")+path,{origin,handshakeTimeout:6500});
+           try {await once(client,"open");break;}catch(e){if(tries>=2)throw e;await new Promise(resolve=>setTimeout(resolve,1200))}}
+           const timer=setTimeout(()=>client.terminate(),8000);
+           const pong=once(client,"pong");client.ping('check');
+           assert.equal((await pong)[0].toString(),'check');
+           console.log(path,"ping/pong ok");
+           const close=once(client,'close');client.close();await close;
+           clearTimeout(timer);
+          }
+          ENDPROBE
+      - if: contains(github.event.head_commit.message, '[public-after]')
+        run: npx playwright install --with-deps --no-shell chromium
+      - if: contains(github.event.head_commit.message, '[public-after]')
+        run: npm run test:browser -- -g 'table preview lets a visitor'
+        env:
+          PLAYWRIGHT_TEST_ORIGIN: https://mahjong.nederlands.com.cn
+      - uses: actions/upload-artifact@v4
+        if: always() && contains(github.event.head_commit.message, '[public-after]')
+        with:
+          name: table-public
+          path: |
+            test-results/
+            artifacts/practice.png
+          retention-days: 2
   review:
-    if: "!contains(github.event.head_commit.message, '[tablet-only]')"
+    if: "!contains(github.event.head_commit.message, '[tablet-only]') && !contains(github.event.head_commit.message, '[public-')"
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
