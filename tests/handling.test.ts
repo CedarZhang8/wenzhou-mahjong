@@ -356,6 +356,47 @@ test("horizontal pickups clear the adjacent faces before crossing their seam", (
   assert.ok(progressSamples > 3600);
 });
 
+test("a four-slot swipe catches up without a second sideways jerk", () => {
+  const camera = new PerspectiveCamera();
+  frameTable(camera, 1280, 720, 33, 98, 0);
+  const start = new Vector3(-1.88, foot(rackTilt(33, 0)), NEAR_RACK);
+  const down = start.clone().project(camera);
+  const rail = new RackRail(camera, start, new Vector2(down.x, down.y));
+  const end = new Vector3(-5.64, start.y, NEAR_RACK).project(camera);
+  const anchor = {
+    x: start.x,
+    z: start.z,
+    height: start.y + 0.128,
+    pointerX: start.x,
+    pointerZ: 8.6,
+  };
+  const pos = new Vector3();
+  let last = start.clone().setY(anchor.height).project(camera);
+  for (let i = 1; i <= 12; i++) {
+    const point = down.clone().lerp(end, i / 12);
+    rail.follow(point.x);
+    const dx = rail.x - start.x;
+    const progress = pickupProgress(dx, 0, dx);
+    carry(
+      pos,
+      camera.position,
+      anchor,
+      { x: rail.x, z: 8.6 },
+      0,
+      progress,
+      33,
+      0,
+      0,
+      rail,
+    );
+    pos.project(camera);
+    const travel = Math.hypot(640 * (pos.x - last.x), 360 * (pos.y - last.y));
+    assert.ok(travel < 29);
+    if (i >= 6) assert.ok(Math.abs(pos.x - point.x) < 1e-8);
+    last.copy(pos);
+  }
+});
+
 test("inserting waits for room and converges at different display rates", () => {
   for (const hz of [30, 60, 90, 120, 144]) {
     let neighbour = 0;

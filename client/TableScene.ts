@@ -1511,7 +1511,7 @@ export class TableScene {
     }
     const pickup = this.reduced.matches
       ? 1
-      : Math.max(drag.pickedUp, Math.min(1, (now - drag.liftAt) / 97));
+      : Math.max(drag.pickedUp, Math.min(1, (now - drag.liftAt) / 146));
     let over = 0;
     if (drag.progress > 0.55) {
       for (const t of this.items.values()) {

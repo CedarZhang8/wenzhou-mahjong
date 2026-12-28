@@ -150,10 +150,17 @@ export function foot(tilt: number) {
   );
 }
 
-// Reserve a short lift before crossing the seam. A fast swipe can reach
-// full travel in a single event. A stationary finger lifts in place.
+// Reserve a short lift before crossing the seam. The lower edge clears
+// the rack at 0.443 units of travel, before the next slot at 0.555.
+// A fast swipe can reach full travel in a single event.
+const carryDistance = 1.56;
+const clearAt = 0.443 / carryDistance;
+const liftEnd = 0.484 / carryDistance;
 export function pickupProgress(dx: number, dz: number, lateral: number) {
-  return Math.min(1, Math.max(Math.hypot(dx, dz), Math.abs(lateral)) / 1.03);
+  return Math.min(
+    1,
+    Math.max(Math.hypot(dx, dz), Math.abs(lateral)) / carryDistance,
+  );
 }
 
 // Constant deceleration with a finite stop. A neighbour one slot away
@@ -242,7 +249,11 @@ export function carry(
     1.015 * wall,
     0.055 + 0.485 * overTiles,
   );
-  const y = lerp(anchor.height, base + clearance, smoothstep(pickup, 0, 0.47));
+  const y = lerp(
+    anchor.height,
+    base + clearance,
+    smoothstep(pickup, 0, liftEnd),
+  );
   const raised = Math.max(0, y - base);
   const k = raised / depth;
   // At the rack a small vertical separation exposes the vacated slot.
@@ -254,8 +265,10 @@ export function carry(
   // Offset *after* ray correction: the correction itself shifts the
   // outside pieces sideways as the face rises towards the eye.
   if (pickup < 1) {
-    const travel = clamp((pickup - 0.43) / 0.57, 0, 1);
-    out.x = lerp(anchor.x, out.x, travel * (2 - travel));
+    const travel = clamp((pickup - clearAt) / (1 - clearAt), 0, 1);
+    // Recover the small lateral delay over the next slot, rather than
+    // jumping to match the pointer the moment the edges separate.
+    out.x = lerp(anchor.x, out.x, (1.17 * travel) / (0.17 + travel));
   }
   return tilt;
 }
