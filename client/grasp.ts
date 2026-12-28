@@ -32,6 +32,8 @@ const lateral = [-0.184, 0.215, 0.0, 0.0, -0.061];
 // grip rolls over the edge. A box would catch on the corner mid-turn.
 const core = new T.Vector3(0.36, 0.51, 0.18);
 const lip = 0.06;
+// Sub-pixel clearance for the chord between two quantised skin vertices.
+const skinGap = 0.007;
 function clearance(point: T.Vector3, normal: T.Vector3) {
   const x = Math.abs(point.x) - core.x,
     y = Math.abs(point.y) - core.y,
@@ -1025,7 +1027,7 @@ export class Fingers {
           const normal = this.supportPlane[d];
           const depth =
             lip +
-            0.003 +
+            skinGap +
             Math.abs(normal.x) * core.x +
             Math.abs(normal.y) * core.y +
             Math.abs(normal.z) * core.z -
@@ -1045,8 +1047,8 @@ export class Fingers {
         Math.abs(point.z) < 0.25
       ) {
         const dist = clearance(point, n);
-        if (dist < 0.003) {
-          point.addScaledVector(n, 0.003 - dist);
+        if (dist < skinGap) {
+          point.addScaledVector(n, skinGap - dist);
           // A pad in contact takes on the plane's opposing normal.
           n.transformDirection(this.toHand);
           const k = T.MathUtils.smoothstep(-dist, -0.009, 0.046) * 0.74;

@@ -11,8 +11,9 @@ import {
   Raycaster,
   Vector3,
 } from "three";
-import { wallPlacement } from "../client/placement.js";
-import { NEAR_RACK } from "../shared/hand-row.js";
+import { wallPlacement, rackOffset } from "../client/placement.js";
+import { NEAR_RACK, tableRow } from "../shared/hand-row.js";
+import type { TablePosition } from "../client/TableScene.js";
 import { frameTable } from "../client/camera.js";
 import { Fingers, positionHand } from "../client/grasp.js";
 import { Movements } from "../client/movements.js";
@@ -786,6 +787,121 @@ test("a late release clears a rotated neighbour without pushing it on the felt",
     clearance > 0.01 && clearance < 0.5,
     "minimum clearance " + clearance,
   );
+});
+
+test("the interiors of pad triangles clear the rounded corner in the three preview discards", () => {
+  const data = readFileSync(
+    new URL("../client/art/grasp.bin", import.meta.url),
+  );
+  const fingers = new Fingers(
+    data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+  );
+  const shots: TablePosition[] = JSON.parse(
+    readFileSync(
+      new URL("../client/preview/positions.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const { position } = fingers.geometry.attributes;
+  const index = fingers.geometry.index!.array;
+  const vertices = Array.from({ length: position.count }, () => new Vector3());
+  const hand = new Object3D(),
+    inverse = new Matrix4(),
+    p = new Vector3();
+  const gap = (v: Vector3) =>
+    Math.hypot(
+      Math.max(Math.abs(v.x) - 0.362, 0),
+      Math.max(Math.abs(v.y) - 0.512, 0),
+      Math.max(Math.abs(v.z) - 0.182, 0),
+    ) - 0.058;
+  let checked = 0,
+    closest = Infinity;
+  const hold = (
+    pivot: Vector3,
+    side: number,
+    yaw: number,
+    curl: number,
+    tilt: number,
+    roll: number,
+    mirror: number,
+    _active: number,
+    piece: Object3D,
+    pressure: number,
+    t: number,
+  ) => {
+    positionHand(hand, pivot, side, yaw, tilt, roll, mirror);
+    fingers.curl(curl, hand, piece, pressure, t);
+    hand.updateMatrix();
+    piece.updateMatrix();
+    inverse.copy(piece.matrix).invert().multiply(hand.matrix);
+    for (let i = 0; i < vertices.length; i++)
+      vertices[i].fromBufferAttribute(position, i).applyMatrix4(inverse);
+    for (let j = 0; j < index.length; j += 3) {
+      const a = vertices[index[j]],
+        b = vertices[index[j + 1]],
+        c = vertices[index[j + 2]];
+      if (Math.abs(a.x) > 0.72 || Math.abs(a.y) > 0.84 || Math.abs(a.z) > 0.52)
+        continue;
+      closest = Math.min(
+        closest,
+        gap(a),
+        gap(b),
+        gap(c),
+        gap(p.copy(a).lerp(b, 0.5)),
+        gap(p.copy(b).lerp(c, 0.5)),
+        gap(p.copy(c).lerp(a, 0.5)),
+        gap(
+          p
+            .copy(a)
+            .add(b)
+            .add(c)
+            .multiplyScalar(1 / 3),
+        ),
+      );
+    }
+    checked++;
+  };
+  for (const shot of shots)
+    for (const motion of shot.game?.motions ?? []) {
+      if (motion.kind !== "discard" || !motion.tile) continue;
+      const dst = shot.publicTiles.find((x) => x.id === motion.tile!.id)!;
+      const side = motion.seat;
+      const slot = side === 1 ? 16 : 0;
+      const offset = rackOffset("other-" + dst.ownerId + "-loose", side, slot);
+      const angle = -(Math.PI / 2) * side;
+      const from = new Vector3(
+        tableRow(17).hand[slot] + offset.x,
+        0.57,
+        NEAR_RACK + offset.z,
+      ).applyAxisAngle(new Vector3(0, 1, 0), angle);
+      const neighbors = shot.publicTiles.filter(
+        (t) => t !== dst && Math.hypot(t.x - dst.x, t.z - dst.z) < 3.28,
+      );
+      const motions = new Movements({ hide() {}, hold } as any);
+      const duration = motions.enqueue(
+        {
+          side,
+          draw: false,
+          target: dst.id,
+          from,
+          to: new Vector3(dst.x, 0.24, dst.z),
+          startYaw: angle + offset.turn,
+          endYaw: -dst.angle,
+          startTilt: 0,
+          endTilt: -Math.PI / 2,
+          slide: approachVector(from, dst, neighbors),
+          neighbors,
+        },
+        0,
+      );
+      for (let i = 200; i <= 300; i++) motions.advance((duration * i) / 400);
+    }
+  assert.equal(checked, 303);
+  assert.ok(
+    closest >= -0.0005 && closest < 0.012,
+    "minimum pad clearance " + closest,
+  );
+  fingers.geometry.dispose();
 });
 
 test("thumb and fingertips oppose each other on the tapered cup", async () => {

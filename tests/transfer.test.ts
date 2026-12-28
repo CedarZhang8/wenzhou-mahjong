@@ -502,6 +502,8 @@ test("a folded arm stays by the chest while the wrist leaves the lap", () => {
 });
 
 test("a wrist moves outside the upper arm during pickup and the return to the lap", () => {
+  const camera = new PerspectiveCamera();
+  frameTable(camera, 960, 540, 25, 75, -7);
   const v = (x = 0, y = 0, z = 0) => new Vector3(x, y, z);
   const up = v(0, 1),
     hand = new Object3D(),
@@ -579,6 +581,17 @@ test("a wrist moves outside the upper arm during pickup and the return to the la
       );
       // Three vectors per cross section. Sample from the shoulder seam
       // through the biceps, then compare the cuff axis near the hand.
+      if (side === 1 && !draw && t >= 0.77) {
+        const projected = wrist.clone().project(camera);
+        assert.ok(
+          projected.x > -0.87,
+          "wrist left the seated view before the fingers at " + t,
+        );
+        const bend = point(pose.sleeve[30])
+          .sub(point(pose.sleeve[39]))
+          .angleTo(through);
+        assert.ok(bend < 1.1, "left wrist bent back on itself at " + t);
+      }
       for (let j = 9; j <= 21; j += 3) {
         assert.ok(
           point(pose.sleeve[j]).distanceTo(wrist) > 1.87,
