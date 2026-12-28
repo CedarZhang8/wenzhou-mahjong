@@ -56,6 +56,16 @@ node tools/capture/gestures.mjs
 
 要换这段回放，先用上面的 `record.mts` 生成临时测试局，再运行 `node --import tsx tools/capture/preview.mts`。脚本只截取测试局第 25 至 28 次弃牌之间单个座位能看到的状态，用临时编号替换标识，写入 `client/preview/positions.json`。正式对局的发牌和校验逻辑不会读取这份文件。
 
+## 对比抓牌动作
+
+在两份实现使用相同手模型和轨迹的前提下，从仓库根目录执行以下命令，把参数换成另一份已安装依赖的检出目录内的文件。
+
+```sh
+node --import tsx tools/capture/grip-check.mjs ../reference/client/grasp.ts
+```
+
+八个动作各取 137 个姿势。脚本逐字节对比各顶点的位置、法线和受力值。每次轮换两个实现的执行先后，扣除最初 40 个姿势后，输出手指变形和防穿模的 CPU 耗时。比较不启动浏览器，不包含绘制时间。
+
 ## 联机与性能
 
 ```sh
