@@ -397,6 +397,54 @@ test("a four-slot swipe catches up without a second sideways jerk", () => {
   }
 });
 
+test("a lift at either end of a foreshortened rack spreads the return towards centre", () => {
+  const camera = new PerspectiveCamera();
+  for (const yaw of [-9, 0, 9])
+    for (const x of [-7.52, 7.52]) {
+      frameTable(camera, 1280, 720, 33, 98, yaw);
+      const start = new Vector3(x, foot(rackTilt(33, 0)), NEAR_RACK);
+      const down = start.clone().project(camera);
+      const rail = new RackRail(camera, start, new Vector2(down.x, down.y));
+      const end = start
+        .clone()
+        .setX(x / 2)
+        .project(camera);
+      const anchor = {
+        x,
+        z: NEAR_RACK,
+        height: start.y + 0.128,
+        pointerX: x,
+        pointerZ: 8.6,
+      };
+      const previous = start.clone().setY(anchor.height).project(camera);
+      const pos = new Vector3();
+      for (let i = 1; i <= 24; i++) {
+        const point = down.clone().lerp(end, i / 24);
+        rail.follow(point.x);
+        const dx = rail.x - x;
+        carry(
+          pos,
+          camera.position,
+          anchor,
+          { x: rail.x, z: 8.6 },
+          0,
+          pickupProgress(dx, 0, dx),
+          33,
+          0,
+          0,
+          rail,
+        );
+        pos.project(camera);
+        assert.ok(
+          Math.hypot(640 * (pos.x - previous.x), 360 * (pos.y - previous.y)) <
+            28,
+        );
+        if (Math.abs(dx) >= 1.88) assert.ok(Math.abs(pos.x - point.x) < 1e-8);
+        previous.copy(pos);
+      }
+    }
+});
+
 test("inserting waits for room and converges at different display rates", () => {
   for (const hz of [30, 60, 90, 120, 144]) {
     let neighbour = 0;

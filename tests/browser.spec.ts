@@ -636,6 +636,8 @@ for (const scenario of ["claims", "win"] as const)
       ),
       pages = await Promise.all(contexts.map((c) => c.newPage()));
     const states: Snapshot[] = [];
+    const choices = new Map<string, string>();
+    const accepted = new Set<string>();
     try {
       for (let i = 0; i < 3; i++) {
         await pages[i].addInitScript(
@@ -646,12 +648,19 @@ for (const scenario of ["claims", "win"] as const)
             ),
           { token: f.tokens[i], code: f.code },
         );
-        pages[i].on("websocket", (ws) =>
+        pages[i].on("websocket", (ws) => {
+          ws.on("framesent", (frame) => {
+            const m = JSON.parse(String(frame.payload));
+            if (m.type === "choose")
+              choices.set(m.requestId, `${i}:${m.optionId.split(":")[0]}`);
+          });
           ws.on("framereceived", (frame) => {
             const m = JSON.parse(String(frame.payload));
             if (m.type === "snapshot") states[i] = m.snapshot;
-          }),
-        );
+            const choice = choices.get(m.requestId);
+            if (m.type === "ack" && choice) accepted.add(choice);
+          });
+        });
         await pages[i].goto(f.url);
       }
       await pages[0]
@@ -743,35 +752,35 @@ for (const scenario of ["claims", "win"] as const)
         await pages[0]
           .getByRole("button", { name: "二万", exact: true })
           .click();
-        await pages[0]
-          .getByRole("button", { name: "打出", exact: true })
-          .click();
-        await Promise.all([
-          expect(pages[1].getByRole("button", { name: /^吃 / })).toHaveCount(2),
-          expect(pages[2].getByRole("button", { name: /^碰 / })).toBeVisible(),
-        ]);
-        expect(await pages[2].locator("canvas").boundingBox()).toEqual(
-          beforeCanvas,
-        );
-        if (!process.env.CI) {
-          await expect(pages[1].locator("canvas")).toHaveAttribute(
-            "aria-busy",
-            "false",
-          );
-          await pages[1].screenshot({ path: "artifacts/claim-choices.png" });
-        }
-        // Keep the real 10-second deadline. Software rendering must not spend
-        // that window on screenshots or sequential layout-stability waits.
-        // Both visible controls receive native keyboard activation in parallel;
-        // physical mouse/touch interactions are covered by the multiplayer cases.
-        await Promise.all([
-          pages[1]
+        // Arm both seats before the discard. A GPU backlog on one browser
+        // must not delay input on the other during the real ten-second window.
+        const chow = async () => {
+          await expect(
+            pages[1].getByRole("button", { name: /^吃 / }),
+          ).toHaveCount(2);
+          if (!process.env.CI)
+            await pages[1].screenshot({ path: "artifacts/claim-choices.png" });
+          await pages[1]
             .getByRole("button", { name: "吃 一万、三万", exact: true })
-            .press("Enter", { timeout: 5000 }),
-          pages[2]
-            .getByRole("button", { name: /^碰 / })
-            .press("Enter", { timeout: 5000 }),
+            .press("Enter", { timeout: 5000 });
+        };
+        const pung = async () => {
+          const option = pages[2].getByRole("button", { name: /^碰 / });
+          await expect(option).toBeVisible();
+          expect(await pages[2].locator("canvas").boundingBox()).toEqual(
+            beforeCanvas,
+          );
+          await option.press("Enter", { timeout: 5000 });
+        };
+        await Promise.all([
+          chow(),
+          pung(),
+          pages[0].getByRole("button", { name: "打出", exact: true }).click(),
         ]);
+        // A timeout followed by an uncontested pung is not a priority test.
+        await expect
+          .poll(() => [...accepted].sort())
+          .toEqual(["1:chow", "2:pung"]);
         await expect.poll(() => states[2].game?.melds[0]?.type).toBe("pung");
         expect(states[2].turnId).toBe(states[2].myId);
         expect(states[2].hand).toHaveLength(14);

@@ -153,7 +153,9 @@ export function foot(tilt: number) {
 // Reserve a short lift before crossing the seam. The lower edge clears
 // the rack at 0.443 units of travel, before the next slot at 0.555.
 // A fast swipe can reach full travel in a single event.
-const carryDistance = 1.56;
+// At either end of the rack perspective pushes a rising tile outwards.
+// Give it just under two slots to catch a swipe back towards the centre.
+const carryDistance = 1.86;
 const clearAt = 0.443 / carryDistance;
 const liftEnd = 0.484 / carryDistance;
 export function pickupProgress(dx: number, dz: number, lateral: number) {
@@ -266,9 +268,9 @@ export function carry(
   // outside pieces sideways as the face rises towards the eye.
   if (pickup < 1) {
     const travel = clamp((pickup - clearAt) / (1 - clearAt), 0, 1);
-    // Recover the small lateral delay over the next slot, rather than
-    // jumping to match the pointer the moment the edges separate.
-    out.x = lerp(anchor.x, out.x, (1.17 * travel) / (0.17 + travel));
+    // The shallower initial slope spreads parallax correction across
+    // the stroke. Reach the pointer exactly as pickup completes.
+    out.x = lerp(anchor.x, out.x, (1.27 * travel) / (0.27 + travel));
   }
   return tilt;
 }
