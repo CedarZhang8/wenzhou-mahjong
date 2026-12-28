@@ -1,0 +1,32 @@
+name: Table motion review
+on:
+  push:
+    branches: [codex/table-motion-review]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npx playwright install --with-deps --no-shell chromium
+      - run: node tools/capture/gestures.mjs
+        env:
+          BROWSER_CHANNEL: chromium
+          SOFTWARE: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: table-study
+          path: artifacts/gestures/
+          retention-days: 2
+      - run: npm test
