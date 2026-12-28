@@ -109,9 +109,32 @@ try {
       table.animate();
       const mesh = table.meshes.get(s.id);
       const point = mesh.position.clone().project(table.camera);
+      // Check the broad left side of the tile against the rounded box of
+      // its nearest neighbour on pickup. This is independent of the GPU.
+      let intrusion = 0;
+      if (at <= 124) {
+        const other = table.meshes.get(s.state.hand[5].id);
+        const inverse = other.quaternion.clone().invert();
+        const v = mesh.position.clone();
+        for (let i = -20; i <= 20; i++)
+          for (let j = -12; j <= 12; j++) {
+            v.set(-0.42, (0.512 * i) / 20, (0.182 * j) / 12)
+              .applyQuaternion(mesh.quaternion)
+              .add(mesh.position)
+              .sub(other.position)
+              .applyQuaternion(inverse);
+            const separation = Math.hypot(
+              Math.max(0, Math.abs(v.x) - 0.362),
+              Math.max(0, Math.abs(v.y) - 0.512),
+              Math.max(0, Math.abs(v.z) - 0.182),
+            );
+            intrusion = Math.max(intrusion, 0.058 - separation);
+          }
+      }
       const { calls, triangles } = table.renderer.info.render;
       return {
         at,
+        intrusion,
         matrixBytes: s.bytes,
         calls,
         triangles,
@@ -142,7 +165,7 @@ try {
   await frame(70);
   for (let i = 1; i <= 12; i++) {
     await move(interpolate(from, across, i / 12));
-    await frame(70 + i * 18, i === 8 ? "sort" : undefined);
+    await frame(70 + i * 18, i === 8 ? "sort" : i === 1 ? "lift" : undefined);
   }
   for (let i = 1; i <= 25; i++) {
     await move(interpolate(across, to, i / 25));
@@ -218,6 +241,8 @@ try {
     ...benchmark,
     matrixBytes: samples.reduce((total, p) => total + p.matrixBytes, 0),
     uploadedFrames: samples.filter((p) => p.matrixBytes > 0).length,
+    pickupIntrusion: Math.max(...samples.map((s) => s.intrusion)),
+    sortPx: max(70, 286, "px"),
     dragPx: max(286, 702, "px"),
     dragDegrees: max(286, 702, "deg"),
     returnPx: max(702, 1230, "px"),

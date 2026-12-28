@@ -10,6 +10,8 @@ import {
   carry,
   crossing,
   foot,
+  pickupProgress,
+  slideSlot,
   inField,
   insertSlot,
   landingDuration,
@@ -1203,10 +1205,10 @@ export class TableScene {
       if (first || previous !== drag.slot) this.previewRow();
       drag.pickedUp = Math.max(
         drag.pickedUp,
-        THREE.MathUtils.smoothstep(
-          Math.hypot(point.x - anchor.pointerX, point.z - anchor.pointerZ),
-          0,
-          0.81,
+        pickupProgress(
+          point.x - anchor.pointerX,
+          point.z - anchor.pointerZ,
+          x - anchor.x,
         ),
         drag.progress,
       );
@@ -1348,13 +1350,17 @@ export class TableScene {
       mesh.position.x - (this.preview.get(drag.id) ?? item.x),
       mesh.position.z - item.z,
     );
-    const duration = 144 + Math.min(212, span * 23);
+    const insert = drag.slot >= 0;
+    const duration = insert
+      ? 198 + Math.min(126, span * 15)
+      : 144 + Math.min(212, span * 23);
     if (!this.reduced.matches)
       this.returns.set(drag.id, {
         from: mesh.position.clone(),
         rotation: mesh.quaternion.clone(),
         started: performance.now(),
         duration,
+        insert,
       });
     this.invalidate(duration + 24);
   }
@@ -1505,10 +1511,7 @@ export class TableScene {
     }
     const pickup = this.reduced.matches
       ? 1
-      : Math.max(
-          drag.pickedUp,
-          THREE.MathUtils.smoothstep(now - drag.liftAt, 0, 93),
-        );
+      : Math.max(drag.pickedUp, Math.min(1, (now - drag.liftAt) / 97));
     let over = 0;
     if (drag.progress > 0.55) {
       for (const t of this.items.values()) {
@@ -1702,7 +1705,11 @@ export class TableScene {
         // A blend of 1 can differ by an ulp, especially when a
         // rejected drop returns to a slot near the center line.
         mesh.position.copy(to);
-      } else mesh.position.lerp(to, 1 - Math.exp(-seconds * 18));
+      } else {
+        const slot = rack ? slideSlot(mesh.position.x, to.x, seconds) : 0;
+        mesh.position.lerp(to, 1 - Math.exp(-seconds * 18));
+        if (rack) mesh.position.x = slot;
+      }
       let yaw = -item.angle + turn;
       if (
         item.type === "public" &&

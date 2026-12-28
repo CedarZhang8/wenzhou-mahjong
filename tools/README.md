@@ -70,5 +70,6 @@ node --import tsx tools/capture/check.mts benchmark
 游戏已经包含成品。需要改动资产时再执行下面的命令。
 
 - 手和头像的打包工具有独立的依赖。先执行 `npm ci --prefix tools/models`，再从仓库根目录分别运行 `node tools/models/hand.mjs` 和 `node tools/models/heads.mjs`。默认下载对应的 CC0 模型，也可以用 `MODEL_DIR` 指向包含源文件的目录。文件名使用源站的短名称和 `.glb` 扩展名。输入哈希不符时停止转换。
+- 保留头像贴图、只更新几何时，执行 `MESH_ONLY=1 node tools/models/heads.mjs`。简化网格时在鼻尖、嘴唇和下颌附近提高法线权重，以保留侧脸轮廓。
 - 窗边循环影片需要先用 `npx vite --host 127.0.0.1` 在 5173 端口启动客户端。另开终端运行 `node tools/window/bake.mjs`。默认覆盖 `client/art/window.mp4`，可设置 `OUT` 另存测试版。默认长度 12 秒，24 帧／秒。
 - [美术来源及渲染方法](../docs/research/2026-12-12-light.md)

@@ -150,6 +150,20 @@ export function foot(tilt: number) {
   );
 }
 
+// Reserve a short lift before crossing the seam. A fast swipe can reach
+// full travel in a single event. A stationary finger lifts in place.
+export function pickupProgress(dx: number, dz: number, lateral: number) {
+  return Math.min(1, Math.max(Math.hypot(dx, dz), Math.abs(lateral)) / 1.03);
+}
+
+// Constant deceleration with a finite stop. A neighbour one slot away
+// vacates its place in 92 ms, independent of pointer sampling frequency.
+export function slideSlot(x: number, to: number, dt: number) {
+  if (x === to) return to;
+  const left = Math.sqrt(Math.abs(x - to)) - (Math.sqrt(0.94) * dt) / 0.092;
+  return left <= 0 ? to : to + Math.sign(x - to) * left * left;
+}
+
 // A face being lifted over a neighbour must remain centred on its
 // original screen ray. Positions sent over the socket are always on
 // the felt. This correction is purely visual and vanishes on contact.
@@ -228,7 +242,7 @@ export function carry(
     1.015 * wall,
     0.055 + 0.485 * overTiles,
   );
-  const y = lerp(anchor.height, base + clearance, pickup);
+  const y = lerp(anchor.height, base + clearance, smoothstep(pickup, 0, 0.47));
   const raised = Math.max(0, y - base);
   const k = raised / depth;
   // At the rack a small vertical separation exposes the vacated slot.
@@ -237,6 +251,12 @@ export function carry(
   const shift = lerp(0.36, 1, turn);
   out.set(x + (camera.x - x) * k, y, z + (camera.z - z) * k * shift);
   rail?.align(out, drift);
+  // Offset *after* ray correction: the correction itself shifts the
+  // outside pieces sideways as the face rises towards the eye.
+  if (pickup < 1) {
+    const travel = clamp((pickup - 0.43) / 0.57, 0, 1);
+    out.x = lerp(anchor.x, out.x, travel * (2 - travel));
+  }
   return tilt;
 }
 
@@ -245,6 +265,7 @@ export type ReturnPath = {
   rotation: Quaternion;
   started: number;
   duration: number;
+  insert?: boolean;
 };
 
 type Placing = {
@@ -319,6 +340,22 @@ export function recover(
   // lowering stroke. Never sweep a rejected flat tile through the wall.
   const from = path.from;
   const span = Math.hypot(from.x - to.x, from.z - to.z);
+  if (path.insert) {
+    // Slide above the rack until its neighbours have made room. A fast
+    // flick may have ended before the first raised frame was submitted.
+    const clearance = from.y - supportRadius(path.rotation);
+    const rise = clearance < 1.21 && Math.abs(from.x - to.x) > 0.006;
+    const across = smoothstep(t, rise ? 0.26 : 0, rise ? 0.63 : 0.48);
+    const land = smoothstep(t, rise ? 0.63 : 0.48, 1);
+    position.lerpVectors(from, to, across);
+    rotation.slerpQuaternions(path.rotation, rest, across);
+    const above = rise
+      ? lerp(clearance, 1.25, smoothstep(t, 0, 0.26))
+      : clearance;
+    position.y =
+      supportRadius(rotation) + lerp(above, to.y - supportRadius(rest), land);
+    return;
+  }
   const out = smoothstep(Math.abs(from.z - NEAR_RACK), 0.35, 2.2);
   const up = 0.2 * out;
   const travel = smoothstep(t, up * 0.6, 0.77);

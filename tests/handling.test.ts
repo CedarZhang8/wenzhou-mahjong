@@ -14,6 +14,8 @@ import {
   carry,
   crossing,
   foot,
+  pickupProgress,
+  slideSlot,
   inField,
   insertSlot,
   liftFlat,
@@ -298,6 +300,90 @@ test("insertion resists small direction reversals and reaches both ends with mel
     }
     assert.equal(insertSlot(row[0], n, -8.2, index), 0);
     assert.equal(insertSlot(row[0], n, 8.2, 0), n - 1);
+  }
+});
+
+test("horizontal pickups clear the adjacent faces before crossing their seam", () => {
+  const camera = new PerspectiveCamera(),
+    out = new Vector3();
+  let progressSamples = 0;
+  for (const pitch of [25, 33, 55, 80])
+    for (const yaw of [-9, 0, 9]) {
+      frameTable(camera, 1280, 720, pitch, 98, yaw);
+      for (const x of [-7.52, -1.88, 0, 7.52])
+        for (const d of [-1, 1]) {
+          const height = foot(rackTilt(pitch, 0));
+          const start = new Vector3(x, height, NEAR_RACK);
+          const projected = start.clone().project(camera);
+          const rail = new RackRail(
+            camera,
+            start,
+            new Vector2(projected.x, projected.y),
+          );
+          const anchor = {
+            x,
+            z: NEAR_RACK,
+            height,
+            pointerX: x,
+            pointerZ: 8.6,
+          };
+          for (let i = 0; i <= 120; i++) {
+            const dx = (d * i) / 100;
+            rail.follow(
+              new Vector3(x + dx, height, NEAR_RACK).project(camera).x,
+            );
+            const amount = pickupProgress(dx, 0, rail.x - x);
+            const tilt = carry(
+              out,
+              camera.position,
+              anchor,
+              { x: x + dx, z: 8.6 },
+              0,
+              amount,
+              pitch,
+              0,
+              0,
+              rail,
+            );
+            if (out.y - foot(tilt) < 1.21) {
+              assert.ok(Math.abs(out.x - x) < 0.006);
+              progressSamples++;
+            }
+            if (i === 0) assert.ok(out.distanceTo(start) < 1e-9);
+          }
+        }
+    }
+  assert.ok(progressSamples > 3600);
+});
+
+test("inserting waits for room and converges at different display rates", () => {
+  for (const hz of [30, 60, 90, 120, 144]) {
+    let neighbour = 0;
+    for (let frame = 0; frame < Math.ceil(0.092 * hz); frame++)
+      neighbour = slideSlot(neighbour, 0.94, 1 / hz);
+    assert.equal(neighbour, 0.94);
+  }
+  const end = new Vector3(),
+    q = new Quaternion();
+  const tilt = rackTilt(55, 0.5);
+  const rest = new Quaternion().setFromEuler(new Euler(tilt, 0.038, 0, "YXZ"));
+  const to = new Vector3(1.88, foot(tilt), NEAR_RACK);
+  for (const lift of [0, 0.5, 1.25]) {
+    const path = {
+      from: new Vector3(0, foot(tilt) + lift, NEAR_RACK + 0.11),
+      rotation: rest,
+      started: 0,
+      duration: 198,
+      insert: true,
+    };
+    for (let i = 0; i <= 198; i++) {
+      recover(path, end, q, to, rest, i / 198);
+      if (end.y - supportRadius(q) < 1.21)
+        assert.ok(end.x === 0 || (end.x === to.x && i >= 92));
+      if (!i) assert.ok(end.distanceTo(path.from) < 1e-9);
+    }
+    assert.ok(end.distanceTo(to) < 1e-9);
+    assert.ok(q.angleTo(rest) < 1e-6);
   }
 });
 
