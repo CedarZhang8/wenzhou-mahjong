@@ -167,10 +167,24 @@ export function liftFlat(
   );
 }
 
-export function landingHeight(elapsed: number) {
-  const fall = clamp(elapsed / 94, 0, 1);
-  const contact = clamp((elapsed - 94) / 38, 0, 1);
-  return 0.506 * (1 - fall * fall) + 0.015 * Math.sin(Math.PI * contact);
+// Fall along the face ray. A high, flat release near the wall takes
+// longer than the same movement just over a neighbour. Keep the tap
+// short and heavily damped by the baize.
+const tapMs = 38;
+export function landingDuration(height: number) {
+  return height > 0 ? 94 * Math.sqrt(height / 0.506) + tapMs : 0;
+}
+export function landingHeight(elapsed: number, height = 0.506) {
+  if (height <= 0) return 0;
+  const end = landingDuration(height),
+    fallMs = end - tapMs;
+  if (elapsed <= 0) return height;
+  if (elapsed < fallMs) return height * (1 - (elapsed / fallMs) ** 2);
+  if (elapsed >= end) return 0;
+  return (
+    Math.min(0.019, height * 0.03) *
+    Math.sin((Math.PI * (elapsed - fallMs)) / tapMs)
+  );
 }
 
 // While carrying, project the *raised* face onto the same camera ray as

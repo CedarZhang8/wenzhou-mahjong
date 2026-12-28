@@ -12,6 +12,7 @@ import {
   foot,
   inField,
   insertSlot,
+  landingDuration,
   landingHeight,
   liftFlat,
   place,
@@ -136,7 +137,10 @@ export class TableScene {
   private twist?: { pointer: number; drag: Drag; dial: TileTwist };
   private returns = new Map<string, ReturnPath>();
   private publicMoves = new Map<string, Pose>();
-  private lifted = new Map<string, number | null>();
+  private lifted = new Map<
+    string,
+    { started: number | null; height: number }
+  >();
   private readonly target = new THREE.Vector3();
   private readonly normalPose = new THREE.Quaternion();
   private readonly handOrientation = new THREE.Euler(0, 0, 0, "YXZ");
@@ -1421,31 +1425,41 @@ export class TableScene {
     return false;
   }
   private pin(id: string, pose: Pose) {
-    if (!this.reduced.matches && this.blocked(id, pose))
-      this.lifted.set(id, null);
+    if (this.reduced.matches) return;
+    if (this.blocked(id, pose)) {
+      this.lifted.set(id, { started: null, height: 0.506 });
+      return;
+    }
+    // If the last rendered pose was still upright (a very fast flick),
+    // its centre height doesn't describe a drop. Only follow a flat face.
+    const { position, quaternion: q } = this.meshes.get(id)!;
+    const height = position.y - 0.24;
+    if (height > 0.085 && 2 * (q.y * q.z - q.x * q.w) > 0.997)
+      this.lifted.set(id, { started: performance.now(), height });
   }
   private settleDiscards(now: number) {
     // The server resolves neighbours around the pinned release. Until
     // their visible edges separate, rest the piece on top, not inside.
     // Don't run an animation loop while a network response is pending.
-    for (const [id, started] of this.lifted) {
+    for (const [id, landing] of this.lifted) {
       const pending = this.drops.get(id) ?? this.publicMoves.get(id);
       const pose = pending ?? this.items.get(id)!;
       const mesh = this.meshes.get(id)!;
-      if (this.reduced.matches || (started !== null && now - started >= 132)) {
+      if (landing.started === null && !this.blocked(id, pose)) {
+        landing.started = now;
+        this.invalidate(landingDuration(landing.height) + 8);
+      }
+      const elapsed = now - (landing.started ?? now);
+      if (this.reduced.matches || elapsed >= landingDuration(landing.height)) {
         this.lifted.delete(id);
         mesh.position.set(pose.x, 0.24, pose.z);
         continue;
-      }
-      if (started === null && !this.blocked(id, pose)) {
-        this.lifted.set(id, now);
-        this.invalidate(145);
       }
       liftFlat(
         mesh.position,
         this.camera.position,
         pose,
-        landingHeight(now - (started ?? now)),
+        landingHeight(elapsed, landing.height),
       );
     }
   }

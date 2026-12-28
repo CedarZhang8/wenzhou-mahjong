@@ -17,6 +17,7 @@ import {
   inField,
   insertSlot,
   liftFlat,
+  landingDuration,
   landingHeight,
   place,
   RackRail,
@@ -97,6 +98,26 @@ test("a stacked release clears the other tile and stays on its face ray while it
           }
         }
     }
+});
+
+test("high releases settle from their visible height with one small damped contact", () => {
+  assert.equal(landingDuration(0), 0);
+  assert.equal(landingHeight(0, 0), 0);
+  let last = 0;
+  for (const h of [0.087, 0.241, 0.506, 0.63, 0.997, 1.015, 1.25]) {
+    const end = landingDuration(h);
+    assert.ok(end > last && end < 200);
+    last = end;
+    assert.equal(landingHeight(-1, h), h);
+    assert.equal(landingHeight(0, h), h);
+    const impact = end - 38;
+    for (let t = 1; t <= impact; t++)
+      assert.ok(landingHeight(t, h) < landingHeight(t - 1, h));
+    assert.equal(landingHeight(impact, h), 0);
+    assert.ok(landingHeight(impact + 19, h) <= 0.019);
+    assert.equal(landingHeight(end, h), 0);
+    assert.equal(landingHeight(1e4, h), 0);
+  }
 });
 
 test("camera presets and slider retargets stop exactly at the requested projection", () => {

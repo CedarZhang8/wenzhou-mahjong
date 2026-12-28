@@ -17,6 +17,17 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - if: contains(github.event.head_commit.message, '[profiles]')
+        run: |
+          npm ci --prefix tools/models --no-audit --no-fund
+          MESH_ONLY=1 node tools/models/heads.mjs
+          sha256sum client/art/heads.bin
+      - uses: actions/upload-artifact@v4
+        if: contains(github.event.head_commit.message, '[profiles]')
+        with:
+          name: table-model
+          path: client/art/heads.bin
+          retention-days: 2
       - run: npm run build
       - run: npx playwright install --with-deps --no-shell chromium
       - run: node tools/capture/gestures.mjs
