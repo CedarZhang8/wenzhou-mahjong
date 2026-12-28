@@ -440,7 +440,7 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
       temple(xyz.length / 3, tri, vertex);
     }
     for (let k = 0; k < length; k += 3) {
-      if (seed(k) > 0.46) continue;
+      if (seed(k) > 0.21) continue;
       root.fromArray(xyz, (first + index[k]) * 3);
       a.fromArray(xyz, (first + index[k + 1]) * 3);
       b.fromArray(xyz, (first + index[k + 2]) * 3);
@@ -452,7 +452,7 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
         root.z < 0.64 &&
         (root.x > 1.12 || root.z < -0.96);
       const short =
-        side < 0 && root.y > 8.461 && root.y < 9.93 && root.z < -0.567;
+        side < 0 && root.y > 8.78 && root.y < 9.93 && root.z < -0.567;
       if (!short && !bob && (root.y < 11.69 || root.z > 1.45)) continue;
       const f = seed(k + 1234);
       const len = short
@@ -473,8 +473,8 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
       wide
         .crossVectors(radial, tangent)
         .normalize()
-        .multiplyScalar(0.005 + 0.012 * seed(k + 360));
-      root.addScaledVector(radial, short ? -0.002 : -0.016);
+        .multiplyScalar(0.028 + 0.019 * seed(k + 360));
+      root.addScaledVector(radial, short ? -0.024 : -0.035);
       const strand = xyz.length / 3;
       const pigment = seed(k + 314);
       for (let h = 0; h <= 2; h++) {
@@ -484,10 +484,10 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
           .addScaledVector(tangent, v * len)
           .addScaledVector(
             radial,
-            (0.035 + f * 0.066) * Math.sin(v * 2.4) - 0.02 * v,
+            (0.045 + f * 0.054) * Math.sin(v * 2.4) - 0.044 * v,
           )
-          .addScaledVector(wide, flow * 6 * v * v);
-        const taper = 1 - v * 0.96;
+          .addScaledVector(wide, flow * 1.93 * v * v);
+        const taper = 1 - v * 0.73;
         vertex(
           a.copy(end).addScaledVector(wide, taper),
           7,
@@ -1293,7 +1293,7 @@ void main(){
         vec3 tie=vec3(0.,8.78,-1.529);
         p=tie+rotate(p-tie,x,swing*edge);
         N=rotate(N,x,swing*edge);
-        p+=offset*(.532*edge+.617*free)+follow*.34*edge;
+        p+=offset*(.532*edge+.107*free)+follow*.34*edge;
         p.z+=edge*.176*(nape.x-nape.z);
         p.y+=edge*(.19*(nape.y-look.y)+.053*nape.w);
         p.y+=offset.z*.311+.076*edge*look.z+.03*free*sin(4.8*tick+8.7*uv.x);
@@ -1315,7 +1315,7 @@ void main(){
            // Long sections at the temples slip over the ear. As a
            // head turn ends, these continue forward, then relax.
            float fine=joint.z;
-           float lag=(.97-.65*uv.x)*tip*tip;
+           float lag=(.58-.36*uv.x)*tip*tip;
            float flutter=sin(4.77*tick-3.6*tip+fine*1.69);
            vec3 outer=mix(locks[5],locks[6],fine);
            p.z+=lag*(outer.z*.81-.083*look.y+.049*flutter+.071*look.w);
@@ -2396,9 +2396,16 @@ void main(){
     float arc=sin(cloth.y*5.36+1.96*cloth.x+.3*lock);
     float band=exp(-6.7*(arc-.196)*(arc-.196));
     float dye=.0031+.0044*region.y+.0023*sheen+.00131*lock+.0041*band*sheen;
-    float strand=.87+.25*sin(cloth.x*333.+region.y*31.+cloth.y*2.);
+    float phase=cloth.x*333.+region.y*31.+cloth.y*2.;
+    float strand=.92+.22*sin(phase)*(1.-smoothstep(1.65,3.18,fwidth(phase)));
     rgb=vec3(1.03,.97,1.)*dye*strand;
-    if(part==9.)rgb*=1.+.57*sheen+.21*lock;
+    if(part==9.){
+       // The fine tips transmit scattered cheek light. Fade the fibre
+       // contrast below a pixel instead of punching holes in the skin.
+       float edge=1.-smoothstep(.04,.74,cloth.y);
+       rgb*=1.03+.57*sheen+.21*lock;
+       rgb+=vec3(.039,.022,.014)*edge;
+    }
     if(part==8.&&region.y>1.){
       float nap=sin(cloth.x*312.+41.*cloth.y+region.y*366.);
       rgb*=.794+.115*nap+.141*sin(3.61*cloth.y+71.*cloth.x);
@@ -2728,11 +2735,11 @@ void main(){
      float turned=sin(118.*r+.89*cos(angle*2.));
      float height=max(0.,cupWorld.y-world.y-1.545);
      vec2 shadowUV=world.xz-cupWorld.xz+vec2(.394,-.326)*height;
-     float soft=1.-smoothstep(.19,1.36+.32*height,length(shadowUV));
-     float contact=restCup.w*(1.-smoothstep(.646,1.223,r));
+     float soft=1.-smoothstep(.14,1.59+.39*height,length(shadowUV));
+     float contact=restCup.w*(1.-smoothstep(.612,1.32,r));
      float polish=pow(max(0.,dot(N,normalize(v+vec3(.66,.72,.46)))),23.);
      rgb=vec3(.158,.057,.032)*(.883+.062*wood+.083*fibre+.046*turned);
-     rgb*=(1.-.29*groove-.37*contact)*(1.-.51*soft*exp(-.711*height));
+     rgb*=(1.-.175*groove-.29*contact)*(1.-.46*soft*exp(-.711*height));
      rgb*=.69+.31*smoothstep(.0,.36,1.32-bind.z);
      rgb+=.089*polish*(1.-contact);
   }else if(part>=10.){
@@ -2786,7 +2793,7 @@ void main(){
      float gripShade=(.774*shadow+.184*(1.-shadow)*fingers*smoothstep(.018,.61,bind.z))*(1.-.368*relaxHand.x)*(1.-relaxHand.y);
      rgb=mix(pigment,clay*(.51+.4*smoothstep(.918,1.562,h)),interior);
      rgb*=1.-gripShade*(1.-interior);
-     rgb*=(.951+.091*speck)*(1.-.69*restCup.w*(1.-smoothstep(-1.58,-.94,h)));
+     rgb*=(.964+.071*speck)*(1.-.55*restCup.w*(1.-smoothstep(-1.58,-.82,h)));
      vec3 reflectDir=reflect(-v,N);
      float fresnel=pow(1.-abs(dot(v,N)),3.);
      float frame=smoothstep(.06,.71,-reflectDir.z+.41*reflectDir.x);
@@ -2795,7 +2802,10 @@ void main(){
      float glint=exp(-91.*(reflectDir.x-.422)*(reflectDir.x-.422));
      float rimGlint=exp(-76.*(reflectDir.x+.44)*(reflectDir.x+.44));
      float glassy=(glint+.264*rimGlint)*smoothstep(-.18,.532,reflectDir.y);
-     rgb+=sky*(.293+.688*fresnel)+glassy*vec3(.31,.332,.391)*(1.-.78*gripShade);
+     // Integrate the glazed lip over the pixel; the window cannot
+     // resolve as a hard line once the rim is viewed nearly edge-on.
+     float glaze=1.-.61*smoothstep(.19,.92,length(fwidth(N)))*smoothstep(1.41,1.56,h);
+     rgb+=glaze*(sky*(.23+.52*fresnel)+glassy*vec3(.31,.332,.391)*(1.-.78*gripShade));
      float stain=exp(-198.*(h-.973)*(h-.973));
      rgb*=1.-interior*(.035+.162*stain)*vec3(.33,.711,.985);
      if(part==11.){

@@ -16,6 +16,8 @@ const fragmentShader =
   lighting +
   `
 uniform vec2 area;
+uniform vec3 fingers[10];
+uniform bool grasping;
 uniform sampler2D cloth,wood;
 varying vec3 w,nor;
 varying float b;
@@ -68,7 +70,21 @@ void main(){
     // remains on the felt when a palm moves over an existing tile.
     vec2 air=textureLod(overhead,w.xz/24.+.5,level+4.44).ba;
     float height=air.x*8./max(air.y,.001);
-    color*=1.-air.y*(.36-.227*smoothstep(.7,3.7,height));
+    color*=1.-air.y*(.421-.293*smoothstep(.86,3.7,height));
+    // A broad sky shadow alone misses the last millimetres where a
+    // finger rests against the baize. Only sample the small patch
+    // beneath the active hand, using its existing animated pad centres.
+    if(grasping && distance(fingers[1],w)<3.75){
+      float cover=0.;
+      for(int i=0;i<5;i++){
+        vec3 d=fingers[2*i+1]-w;
+        float radius=i==4?.21:(i==3?.127:.16);
+        float gap=max(.0,d.y-radius);
+        float span=radius+.087+.31*gap;
+        cover+=.487*(1.-smoothstep(.0,.817,gap))/(1.+dot(d.xz,d.xz)/(span*span));
+      }
+      color*=1.-min(.60,cover);
+    }
     if(area.x>0.){
       vec2 d=abs(w.xz)-area;
       float distance=max(d.x,d.y);

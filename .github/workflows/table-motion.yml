@@ -104,6 +104,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - run: npm run build
       - run: npx playwright install --with-deps --no-shell chromium
       - run: npm run test:browser
       - uses: actions/upload-artifact@v4

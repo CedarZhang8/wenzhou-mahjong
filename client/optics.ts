@@ -161,8 +161,10 @@ void main(){
  if(exposureTime>.0 && marked>=.73){
    vec2 d=v-swipe.zw;
    vec2 path=swipe.xy;
-   float factor=clamp(1.-dot(d,path)/max(dot(path,path),.000001)*.003,.0,1.);
-   path*=factor;
+   // Forearm rotation is not a camera pan. Velocity falls away from
+   // the grip towards the elbow; leave the shirt at the shoulder sharp.
+   float fromGrip=length(d*vec2(px.y/px.x,1.));
+   path*=1.-.78*smoothstep(.116,.442,fromGrip);
    vec3 scan=vec3(0.);
    float covered=.0;
    float aperture=0.;

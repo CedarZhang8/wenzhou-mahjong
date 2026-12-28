@@ -160,13 +160,13 @@ void main(){
  albedo=mix(albedo,pink+vec3(.21,.19,.17)*end,.46*bed);
  albedo*=1.-.32*exp(-sq((nail-1.04)*9.))-.28*bedSide*exp(-sq((outline-1.02)*8.));
  vec3 facet=normalize(cross(dFdx(w),dFdy(w)));
- N=normalize(mix(N,facet,.016));
+ N=normalize(mix(N,facet,.009));
  N=normalize(N+vec3(freckles-.5,features.x*(ridge-1.36*wrinkles),veins+grainFine)*.131);
 
 
  float ao=ambientExposure(w,N),window=directExposure(w,N);
  // Wrapped, warmer light at glancing angles on the fingertips.
- vec3 power=illumination(w,N,mix(ao,1.,.44),mix(window,1.,.35));
+ vec3 power=illumination(w,N,mix(ao,1.,.28),mix(window,1.,.24));
  // Scatter the soft window light through the web of the thumb and
  // across the metacarpals, preserving the small enamel reflections.
  // Diffuse light under the web softens the line between the
@@ -189,7 +189,7 @@ void main(){
  float pressed=smoothstep(1.,1.69,strain);
  rgb=mix(rgb,rgb*vec3(1.036,1.155,1.201)+vec3(.014,.009,.006),pressed);
  rgb+=vec3(.027,.019,.015)*(min(strain,1.)+.66*pressed)*enamelCover;
- rgb+=lacquer(w,N,v,mix(.491,.215,enamelCover),ao,window)*(.429+.763*enamelCover);
+ rgb+=lacquer(w,N,v,mix(.593,.243,enamelCover),ao,window)*(.304+.815*enamelCover);
  vec3 tileSpace=(palmTile*vec4(w,1.)).xyz;
  float gap=length(max(abs(tileSpace)-vec3(.36,.51,.18),vec3(0.)))-.06;
  float contact=pressure*(1.-smoothstep(-.014,.173,gap));

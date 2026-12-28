@@ -37,16 +37,22 @@ export function hairAtNape(first: number, tri: number[], add: AddVertex) {
       8.613 +
       0.386 * short +
       0.107 * Math.cos(3.7 * a) -
-      (free ? 0.318 : 0.126) * seed(tag + 91);
+      (free ? 0.15 : 0.126) * seed(tag + 91);
     const arc = a + side * (1 - 0.877 * f) - wind * Math.cos(a);
-    const width = r + curl + (free ? 0.126 : 0.059) * lifted * t;
+    const width = r + curl + (free ? 0.071 : 0.059) * lifted * t;
     p.set(
       Math.cos(arc) * width,
       MathUtils.lerp(10.79, end, t),
       0.26 + Math.sin(arc) * width,
     );
     p.z -= 0.139 * rear * f;
-    add(p, 8, 0.128 + 0.318 * lifted, 830 * u, 415 * (free ? t : 0.43 * t));
+    add(
+      p,
+      8,
+      0.128 + 0.318 * lifted,
+      830 * u,
+      415 * (free ? 0.53 * t : 0.43 * t),
+    );
   };
   const count = 88,
     steps = 11;
@@ -60,11 +66,14 @@ export function hairAtNape(first: number, tri: number[], add: AddVertex) {
       }
     }
   first += (steps + 1) * (count + 1);
-  for (let i = 0; i < 82; i++) {
+  // The projected width of an individual hair is far below a pixel.
+  // Model the locks as tapered, contiguous ribbons rooted in the nape.
+  // The fine fibres are shaded on the ribbon, not separate triangles.
+  for (let i = 0; i < 19; i++) {
     const u = (i * 0.618033989) % 1;
     for (let k = 0; k <= steps; k++) {
       const t = k / steps;
-      const width = 0.00136 + 0.00156 * seed(i);
+      const width = (0.038 + 0.018 * seed(i)) * (1 - 0.56 * t * t);
       ribbon(u, t, -width, i + 95);
       ribbon(u, t, width, i + 95);
       const b = first + 2 * k;
@@ -116,19 +125,19 @@ export function hairAtNape(first: number, tri: number[], add: AddVertex) {
     }
     first += (points + 1) * rows;
   }
-  for (let i = 0; i < 21; i++) {
+  for (let i = 0; i < 7; i++) {
     const a = tau * seed(i + 231);
-    const lift = 0.021 + 0.065 * seed(i + 12) ** 3;
+    const lift = 0.016 + 0.038 * seed(i + 12) ** 3;
     const amount = 0.39 + 0.773 * seed(i + 197);
     for (let j = 0; j <= steps; j++) {
       const t = j / steps,
         k = a + amount * t;
       const arc = Math.sin(Math.PI * t);
-      const r = 0.87 + (0.058 + lift) * arc + 0.076 * Math.cos(k * 3 + 2);
+      const r = 0.82 + (0.105 + lift) * arc + 0.04 * Math.cos(k * 3 + 1.19);
       const behind =
         -1.737 - 0.172 * Math.cos(k + 0.36) + 0.39 * (seed(i + 54) - 0.5);
       for (const sign of [-1, 1]) {
-        const d = r + sign * (0.005 + seed(i) * 0.006) * (1 - 0.91 * t);
+        const d = r + sign * (0.033 + seed(i) * 0.019) * (1 - 0.53 * t);
         p.set(
           0.079 + 0.946 * d * Math.cos(k),
           9.091 + 0.912 * d * Math.sin(k),
@@ -210,38 +219,37 @@ export function temple(first: number, tri: number[], add: AddVertex) {
     return w - Math.floor(w);
   };
   const p = new Vector3();
-  for (let i = 0; i < 56; i++) {
-    const near = i < 24;
-    const loose = near ? i < 8 : i < 51;
-    const lock = near ? i / 24 : ((i - 24) * 0.618033989) % 1;
+  for (let i = 0; i < 13; i++) {
+    const near = i < 5;
+    const loose = near ? i < 2 : i < 9;
+    const lock = near ? i / 5 : ((i - 5) * 0.618033989) % 1;
     const side = seed(i + 12);
     const spread = seed(i + 42) - 0.5;
     const end = near
-      ? (loose ? 8.23 : 8.74) + 0.64 * seed(i + 496)
-      : (loose ? 7.926 : 8.611) + 0.647 * seed(i + 791) + 0.287 * lock;
+      ? (loose ? 8.79 : 9.03) + 0.36 * seed(i + 496)
+      : (loose ? 8.43 : 8.7) + 0.404 * seed(i + 791) + 0.287 * lock;
     const root = near ? 10.826 : 9.812;
-    const width =
-      (loose ? 0.0048 : near ? 0.007 : 0.0091) * (0.57 + 0.81 * side);
+    const width = (near ? 0.043 : 0.072) * (0.78 + 0.62 * side);
     for (let j = 0; j <= n; j++) {
       const t = j / n;
       const tip = t * t;
       const arc = Math.sin(t * Math.PI);
       const z = near
-        ? 1.42 + 0.171 * lock - 0.156 * arc + 0.113 * tip
+        ? 1.39 + 0.121 * lock - 0.179 * arc - 0.18 * tip
         : -0.331 + 0.871 * lock - 0.19 * arc - 0.207 * tip;
       const x = near
-        ? 1.686 + 0.21 * arc - 0.021 * t + 0.18 * Math.sin(t * 4.71)
-        : 1.823 + 0.183 * arc - 0.542 * tip;
+        ? 1.59 + 0.215 * arc - 0.193 * t + 0.128 * Math.sin(t * 4.71)
+        : 1.768 + 0.145 * arc - 0.591 * tip;
       const y = root + (end - root) * t + 0.039 * spread * arc;
-      const curl = spread * (0.15 * arc + 0.24 * tip);
+      const curl = spread * (0.078 * arc + 0.109 * tip);
       for (const k of [-1, 1]) {
         p.set(
           x + curl + (near ? 0.043 : 0.029) * side,
           y,
           z +
-            0.111 * spread +
-            0.225 * arc * spread +
-            width * k * (1 - 0.95 * t * t * t),
+            0.068 * spread +
+            0.087 * arc * spread +
+            width * k * (1 - 0.85 * t * t * t),
         );
         add(
           p,

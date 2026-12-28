@@ -40,6 +40,19 @@ test("changing the lens never drags a stationary sleeve across the cup", () => {
   }
 });
 
+test("even a rapid reach keeps the shutter streak narrower than a near tile", () => {
+  const camera = new PerspectiveCamera(),
+    path = new HandShutter(),
+    swipe = new Vector4();
+  frameTable(camera, 1280, 720, 33, 98, 0);
+  for (const dt of [8.33, 16.67, 41.67, 76]) {
+    path.track(camera, 1, new Vector3(-8, 3, 1), dt, swipe);
+    assert.equal(path.track(camera, 1, new Vector3(4, 2, 3), dt, swipe), true);
+    const pixels = Math.hypot(swipe.x * 1280, swipe.y * 720);
+    assert.ok(pixels <= 34 && pixels > 0);
+  }
+});
+
 test("the lens keeps the near and far racks visible at the extremes of the controls", () => {
   const cam = new PerspectiveCamera();
   const p = new Vector3();
