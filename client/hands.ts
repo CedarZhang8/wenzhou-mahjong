@@ -38,7 +38,7 @@ uniform vec3 fingers[10];
 uniform float pressure;
 uniform vec2 articulation;
 // Cleavage contrast, vein contrast and skin-detail phase per seat.
-uniform vec3 features;
+uniform vec4 features;
 varying float strain;
 varying vec3 original;
 ${fingerFeatures}
@@ -226,7 +226,7 @@ void main(){
  // Return some warm light from the shirt side, especially at the
  // left seat facing away from the window.
  float sideFill = (1.-smoothstep(-10.,-2.,w.x))*smoothstep(-.4,.85,N.z);
- rgb+=sideFill*albedo*vec3(.195,.159,.129)*(.45+.55*ao);
+ rgb+=sideFill*albedo*vec3(.151,.169,.177)*(.45+.55*ao);
  rgb*=mix(vec3(.17,.111,.085),vec3(1.),shade);
  // A broad diffuse lobe through thinner pads, a separate, smaller
  // surface reflection. Contact brightens the compressed nail bed.
@@ -246,10 +246,23 @@ void main(){
  // Shade the skin beneath the cuff, preserving the two shallow wrist
  // creases as the radius turns. This stays in the hand's own frame.
  float sleeve=p.y+.036*projectedNormal.y+.024*articulation.y+.042*projectedNormal.x;
- float wristBand=1.-smoothstep(-.471,-.257,sleeve);
+ float wristBand=1.-smoothstep(-.449,-.181,sleeve);
  float tendon=p.y+.038*sin(13.*p.x-.46*articulation.y)+.011*warmth;
  float wristLine=exp(-sq((tendon+.276)*72.))+.63*exp(-sq((tendon+.314)*98.));
  rgb*=(1.-.417*wristBand)*(1.-.198*wristLine*(1.-.53*dorsal));
+ // The shirting at the left seat is loose over the ulna. Shade the
+ // turning wrist progressively from inside the placket. Reflected
+ // daylight cools the back of the hand above the dark cloth.
+ float denim=features.w;
+ float underLip=1.-smoothstep(-.454,-.293,sleeve-.043*projectedNormal.y);
+ float knuckles=clamp(dip*cap+.43*joints,0.,1.);
+ float webbing=smoothstep(.168,.33,p.y)*(1.-smoothstep(.33,.562,p.y));
+ vec2 valleys=.5*(lateral.xy+lateral.yz);
+ float gapToWeb=min(abs(valleys.x),abs(valleys.y));
+ float between=webbing*dorsal*(1.-smoothstep(.007,.046,gapToWeb));
+ rgb*=1.-denim*(.443*underLip+.059*wristBand+.122*between);
+ rgb+=denim*(1.-wristBand)*(.57+.43*ao)*knuckles*vec3(.018,.019,.021);
+ rgb*=1.+denim*(.14*warmth+.091*grainFine-.083*veins-.12*freckle);
  gl_FragColor=vec4(photograph(rgb,w).rgb,movingFocus(w));
 }`;
 const clothShader =
@@ -305,14 +318,15 @@ void main(){
 const yarn = [0x574a41, 0x323c50, 0x393a40, 0xc9c3c4];
 // Account for the stronger window light on the back of a reaching
 // hand. The three seated faces are mostly in the reflected light.
-const tones = [0xdad3cd, 0xc6bfc0, 0xb9bccc, 0xcbd3d5];
+const tones = [0xdad3cd, 0xbbc3c5, 0xb6bdc9, 0xcbd3d5];
 // The same scan is used for collision, with differences in pigmentation
 // and skin texture fixed to the corresponding seat's bind coordinates.
+// Crease contrast, vascular colour, grain phase and denim cuff occlusion.
 const details = [
-  vector(1.14, 1.18, 0),
-  vector(1.43, 1.28, 1.55),
-  vector(1.22, 1.46, -0.82),
-  vector(0.86, 0.75, 4.13),
+  new T.Vector4(1.14, 1.18, 0, 0),
+  new T.Vector4(1.43, 1.28, 1.55, 1),
+  new T.Vector4(1.22, 1.46, -0.82, 0),
+  new T.Vector4(0.86, 0.75, 4.13, 0),
 ];
 const wristLocal = vector(0.052, -0.029, 0.45);
 
@@ -343,7 +357,7 @@ export class Hands {
         palmTile: { value: new T.Matrix4() },
         pressure: { value: 0 },
         articulation: { value: new T.Vector2() },
-        features: { value: new T.Vector3() },
+        features: { value: new T.Vector4() },
       },
     });
     this.sleeve.material = new T.ShaderMaterial({

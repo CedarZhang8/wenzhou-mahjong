@@ -628,6 +628,15 @@ test("a wrist moves outside the upper arm during pickup and the return to the la
       );
       // Three vectors per cross section. Sample from the shoulder seam
       // through the biceps, then compare the cuff axis near the hand.
+      if (side === 1 && !draw && t >= 0.19 && t <= 0.79) {
+        // The cuff tracks the wrist and the shoulder moves with the
+        // torso. Their chord gets short on a fold, but the length of
+        // the actual garment through the elbow must remain stable.
+        let arc = 0;
+        for (let j = 0; j < 39; j += 3)
+          arc += point(pose.sleeve[j]).distanceTo(point(pose.sleeve[j + 3]));
+        assert.ok(arc > 10 && arc < 12.5, "sleeve length " + arc + " at " + t);
+      }
       if (side === 1 && !draw && t >= 0.77) {
         const projected = wrist.clone().project(camera);
         assert.ok(

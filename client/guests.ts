@@ -1216,6 +1216,18 @@ void main(){
            float edge=cos(a+.24);
            p.z+=local*(.109+.193*edge+.214*tug-.107*give);
            p.y+=local*(.089*edge+.151*give*edge);
+           // The weight of the chin folds down the near quarter of
+           // the roll. Leave a small hollow under the jaw as it rises,
+           // with the inside of the doubled rib in soft shadow.
+           float quarter=exp(-2.67*(a-.646)*(a-.646));
+           float chinLoad=clamp(.56+.34*nape.w+.33*nape.z-.29*tug,.12,1.);
+           float notch=local*quarter*(.172+.232*chinLoad);
+           p.y-=notch;
+           p.x+=.26*notch;
+           p.z+=.37*notch;
+           N.x-=1.2*(a-.646)*notch;
+           float underJaw=local*(.51*quarter+.49*frontRib);
+           cavity*=1.-(.181+.292*chinLoad)*underJaw;
            cavity*=1.-.396*local*smoothstep(.03,.72,-dot(N.xz,vec2(sin(a),cos(a))));
            N.y+=.18*slack*local;
            cavity*=1.-.193*local*(1.-cos(a));
@@ -2200,6 +2212,20 @@ void main(){
       destination-=normal2*.118*inside;
       normal2=normalize(normal2+elbowAxis*(.43*rimRoll+.78*inside));
       ripples+=rimRoll*(.092+.134*pleat)-.599*inside;
+      if(s<-.5){
+        // The placket side of the open shirt cuff settles lower than
+        // the side with the fastening. Roll the facing back inwards,
+        // leaving a fine lit welt and a darker lining behind it.
+        float gusset=smoothstep(.52,.98,dot(vec2(.79,-.61),sheet.zw));
+        float welt=smoothstep(.903,.949,along)-smoothstep(.949,.982,along);
+        float bunch=sin(along*53.+1.87*sheet.z+.53*sheet.w-1.66*wristCloth.z);
+        float behind=smoothstep(.724,.848,along)*(1.-smoothstep(.887,.954,along));
+        float loose=behind*(1.-.66*lowEdge);
+        destination+=elbowAxis*rib*(.109*sheet.z-.146*gusset+.053*pleat);
+        destination+=normal2*(.066*welt-.067*inside+.124*bunch*loose);
+        normal2=normalize(normal2+elbowAxis*(.112*welt-.411*loose*bunch));
+        ripples+=.147*welt-.153*gusset*rib+.153*loose*bunch;
+      }
     }
     destination.y-=rib*(.073+.048*lowEdge);
     normal2=normalize(normal2-elbowAxis*rimRoll*(.24*pleat+.16*under));

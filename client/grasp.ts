@@ -541,8 +541,10 @@ export class Fingers {
       // Keep the middle finger near the thumb during the turn. The
       // shorter fingers follow the lower lip after clearing the wall.
       const wrap = phase(0.357, 0.429, 0.524, 0.603);
-      curl[2] += 0.162 * wrap;
-      curl[3] += 0.093 * wrap;
+      // The ring finger supports the near corner while the short
+      // finger follows it around, well after leaving the wall.
+      curl[2] += 0.271 * wrap;
+      curl[3] += 0.187 * phase(0.398, 0.471, 0.564, 0.636);
       curl[1] += 0.152 * wrap;
     }
     shape[0] *= relaxed;
@@ -627,6 +629,10 @@ export class Fingers {
                 ? -0.04 * pinch + 0.083 * brace
                 : 0.061 * brace - 0.03 * pinch;
           start.addScaledVector(across, slide);
+          // As the tile turns upright move the pinch towards the
+          // midline. The thumb and index remain on opposite faces.
+          const midline = phase(0.419, 0.488, 0.565, 0.668);
+          start.y -= (i === 1 ? 0.051 : 0.147) * midline * raise.y;
           start.y +=
             i === 0
               ? 0.067 * brace

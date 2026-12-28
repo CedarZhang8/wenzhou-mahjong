@@ -652,10 +652,14 @@ export class Movements {
         // to read it. Open back out to bring the new end tile upright.
         const readFace =
           smooth(t, 0.454, 0.527) * (1 - smooth(t, 0.591, 0.683));
-        palm.y -= 0.489 * readFace;
+        // Cup the raised tile in the palm. Otherwise the hand has to
+        // open back up for a few frames between clearing the stack
+        // and reading the face, leaving just the fingernails over it.
+        const carry = smooth(t, 0.378, 0.458) * (1 - smooth(t, 0.597, 0.683));
+        palm.y -= 0.421 * readFace + 0.273 * carry;
         palm.x += 0.273 * readFace;
         palm.z += 0.213 * readFace;
-        roll += 0.351 * readFace;
+        roll += 0.351 * readFace - 0.115 * carry;
         const cradle = smooth(t, 0.317, 0.383) * (1 - smooth(t, 0.411, 0.521));
         palm.y -= 0.182 * cradle;
         tip += 0.101 * cradle;
