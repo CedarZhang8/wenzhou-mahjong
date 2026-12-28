@@ -30,3 +30,27 @@ jobs:
           path: artifacts/gestures/
           retention-days: 2
       - run: npm test
+      - if: contains(github.event.head_commit.message, '[film]')
+        run: |
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install --no-install-recommends -y ffmpeg)
+          node tools/capture/run.mjs sequence
+          cd artifacts/capture
+          for segment in "A 0 163" "B 163 249" "C 249 360"; do
+            set -- $segment
+            ffmpeg -loglevel error -i sequence.mp4 -vf "trim=start_frame=$2:end_frame=$3,setpts=PTS-STARTPTS" -crf 15 -preset veryfast "$1.mp4"
+            mkdir -p "$1"
+            ffmpeg -loglevel error -i "$1.mp4" -vf fps=4 -q:v 2 "$1/%02d.jpg"
+          done
+        env:
+          BROWSER_CHANNEL: chromium
+          SOFTWARE: 1
+          W: 960
+          H: 540
+          FPS: 24
+          FRAMES: '61,93,104,124,141,192,223,269,276,296,309'
+      - uses: actions/upload-artifact@v4
+        if: contains(github.event.head_commit.message, '[film]')
+        with:
+          name: table-clips
+          path: artifacts/capture/
+          retention-days: 2

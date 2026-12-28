@@ -70,6 +70,7 @@ function halfSpan(q: T.Quaternion) {
 // timeline for them without delaying the network, controls or acknowledgments.
 export class Movements {
   private queue: Take[] = [];
+  private clock = 0;
   private neighbour = new T.Object3D();
   private touched?: Transfer["beside"];
   rackPose(id: string, mesh: T.Object3D) {
@@ -93,20 +94,54 @@ export class Movements {
   get busy() {
     return this.queue.length > 0;
   }
-  cancel(id: string) {
+  // Only let the rack proxy take over after the fingers have opened.
+  // A queued draw still lives on the wall, not at its destination.
+  arriving(id: string) {
+    return this.queue.some(
+      (op) =>
+        op.target === id && this.clock < op.start + (op.end - op.start) * 0.93,
+    );
+  }
+  // A drawn back can become a public discard before the reach finishes.
+  // Retain its anonymous material until the second action begins.
+  handoff(loose: string, revealed: string) {
+    for (const op of this.queue) {
+      if (op.draw && !op.claim && op.target === loose) op.target = revealed;
+    }
+  }
+  private retain(keep: (op: Take) => boolean, now: number) {
+    let cursor = now;
+    this.queue = this.queue.filter((op) => {
+      if (!keep(op)) return false;
+      // If an obsolete step was cancelled, close the hole before the
+      // next step. Never jump a motion that has already started.
+      if (op.start > cursor) {
+        op.end -= op.start - cursor;
+        op.start = cursor;
+      }
+      cursor = Math.max(cursor, op.end);
+      return true;
+    });
+  }
+  cancel(id: string, now = this.clock) {
     this.touched = undefined;
     for (const op of this.queue)
       if (op.beside?.id === id) op.beside = undefined;
-    this.queue = this.queue.filter((x) => x.target !== id);
+    this.retain((op) => op.target !== id, now);
   }
-  reconcile(visible: ReadonlySet<string>) {
-    this.queue = this.queue.filter((op) => visible.has(op.target));
+  reconcile(visible: ReadonlySet<string>, now = this.clock) {
+    this.retain((op) => visible.has(op.target), now);
   }
   enqueue(op: Transfer, now: number) {
     // A discard that is immediately claimed is the *same* tile in transit.
     // Preserve its first landing, even if both messages arrived in one frame.
-    if (!op.claim) this.cancel(op.target);
-    if ((this.queue.at(-1)?.end ?? now) - now > 2000) this.clear();
+    const continuation =
+      !op.draw &&
+      this.queue.some(
+        (q) =>
+          q.target === op.target && q.draw && !q.claim && q.side === op.side,
+      );
+    if (!op.claim && !continuation) this.cancel(op.target, now);
     const start = Math.max(now, this.queue.at(-1)?.end ?? now);
     const distance = op.from.distanceTo(op.to);
     // Lifting a nearby tile takes less travel but still requires a
@@ -116,16 +151,33 @@ export class Movements {
       start +
       (op.draw
         ? op.side === 0
-          ? 1530
-          : 1240 + 146 * close
-        : 990 + 48 * close) +
-      Math.min(460, distance * 25);
+          ? op.claim
+            ? 935
+            : 1110
+          : 960 + 84 * close
+        : 755 + 38 * close) +
+      Math.min(222, distance * (op.draw ? 16 : 13));
     const piece = new T.Object3D();
     piece.userData.kind = op.kind;
+    piece.userData.patina = op.startTone ?? 0.5;
+    piece.position.copy(op.from);
+    piece.rotation.set(op.startTilt, op.startYaw, 0, "YXZ");
     this.queue.push({ ...op, start, end, piece });
-    return end - now;
+    // Bound the visual backlog after a burst of packets. Scale both
+    // timestamps about *now*, so even a mid-grasp pose is unchanged.
+    // The same timeline also keeps a discard and its claim continuous.
+    const remaining = end - now;
+    const windowMs = 2180;
+    if (remaining <= windowMs) return remaining;
+    const ratio = windowMs / remaining;
+    for (const step of this.queue) {
+      step.start = now + (step.start - now) * ratio;
+      step.end = now + (step.end - now) * ratio;
+    }
+    return windowMs;
   }
   advance(now: number) {
+    this.clock = now;
     this.touched = undefined;
     this.actor.hide();
     let changed = false;
@@ -133,7 +185,8 @@ export class Movements {
       this.queue.shift();
       changed = true;
     }
-    for (const op of this.queue) this.pose(op, now);
+    if (this.queue[0] && this.queue[0].start <= now)
+      this.pose(this.queue[0], now);
     return changed;
   }
   submit(factory: TileBatch) {
@@ -299,7 +352,6 @@ export class Movements {
       0.284 * mirror * reading - 0.119 * lift - 0.059 * bounce,
       "YXZ",
     );
-    if (t < 0) return;
     if (near && op.beside && t > release && t < release + 0.191) {
       // The thumb squares up the tile, then lets go. The next tile
       // rocks a fraction on the felt, with a short lag before it settles.

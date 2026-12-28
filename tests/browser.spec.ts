@@ -902,6 +902,11 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   expect(c.x).toBeCloseTo(1.4, 1);
   expect(c.z).toBeCloseTo(-0.6, 1);
   for (const delay of [50, 300, 1100]) {
+    await page.evaluate((ms) => {
+      const s = (window as any).testScene;
+      window.dispatchEvent(new Event("blur"));
+      s.setView(ms === 300 ? 48 : 33);
+    }, delay);
     await page.waitForTimeout(delay);
     expect(await position()).toEqual({ x: c.x, y: 0.24, z: c.z });
   }

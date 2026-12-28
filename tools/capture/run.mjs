@@ -68,11 +68,25 @@ const pitch = Number(env.PITCH || 33),
   zoom = Number(env.ZOOM || 98),
   yaw = Number(env.YAW || 0);
 const keep = new Set((env.FRAMES || "0").split(",").map(Number));
-const replay = tasks.some((x) => shots[x].initial)
+const inputReplay = tasks.some((x) => shots[x].initial)
   ? JSON.parse(
-      await readFile(env.REPLAY || "artifacts/capture/replay.json", "utf8"),
+      await readFile(
+        env.REPLAY ||
+          (tasks.every((x) => x === "sequence")
+            ? "client/preview/positions.json"
+            : "artifacts/capture/replay.json"),
+        "utf8",
+      ),
     )
   : null;
+const replay = Array.isArray(inputReplay)
+  ? Object.fromEntries(
+      ["after24", "after25", "play26", "after26", "after27"].map((key, i) => [
+        key,
+        inputReplay[i],
+      ]),
+    )
+  : inputReplay;
 const server = await createServer({
   server: {
     host: "127.0.0.1",
@@ -243,6 +257,11 @@ async function prepare(page, shot, scene) {
       window.requestAnimationFrame = (fn) => (fn === s.animate ? 0 : raf(fn));
       const gl = s.renderer.getContext(),
         ext = gl.getExtension("WEBGL_debug_renderer_info");
+      // The export reads each frame synchronously. Real-time throttling
+      // would otherwise duplicate frames on a software WebGL host.
+      if (s.pending) gl.deleteSync(s.pending);
+      s.pending = null;
+      s.software = false;
       if (!s.actor.fingers || !s.optics.guests.uniforms.faces.value)
         throw Error("Model load failed");
       return ext

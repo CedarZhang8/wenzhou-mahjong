@@ -122,7 +122,7 @@ export class TableScene {
   private active = false;
   setActive(active: boolean) {
     this.active = active;
-    if (!active) this.cancelAll();
+    if (!active) this.resetInput();
   }
   private snapshot: TablePosition | null = null;
   private drops = new Map<string, Pose>();
@@ -370,18 +370,16 @@ export class TableScene {
       this.lastDiscard = null;
       this.drawn = null;
       clearTimeout(this.drawTimer);
-      this.cancelAll();
+      this.resetInput();
       this.flights.clear();
       this.returns.clear();
-      this.publicMoves.clear();
       this.lastDice = "";
-      this.drops.clear();
       this.movements.clear();
     }
     this.snapshot = snapshot;
     const reveal = snapshot?.reveal;
     if (previous?.reveal !== reveal || previous?.replay !== snapshot?.replay) {
-      this.cancelAll();
+      this.resetInput();
       this.lastDiscard = null;
       this.revealAt = performance.now();
       this.renderer.domElement.setAttribute(
@@ -577,8 +575,15 @@ export class TableScene {
     const anonymous = next.filter(
       (item) => item.type === "wall" || item.type === "other",
     );
-    if (this.movements.busy)
-      this.movements.reconcile(new Set(next.map((t) => t.id)));
+    if (this.movements.busy) {
+      for (const motion of motions) {
+        if (motion.kind !== "discard" || !motion.tile) continue;
+        const player = snapshot?.players.find((p) => p.seat === motion.seat);
+        if (player && player.id !== snapshot?.myId)
+          this.movements.handoff(`other-${player.id}-loose`, motion.tile.id);
+      }
+      this.movements.reconcile(new Set(next.map((t) => t.id)), now);
+    }
     if (
       !restoring &&
       !this.reduced.matches &&
@@ -592,12 +597,11 @@ export class TableScene {
         const loose = `other-${player.id}-loose`;
         const publicId = m.tile?.id;
         if (m.kind === "discard" && publicId && side === 0)
-          this.movements.cancel(publicId);
+          this.movements.cancel(publicId, now);
         if (m.kind === "discard" && side !== 0 && publicId) {
           const src = this.anonymous.find((t) => t.id === loose);
           const dst = next.find((t) => t.id === publicId);
           if (!src || !dst) continue;
-          this.movements.cancel(loose);
           const neighbors = next
             .filter(
               (t) =>
@@ -705,16 +709,17 @@ export class TableScene {
     );
     const previousItems = this.items;
     this.items = new Map(interactive.map((item) => [item.id, item]));
+    // A tile can be claimed between pointerdown and the first move.
+    // Release even an unmoved pointer before changing its hit proxy.
+    for (const drag of this.drags.values())
+      if (this.items.get(drag.id)?.type !== drag.type) this.forgetDrag(drag);
     for (const id of this.meshes.keys())
       if (!this.items.has(id)) {
         this.meshes.delete(id);
         this.drops.delete(id);
         this.publicMoves.delete(id);
-        this.held.delete(id);
         this.returns.delete(id);
         this.flights.delete(id);
-        for (const [pointer, drag] of this.drags)
-          if (drag.id === id) this.drags.delete(pointer);
       }
     let dealIndex = 0;
     for (const item of interactive) {
@@ -732,8 +737,6 @@ export class TableScene {
       if (old && old.type !== item.type) {
         this.returns.delete(item.id);
         this.publicMoves.delete(item.id);
-        const drag = this.held.get(item.id);
-        if (drag) this.forgetDrag(drag);
       }
       const dropped = this.drops.has(item.id) && item.type !== "hand";
       if (dropped) {
@@ -836,7 +839,12 @@ export class TableScene {
       return;
     const point = this.project();
     if (!point) return;
-    const hits = this.ray.intersectObjects([...this.meshes.values()], true);
+    const proxies: THREE.Group[] = [];
+    for (const [id, mesh] of this.meshes) {
+      if (!mesh.userData.presented || this.movements.arriving(id)) continue;
+      proxies.push(mesh);
+    }
+    const hits = this.ray.intersectObjects(proxies, true);
     const id = hits[0]?.object.userData.id as string | undefined;
     if (!id) {
       if (!this.drags.size) {
@@ -854,7 +862,7 @@ export class TableScene {
       [...this.drags.values()].some((d) => d.id === id)
     )
       return;
-    this.movements.cancel(id);
+    this.movements.cancel(id, performance.now());
     this.flights.delete(id);
     this.returns.delete(id);
     this.publicMoves.delete(id);
@@ -907,6 +915,8 @@ export class TableScene {
     if (first) {
       drag.moved = true;
       drag.liftAt = now;
+      // A long press may have lifted the selection since pointerdown.
+      drag.anchor.height = this.meshes.get(drag.id)!.position.y;
       this.held.set(drag.id, drag);
     }
     const { anchor } = drag;
@@ -959,8 +969,14 @@ export class TableScene {
   private previewRow() {
     this.preview.clear();
     const hand = this.snapshot?.hand;
-    if (!hand?.length || (!this.reorders.size && !this.drags.size)) return;
-    const ids = hand.map((t) => t.id);
+    if (
+      !hand?.length ||
+      (!this.reorders.size && !this.drags.size && !this.drops.size)
+    )
+      return;
+    // The rack reserves the extra draw slot. Slide the remaining tiles
+    // together immediately, without writing this prediction to the hand.
+    const ids = hand.map((t) => t.id).filter((id) => !this.drops.has(id));
     for (const d of [...this.reorders, ...this.drags.values()]) {
       if (d.type !== "hand" || !d.moved || d.slot < 0) continue;
       const index = ids.indexOf(d.id);
@@ -1016,12 +1032,7 @@ export class TableScene {
             (ok) => {
               if (!ok && this.drops.get(drag.id) === placement) {
                 this.drops.delete(drag.id);
-                // A rejected release returns to the original rack slot.
-                // Do not undo a selection made with a second finger.
-                if (!drag.wasSelected && this.selected === drag.id) {
-                  this.selected = null;
-                  this.select(null);
-                }
+                this.previewRow();
                 this.returnToRow(drag);
               }
             },
@@ -1058,6 +1069,10 @@ export class TableScene {
     const mesh = this.meshes.get(drag.id);
     const item = this.items.get(drag.id);
     if (!mesh || item?.type !== "hand" || this.returns.has(drag.id)) return;
+    if (!drag.wasSelected && this.selected === drag.id) {
+      this.selected = null;
+      this.select(null);
+    }
     const span = Math.hypot(
       mesh.position.x - (this.preview.get(drag.id) ?? item.x),
       mesh.position.z - item.z,
@@ -1100,24 +1115,24 @@ export class TableScene {
   };
   private cancelAll = () => {
     this.homeFocus();
-    if (
-      this.drags.size ||
-      this.reorders.size ||
-      this.drops.size ||
-      this.preview.size
-    )
+    if (!this.drags.size) return;
+    const active = [...this.drags.values()];
+    for (const drag of active) this.forgetDrag(drag);
+    this.previewRow();
+    for (const drag of active) this.returnToRow(drag);
+    this.invalidate();
+  };
+  // Camera changes and tab switches only cancel fingers still down.
+  // Commands already sent remain pinned until the server replies.
+  private resetInput() {
+    this.cancelAll();
+    if (this.drops.size || this.reorders.size || this.publicMoves.size)
       this.invalidate();
     this.drops.clear();
     this.publicMoves.clear();
-    for (const pointer of this.drags.keys())
-      if (this.renderer.domElement.hasPointerCapture(pointer))
-        this.renderer.domElement.releasePointerCapture(pointer);
-    this.drags.clear();
-    this.held.clear();
     this.reorders.clear();
     this.preview.clear();
-    this.renderer.domElement.style.cursor = "grab";
-  };
+  }
   private visibility = () => {
     if (document.hidden) this.cancelAll();
     else this.invalidate();
@@ -1323,8 +1338,14 @@ export class TableScene {
         targetZone = true;
     this.table.setDropArea(targetZone, this.seat() % 2 !== 0);
     this.factory.begin();
-    for (const [id, mesh] of this.meshes)
-      if (!this.movements.has(id))
+    for (const [id, mesh] of this.meshes) {
+      if (this.movements.has(id)) {
+        // The last few frames are only the hand withdrawing. Keep the
+        // proxy in sync so the newly landed draw can be picked up.
+        mesh.userData.presented = !this.movements.arriving(id);
+        if (mesh.userData.presented) mesh.updateMatrixWorld();
+      } else {
+        mesh.userData.presented = true;
         this.factory.add(
           dragging.has(id) || id === this.selected || this.flights.has(id)
             ? mesh
@@ -1336,6 +1357,8 @@ export class TableScene {
                 (this.lastDiscard?.id === id &&
                   now - this.lastDiscard.at < 900),
         );
+      }
+    }
     this.movements.submit(this.factory);
     const updated = this.factory.flush();
     const dealerSide =
@@ -1410,7 +1433,7 @@ export class TableScene {
     clearTimeout(this.drawTimer);
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
-    this.cancelAll();
+    this.resetInput();
     window.removeEventListener("blur", this.cancelAll);
     document.removeEventListener("visibilitychange", this.visibility);
     const c = this.renderer.domElement;

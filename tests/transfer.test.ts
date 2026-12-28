@@ -273,6 +273,77 @@ test("one physical piece throughout a fast discard → pung, even in a delayed s
   assert.equal(visible().length, 0);
 });
 
+test("bursts shorten the remaining reach without dropping a tile or jumping mid-grasp", () => {
+  const { queue, visible, move } = actor();
+  const first = queue.enqueue(move, 0);
+  const now = first * 0.49;
+  queue.advance(now);
+  const held = visible()[0];
+  const before = held.position.clone();
+  const rotation = held.quaternion.clone();
+  let remaining = 0;
+  for (let i = 0; i < 4; i++)
+    remaining = queue.enqueue(
+      { ...move, draw: i % 2 === 0, target: "r" + i },
+      now,
+    );
+  assert.ok(remaining <= 2200);
+  queue.advance(now);
+  assert.equal(visible().length, 5);
+  assert.ok(held.position.distanceTo(before) < 1e-9);
+  assert.ok(held.quaternion.angleTo(rotation) < 1e-6);
+  for (const waiting of visible().slice(1))
+    assert.deepEqual(waiting.position, move.from);
+  const counts = new Set<number>();
+  for (let t = now; t < now + remaining + 10; t += 8) {
+    queue.advance(t);
+    counts.add(visible().length);
+  }
+  assert.deepEqual([...counts], [5, 4, 3, 2, 1, 0]);
+});
+
+test("an instant discard keeps one anonymous back until the reveal", () => {
+  const { queue, visible, move } = actor();
+  const time = queue.enqueue(
+    {
+      ...move,
+      draw: true,
+      target: "loose",
+      from: new Vector3(0, 0.72, -7),
+      to: move.from,
+      endTilt: 0,
+      endYaw: move.startYaw,
+    },
+    0,
+  );
+  queue.advance(time / 2);
+  const back = visible()[0];
+  queue.handoff("loose", move.target);
+  queue.reconcile(new Set([move.target]), time / 2);
+  queue.enqueue({ ...move, kind: "m3" }, time / 2);
+  queue.advance(time * 0.7);
+  assert.deepEqual(visible(), [back]);
+  assert.equal(back.userData.kind, undefined);
+  queue.advance(time + 5);
+  assert.equal(visible().length, 1);
+  assert.equal(visible()[0].userData.kind, "m3");
+  assert.ok(visible()[0].position.distanceTo(move.from) < 0.001);
+});
+
+test("cancelled work does not leave a delay before a queued draw", () => {
+  const { queue, visible, move } = actor();
+  queue.enqueue(move, 0);
+  queue.enqueue({ ...move, draw: true, target: "next" }, 20);
+  assert.equal(queue.arriving("next"), true);
+  queue.cancel(move.target, 60);
+  queue.advance(620);
+  assert.ok(visible()[0].position.distanceTo(move.from) > 0.2);
+  queue.advance(1110);
+  assert.equal(queue.arriving("next"), false);
+  queue.advance(1300);
+  assert.equal(queue.busy, false);
+});
+
 test("the authoritative layout supersedes a stale queued motion", () => {
   const { queue, visible, move } = actor();
   queue.enqueue(move, 0);
