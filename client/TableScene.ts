@@ -13,6 +13,7 @@ import * as THREE from "three";
 import { Dice, diceMs } from "./dice";
 import { TileBatch } from "./tile-batch";
 import { Movements } from "./movements";
+import { layoutUpdate } from "./layout-update";
 import { approachVector } from "./transfer";
 import { Hands } from "./hands";
 import gripURL from "./art/grasp.bin?url";
@@ -103,7 +104,7 @@ export class TableScene {
   private factory: TileBatch;
   private table: ReturnType<typeof makeTable>;
   private zoom = 98;
-  private visualKey = "";
+  private readonly staticPose = new THREE.Object3D();
   private reorders = new Set<Drag>();
   private preview = new Map<string, number>();
   private reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -362,9 +363,52 @@ export class TableScene {
     this.invalidate();
     this.selected = id;
   }
+  private packStatic() {
+    this.factory.beginStatic();
+    const dummy = this.staticPose;
+    for (const item of this.anonymous) {
+      if (this.movements.has(item.id)) continue;
+      dummy.position.set(item.x, item.y, item.z);
+      dummy.userData.patina = grain(item.id);
+      dummy.rotation.set(item.flat ? Math.PI / 2 : 0, -item.angle, 0, "YXZ");
+      dummy.scale.setScalar(item.scale ?? 1);
+      this.factory.add(dummy);
+    }
+    this.factory.endStatic();
+  }
   update(snapshot: TablePosition | null) {
     const previous = this.snapshot;
-    const changedRound = previous?.roundId !== snapshot?.roundId;
+    if (previous && snapshot) {
+      const change = layoutUpdate(previous, snapshot);
+      if (change !== "rebuild") {
+        this.snapshot = snapshot;
+        if (change === "discards") {
+          const yaw = (this.seat() * Math.PI) / 2;
+          for (let i = 0; i < snapshot.publicTiles.length; i++) {
+            const a = previous.publicTiles[i],
+              b = snapshot.publicTiles[i];
+            if (a.x === b.x && a.z === b.z && a.angle === b.angle) continue;
+            const item = this.items.get(b.id)!;
+            const local = this.rotate(b.x, b.z, -yaw);
+            item.x = local.x;
+            item.z = local.z;
+            item.angle = b.angle - yaw;
+          }
+          this.invalidate(310);
+        } else if (
+          this.held.size &&
+          (previous.paused !== snapshot.paused ||
+            previous.turnId !== snapshot.turnId ||
+            previous.game?.phase !== snapshot.game?.phase)
+        )
+          this.invalidate(0);
+        return;
+      }
+    }
+    const changedRound =
+      previous?.roundId !== snapshot?.roundId ||
+      previous?.roomId !== snapshot?.roomId ||
+      previous?.myId !== snapshot?.myId;
     if (changedRound) {
       this.lastMotion = 0;
       this.lastDiscard = null;
@@ -390,27 +434,6 @@ export class TableScene {
       this.returns.clear();
       if (reveal) this.invalidate(1750);
     }
-    // Timer ticks and connection status updates don't change any physical tile.
-    const key3d = snapshot
-      ? JSON.stringify([
-          snapshot.roomId,
-          snapshot.roundId,
-          snapshot.phase,
-          snapshot.reveal?.roundId,
-          snapshot.replay,
-          this.seat(),
-          snapshot.players.map((p) => [p.seat, p.handCount]),
-          snapshot.wallPositions,
-          snapshot.hand,
-          snapshot.publicTiles,
-          snapshot.game?.melds,
-          snapshot.game?.indicator,
-          snapshot.game?.motions.at(-1)?.id,
-          snapshot.dice,
-        ])
-      : "menu";
-    if (key3d === this.visualKey) return;
-    this.visualKey = key3d;
     this.invalidate();
 
     const restoring = !previous?.roundId && snapshot?.phase !== "committed";
@@ -687,19 +710,7 @@ export class TableScene {
       }
     }
     this.anonymous = anonymous;
-    this.factory.beginStatic();
-    const dummy = new THREE.Object3D();
-    for (let i = 0; i < anonymous.length; i++) {
-      const item = anonymous[i];
-      const layout = this.placement(item);
-      dummy.position.copy(layout.at);
-      dummy.userData.patina = layout.patina;
-      dummy.rotation.set(layout.tilt, layout.yaw, 0, "YXZ");
-      dummy.scale.setScalar(item.scale ?? 1);
-      if (this.movements.has(item.id)) continue;
-      this.factory.add(dummy);
-    }
-    this.factory.endStatic();
+    this.packStatic();
     const interactive = next.filter(
       (item) =>
         item.type === "hand" ||
@@ -842,6 +853,7 @@ export class TableScene {
     const proxies: THREE.Group[] = [];
     for (const [id, mesh] of this.meshes) {
       if (!mesh.userData.presented || this.movements.arriving(id)) continue;
+      mesh.updateMatrixWorld();
       proxies.push(mesh);
     }
     const hits = this.ray.intersectObjects(proxies, true);
@@ -1328,10 +1340,7 @@ export class TableScene {
       if (item.flat) mesh.rotateX(item.hidden ? Math.PI / 2 : -Math.PI / 2);
       else if (item.type === "hand") mesh.rotateX(handTilt);
     }
-    if (this.movements.advance(now)) {
-      this.visualKey = "";
-      this.update(this.snapshot);
-    }
+    if (this.movements.advance(now)) this.packStatic();
     let targetZone = false;
     for (const d of dragging.values())
       if (d.type === "public" || (d.progress > 0.14 && this.canDiscard()))
@@ -1343,7 +1352,6 @@ export class TableScene {
         // The last few frames are only the hand withdrawing. Keep the
         // proxy in sync so the newly landed draw can be picked up.
         mesh.userData.presented = !this.movements.arriving(id);
-        if (mesh.userData.presented) mesh.updateMatrixWorld();
       } else {
         mesh.userData.presented = true;
         this.factory.add(

@@ -61,6 +61,16 @@ try {
   });
   const [from, across, to] = await page.evaluate(() => {
     const { table, state } = window.study;
+    window.study.now = performance.now.bind(performance);
+    const gl = table.renderer.getContext();
+    const update = gl.bufferSubData.bind(gl);
+    window.study.bytes = 0;
+    gl.bufferSubData = (...args) => {
+      const data = args[2];
+      if (data === table.factory.tiles.instanceMatrix.array)
+        window.study.bytes += (args[4] || data.length) * data.BYTES_PER_ELEMENT;
+      return update(...args);
+    };
     const base = performance.now();
     const raf = requestAnimationFrame.bind(window);
     window.requestAnimationFrame = (fn) => (fn === table.animate ? 0 : raf(fn));
@@ -88,6 +98,7 @@ try {
     const sample = await page.evaluate((at) => {
       const s = window.study;
       s.time = at;
+      s.bytes = 0;
       const table = s.table;
       const gl = table.renderer.getContext();
       if (table.pending) {
@@ -101,6 +112,7 @@ try {
       const { calls, triangles } = table.renderer.info.render;
       return {
         at,
+        matrixBytes: s.bytes,
         calls,
         triangles,
         position: mesh.position.toArray(),
@@ -169,7 +181,43 @@ try {
     Math.max(
       ...steps.filter((p) => p.at > start && p.at <= end).map((p) => p[key]),
     );
+  const benchmark = await page.evaluate(() => {
+    const { table, state, now } = window.study;
+    const inputs = Array.from({ length: 128 }, (_, index) => {
+      const snapshot = structuredClone(state);
+      snapshot.publicTiles[11].x += Math.sin(index * 0.1) * 0.1;
+      return snapshot;
+    });
+    let repacks = 0;
+    const pack = table.factory.beginStatic.bind(table.factory);
+    table.factory.beginStatic = () => {
+      repacks++;
+      pack();
+    };
+    const timings = [];
+    for (let i = 0; i < 12; i++) {
+      repacks = 0;
+      const start = now();
+      for (const input of inputs) table.update(input);
+      const ms = now() - start;
+      if (i >= 3) timings.push(ms);
+    }
+    assertFinalPose();
+    function assertFinalPose() {
+      const expected = inputs.at(-1).publicTiles[11];
+      if (table.items.get(expected.id).x !== expected.x)
+        throw Error("Moved discard lost during snapshot replay");
+    }
+    return {
+      medianUpdateMs: timings.sort((a, b) => a - b)[4],
+      packets: inputs.length,
+      repacks,
+    };
+  });
   const summary = {
+    ...benchmark,
+    matrixBytes: samples.reduce((total, p) => total + p.matrixBytes, 0),
+    uploadedFrames: samples.filter((p) => p.matrixBytes > 0).length,
     dragPx: max(286, 702, "px"),
     dragDegrees: max(286, 702, "deg"),
     returnPx: max(702, 1230, "px"),

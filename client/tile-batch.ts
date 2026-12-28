@@ -286,7 +286,21 @@ export class TileBatch {
   private count = 0;
   private staticCount = 0;
   private matricesChanged = true;
-  private facesChanged = true;
+  // Pack the smallest contiguous dirty range for each stream. A single
+  // moved tile needs 16 floats, not all 192 instance matrices. Keep any
+  // range already waiting for a render (e.g. after two socket messages).
+  private changed(attribute: T.InstancedBufferAttribute, index: number) {
+    const width = attribute.itemSize;
+    const range = attribute.updateRanges[0];
+    if (!range) {
+      attribute.addUpdateRange(index * width, width);
+      attribute.needsUpdate = true;
+    } else {
+      const end = Math.max(range.start + range.count, (index + 1) * width);
+      range.start = Math.min(range.start, index * width);
+      range.count = end - range.start;
+    }
+  }
   constructor(scene: T.Scene, ready: () => void, light: Daylight) {
     const loader = new T.TextureLoader();
     this.prints = loader.load(facesURL, ready);
@@ -332,6 +346,12 @@ export class TileBatch {
     this.tiles.count = 0;
     this.tiles.instanceMatrix.setUsage(T.DynamicDrawUsage);
     this.face.setUsage(T.DynamicDrawUsage);
+    for (const stream of [
+      this.tiles.instanceMatrix,
+      this.face,
+      this.transition,
+    ])
+      stream.onUpload(() => stream.clearUpdateRanges());
     scene.add(this.tiles, this.caster);
   }
   // The pick proxies never enter the scene or issue a draw call.
@@ -352,15 +372,18 @@ export class TileBatch {
   }
   add(node: T.Object3D, lit: boolean | "winner" = false) {
     const i = this.count++;
-    node.updateMatrixWorld();
+    // These are all unparented poses. Update the box hierarchy only
+    // for an actual hit test instead of on every frame of a reach.
+    node.updateMatrix();
     // Compare at upload precision. A camera-only change does not dirty
     // transforms, texture cells or either of the world-space shadow maps.
-    const local = node.matrixWorld.elements;
+    const local = node.matrix.elements;
     const packed = this.tiles.instanceMatrix.array;
     const offset = i * 16;
     for (let j = 0; j < 16; j++) {
       if (packed[offset + j] !== Math.fround(local[j])) {
-        this.tiles.setMatrixAt(i, node.matrixWorld);
+        this.tiles.setMatrixAt(i, node.matrix);
+        this.changed(this.tiles.instanceMatrix, i);
         this.matricesChanged = true;
         break;
       }
@@ -381,7 +404,7 @@ export class TileBatch {
       this.transition.array[i * 2 + 1] !== blend
     ) {
       this.transition.setXY(i, before, blend);
-      this.facesChanged = true;
+      this.changed(this.transition, i);
     }
     const dst = this.face.array;
     if (
@@ -390,16 +413,13 @@ export class TileBatch {
       dst[i * 3 + 2] !== patina
     ) {
       this.face.setXYZ(i, kind, light, patina);
-      this.facesChanged = true;
+      this.changed(this.face, i);
     }
   }
   flush() {
     const shadows = this.tiles.count !== this.count || this.matricesChanged;
     this.tiles.count = this.caster.count = this.count;
-    if (this.matricesChanged) this.tiles.instanceMatrix.needsUpdate = true;
-    if (this.facesChanged)
-      this.face.needsUpdate = this.transition.needsUpdate = true;
-    this.matricesChanged = this.facesChanged = false;
+    this.matricesChanged = false;
     return shadows;
   }
   dispose() {
