@@ -324,6 +324,10 @@ export class Optics {
     remaining = Infinity,
   ) {
     this.guests.uniforms.lean.value.copy(lean);
+    // On a reduced-motion first visit start after the cup has been set
+    // down and the support arm has reached the player's lap. Never leave
+    // a frozen drink suspended in the corner of the player's field.
+    if (freeze && this.sceneTime === 0) this.sceneTime = 5.63;
     if (!freeze)
       this.sceneTime += Math.max(0, Math.min(65, now - this.prevAt)) * 0.001;
     this.guests.uniforms.tick.value = this.sceneTime;
