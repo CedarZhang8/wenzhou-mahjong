@@ -1,4 +1,14 @@
-import { tableRow, rackIndex, WALL_SCALE, NEAR_RACK } from "../shared/hand-row";
+import { tableRow, WALL_SCALE, NEAR_RACK } from "../shared/hand-row";
+import {
+  type Anchor,
+  type ReturnPath,
+  carry,
+  crossing,
+  foot,
+  inField,
+  insertSlot,
+  recover,
+} from "./handling";
 import * as THREE from "three";
 import { Dice, diceMs } from "./dice";
 import { TileBatch } from "./tile-batch";
@@ -59,7 +69,12 @@ type Item = {
 type Drag = {
   id: string;
   pointer: number;
-  offset: THREE.Vector3;
+  anchor: Anchor;
+  point: { x: number; z: number };
+  slot: number;
+  progress: number;
+  liftAt: number;
+  pickedUp: number;
   pose: Pose;
   type: "hand" | "public";
   lastSent: number;
@@ -96,6 +111,14 @@ export class TableScene {
   private meshes = new Map<string, THREE.Group>();
   private items = new Map<string, Item>();
   private drags = new Map<number, Drag>();
+  private held = new Map<string, Drag>();
+  private returns = new Map<string, ReturnPath>();
+  private publicMoves = new Map<string, Pose>();
+  private readonly target = new THREE.Vector3();
+  private readonly normalPose = new THREE.Quaternion();
+  private readonly handOrientation = new THREE.Euler(0, 0, 0, "YXZ");
+  private readonly pointer = new THREE.Vector2();
+  private readonly planePoint = new THREE.Vector3();
   private active = false;
   setActive(active: boolean) {
     this.active = active;
@@ -304,10 +327,7 @@ export class TableScene {
       tilt = rackTilt(this.pitch, patina - 0.5);
       at.x += 0.043 * (patina - 0.5);
       at.z += jitter * 0.079;
-      at.y =
-        (0.57 - 0.058) * Math.cos(tilt) -
-        (0.24 - 0.058) * Math.sin(tilt) +
-        0.058;
+      at.y = foot(tilt);
       yaw += jitter * 0.08;
     }
     return { at, yaw, tilt, patina };
@@ -338,6 +358,7 @@ export class TableScene {
     return new THREE.Vector3(p.x, 0.75, p.z);
   }
   setSelection(id: string | null) {
+    if (this.selected === id) return;
     this.invalidate();
     this.selected = id;
   }
@@ -351,6 +372,8 @@ export class TableScene {
       clearTimeout(this.drawTimer);
       this.cancelAll();
       this.flights.clear();
+      this.returns.clear();
+      this.publicMoves.clear();
       this.lastDice = "";
       this.drops.clear();
       this.movements.clear();
@@ -366,6 +389,7 @@ export class TableScene {
         reveal ? "胡牌后各家亮牌俯视图" : "可拖动的三维麻将桌",
       );
       this.resize();
+      this.returns.clear();
       if (reveal) this.invalidate(1750);
     }
     // Timer ticks and connection status updates don't change any physical tile.
@@ -685,6 +709,9 @@ export class TableScene {
       if (!this.items.has(id)) {
         this.meshes.delete(id);
         this.drops.delete(id);
+        this.publicMoves.delete(id);
+        this.held.delete(id);
+        this.returns.delete(id);
         this.flights.delete(id);
         for (const [pointer, drag] of this.drags)
           if (drag.id === id) this.drags.delete(pointer);
@@ -695,12 +722,19 @@ export class TableScene {
         const mesh = this.factory.make(item.kind);
         mesh.userData.id = item.id;
         mesh.userData.patina = grain(item.id);
+        mesh.userData.jitter = grain(item.id + "-z") - 0.5;
         mesh.traverse((child) => (child.userData.id = item.id));
         mesh.position.set(item.x, item.y, item.z);
         this.meshes.set(item.id, mesh);
       }
       const mesh = this.meshes.get(item.id)!;
       const old = previousItems.get(item.id);
+      if (old && old.type !== item.type) {
+        this.returns.delete(item.id);
+        this.publicMoves.delete(item.id);
+        const drag = this.held.get(item.id);
+        if (drag) this.forgetDrag(drag);
+      }
       const dropped = this.drops.has(item.id) && item.type !== "hand";
       if (dropped) {
         this.drops.delete(item.id);
@@ -758,6 +792,8 @@ export class TableScene {
     }
     if (snapshot?.phase === "exhausted") {
       this.flights.clear();
+      this.returns.clear();
+      this.publicMoves.clear();
       this.movements.clear();
       this.drawn = null;
     }
@@ -770,16 +806,9 @@ export class TableScene {
       if (!restoring && snapshot?.dice) this.invalidate(diceMs + 15);
     }
   }
-  private project(e: PointerEvent) {
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    this.ray.setFromCamera(
-      new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        (-(e.clientY - rect.top) / rect.height) * 2 + 1,
-      ),
-      this.camera,
-    );
-    return this.ray.ray.intersectPlane(this.plane, new THREE.Vector3());
+  private project() {
+    this.ray.setFromCamera(this.pointer, this.camera);
+    return this.ray.ray.intersectPlane(this.plane, this.planePoint);
   }
   // A mouse hovering over a still table only needs the lens pass. Any
   // pending scene change (including a drag) takes priority over this path.
@@ -792,11 +821,12 @@ export class TableScene {
     if (this.optics.focusAt()) this.requestFocusFrame();
   };
   private aim(e: PointerEvent) {
-    if (e.pointerType !== "mouse" || this.snapshot?.phase !== "playing")
-      return this.homeFocus();
     const box = this.renderer.domElement.getBoundingClientRect();
     const x = (e.clientX - box.left) / box.width;
     const y = 1 - (e.clientY - box.top) / box.height;
+    this.pointer.set(2 * x - 1, 2 * y - 1);
+    if (e.pointerType !== "mouse" || this.snapshot?.phase !== "playing")
+      return this.homeFocus();
     if (!(x >= 0 && x < 1 && y > 0 && y <= 1)) return this.homeFocus();
     if (this.optics.focusAt(x, y)) this.requestFocusFrame();
   }
@@ -804,7 +834,8 @@ export class TableScene {
     this.aim(e);
     if (!this.active || e.button !== 0 || this.snapshot?.phase !== "playing")
       return;
-    this.project(e);
+    const point = this.project();
+    if (!point) return;
     const hits = this.ray.intersectObjects([...this.meshes.values()], true);
     const id = hits[0]?.object.userData.id as string | undefined;
     if (!id) {
@@ -823,19 +854,31 @@ export class TableScene {
       [...this.drags.values()].some((d) => d.id === id)
     )
       return;
-    const point = this.project(e);
-    if (!point) return;
     this.movements.cancel(id);
+    this.flights.delete(id);
+    this.returns.delete(id);
+    this.publicMoves.delete(id);
     const wasSelected = this.selected === id;
     this.selected = id;
     this.drawn = null;
     this.select(id);
-    const offset = this.meshes.get(id)!.position.clone().sub(point);
+    const position = this.meshes.get(id)!.position;
     this.invalidate();
     this.drags.set(e.pointerId, {
       id,
       pointer: e.pointerId,
-      offset,
+      anchor: {
+        x: position.x,
+        z: position.z,
+        height: position.y,
+        pointerX: point.x,
+        pointerZ: point.z,
+      },
+      point: { x: point.x, z: point.z },
+      slot: this.snapshot.hand.findIndex((t) => t.id === id),
+      progress: 0,
+      liftAt: 0,
+      pickedUp: 0,
       pose: { x: item.x, z: item.z, angle: item.angle },
       type: item.type as "hand" | "public",
       lastSent: 0,
@@ -857,32 +900,59 @@ export class TableScene {
       Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 4
     )
       return;
-    drag.moved = true;
-    const point = this.project(e);
+    const point = this.project();
     if (!point) return;
-    this.invalidate();
-    // Keep the grab offset down the row, then put the tile's face directly
-    // under the pointer once the player moves it into the discard area.
-    const inRack = drag.type === "hand" && point.z + drag.offset.z >= 6.1;
-    if (inRack || drag.type === "public") point.add(drag.offset);
-    drag.pose.x = Math.max(-8.2, Math.min(8.2, point.x));
-    drag.pose.z = inRack ? 8 : Math.max(-8.2, Math.min(8.2, point.z));
-    if (drag.type === "hand") this.previewRow();
-    const mesh = this.meshes.get(drag.id);
-    if (mesh) {
-      mesh.position.set(
-        drag.pose.x,
-        drag.type === "hand" && inRack ? 0.92 : 0.24,
-        inRack ? NEAR_RACK : drag.pose.z,
-      );
+    const now = performance.now();
+    const first = !drag.moved;
+    if (first) {
+      drag.moved = true;
+      drag.liftAt = now;
+      this.held.set(drag.id, drag);
     }
-    if (
-      !releasing &&
-      drag.type === "public" &&
-      performance.now() - drag.lastSent > 90
-    ) {
+    const { anchor } = drag;
+    drag.point.x = THREE.MathUtils.clamp(point.x, -8.2, 8.2);
+    drag.point.z = THREE.MathUtils.clamp(point.z, -8.2, 10.2);
+    if (drag.type === "hand") {
+      const hand = this.snapshot?.hand;
+      if (!hand?.length) return;
+      const x = point.x + anchor.x - anchor.pointerX;
+      drag.progress = crossing(anchor, point.z, this.seat());
+      const previous = drag.slot;
+      // The decision to insert changes only after a deliberate forward
+      // motion. The rendered tilt is continuous through this boundary.
+      drag.slot =
+        drag.progress < (previous < 0 ? 0.39 : 0.5)
+          ? insertSlot(hand[0].x, hand.length, x, previous)
+          : -1;
+      drag.pose.x = drag.slot < 0 ? drag.point.x : hand[drag.slot].x;
+      drag.pose.z = drag.slot < 0 ? drag.point.z : 8;
+      if (first || previous !== drag.slot) this.previewRow();
+      drag.pickedUp = Math.max(
+        drag.pickedUp,
+        THREE.MathUtils.smoothstep(
+          Math.hypot(point.x - anchor.pointerX, point.z - anchor.pointerZ),
+          0,
+          0.81,
+        ),
+        drag.progress,
+      );
+      this.invalidate(first || previous !== drag.slot ? 190 : 0);
+    } else {
+      drag.pose.x = THREE.MathUtils.clamp(
+        point.x + anchor.x - anchor.pointerX,
+        -8.2,
+        8.2,
+      );
+      drag.pose.z = THREE.MathUtils.clamp(
+        point.z + anchor.z - anchor.pointerZ,
+        -8.2,
+        8.2,
+      );
+      this.invalidate(0);
+    }
+    if (!releasing && drag.type === "public" && now - drag.lastSent > 90) {
       this.sendDrag(drag, false);
-      drag.lastSent = performance.now();
+      drag.lastSent = now;
     }
     e.preventDefault();
   };
@@ -892,12 +962,11 @@ export class TableScene {
     if (!hand?.length || (!this.reorders.size && !this.drags.size)) return;
     const ids = hand.map((t) => t.id);
     for (const d of [...this.reorders, ...this.drags.values()]) {
-      if (d.type !== "hand" || !d.moved || d.pose.z !== 8) continue;
+      if (d.type !== "hand" || !d.moved || d.slot < 0) continue;
       const index = ids.indexOf(d.id);
       if (index < 0) continue;
-      const to = rackIndex(hand[0].x, ids.length, d.pose.x);
       ids.splice(index, 1);
-      ids.splice(to, 0, d.id);
+      ids.splice(d.slot, 0, d.id);
     }
     ids.forEach((id, i) => this.preview.set(id, hand[i].x));
   }
@@ -915,12 +984,11 @@ export class TableScene {
     if (!this.active || !drag.moved) return;
     const { x, z, angle } = drag.pose;
     if (drag.type === "hand") {
-      if (z === 8) {
+      if (drag.slot >= 0) {
         const hand = this.snapshot?.hand;
         if (
           !hand?.length ||
-          (!this.reorders.size &&
-            hand[rackIndex(hand[0].x, hand.length, x)].id === drag.id)
+          (!this.reorders.size && hand[drag.slot]?.id === drag.id)
         )
           return;
         this.reorders.add(drag);
@@ -931,9 +999,13 @@ export class TableScene {
         });
       } else if (final && this.canDiscard()) {
         const w = this.toWorld(x, z);
-        if (Math.abs(w.x) <= 5.8 && Math.abs(w.z) <= 4.5) {
-          this.drops.set(drag.id, { x, z, angle });
+        if (inField(x, z, this.seat())) {
+          const placement = { x, z, angle };
+          this.drops.set(drag.id, placement);
           this.flights.delete(drag.id);
+          const mesh = this.meshes.get(drag.id)!;
+          mesh.position.set(x, 0.24, z);
+          mesh.rotation.set(-Math.PI / 2, -angle, 0, "YXZ");
           this.send(
             {
               type: "discard",
@@ -942,14 +1014,15 @@ export class TableScene {
               angle: angle + (this.seat() * Math.PI) / 2,
             },
             (ok) => {
-              if (!ok && this.drops.delete(drag.id)) {
+              if (!ok && this.drops.get(drag.id) === placement) {
+                this.drops.delete(drag.id);
                 // A rejected release returns to the original rack slot.
                 // Do not undo a selection made with a second finger.
                 if (!drag.wasSelected && this.selected === drag.id) {
                   this.selected = null;
                   this.select(null);
                 }
-                this.invalidate();
+                this.returnToRow(drag);
               }
             },
           );
@@ -957,14 +1030,55 @@ export class TableScene {
       }
     } else {
       const w = this.toWorld(x, z);
-      if (Math.abs(w.x) <= 5.8 && Math.abs(w.z) <= 4.5)
-        this.send({
-          type: "movePublic",
-          tileId: drag.id,
-          ...w,
-          angle: angle + (this.seat() * Math.PI) / 2,
-        });
+      if (inField(x, z, this.seat())) {
+        // A late echo of the penultimate pointer sample must not pull a
+        // public tile backwards while the final placement is in transit.
+        const placement = { x, z, angle };
+        if (final) this.publicMoves.set(drag.id, placement);
+        this.send(
+          {
+            type: "movePublic",
+            tileId: drag.id,
+            ...w,
+            angle: angle + (this.seat() * Math.PI) / 2,
+          },
+          final
+            ? () => {
+                if (this.publicMoves.get(drag.id) !== placement) return;
+                this.publicMoves.delete(drag.id);
+                this.invalidate();
+              }
+            : undefined,
+        );
+      }
     }
+  }
+  private returnToRow(drag: Drag) {
+    if (drag.type !== "hand" || !drag.moved || this.drops.has(drag.id)) return;
+    const mesh = this.meshes.get(drag.id);
+    const item = this.items.get(drag.id);
+    if (!mesh || item?.type !== "hand" || this.returns.has(drag.id)) return;
+    const span = Math.hypot(
+      mesh.position.x - (this.preview.get(drag.id) ?? item.x),
+      mesh.position.z - item.z,
+    );
+    const duration = 144 + Math.min(212, span * 23);
+    if (!this.reduced.matches)
+      this.returns.set(drag.id, {
+        from: mesh.position.clone(),
+        rotation: mesh.quaternion.clone(),
+        started: performance.now(),
+        duration,
+      });
+    this.invalidate(duration + 24);
+  }
+  private forgetDrag(drag: Drag) {
+    this.drags.delete(drag.pointer);
+    this.held.delete(drag.id);
+    const canvas = this.renderer.domElement;
+    if (canvas.hasPointerCapture(drag.pointer))
+      canvas.releasePointerCapture(drag.pointer);
+    canvas.style.cursor = this.drags.size ? "grabbing" : "grab";
   }
   private up = (e: PointerEvent) => {
     const drag = this.drags.get(e.pointerId);
@@ -972,17 +1086,17 @@ export class TableScene {
     this.invalidate();
     this.move(e, true);
     this.sendDrag(drag, true);
-    this.drags.delete(e.pointerId);
+    this.forgetDrag(drag);
     this.previewRow();
-    if (this.renderer.domElement.hasPointerCapture(e.pointerId))
-      this.renderer.domElement.releasePointerCapture(e.pointerId);
-    this.renderer.domElement.style.cursor = "grab";
+    this.returnToRow(drag);
   };
   private cancel = (e: PointerEvent) => {
+    const drag = this.drags.get(e.pointerId);
+    if (!drag) return;
     this.invalidate();
-    this.drags.delete(e.pointerId);
+    this.forgetDrag(drag);
     this.previewRow();
-    this.renderer.domElement.style.cursor = "grab";
+    this.returnToRow(drag);
   };
   private cancelAll = () => {
     this.homeFocus();
@@ -994,10 +1108,12 @@ export class TableScene {
     )
       this.invalidate();
     this.drops.clear();
+    this.publicMoves.clear();
     for (const pointer of this.drags.keys())
       if (this.renderer.domElement.hasPointerCapture(pointer))
         this.renderer.domElement.releasePointerCapture(pointer);
     this.drags.clear();
+    this.held.clear();
     this.reorders.clear();
     this.preview.clear();
     this.renderer.domElement.style.cursor = "grab";
@@ -1006,6 +1122,43 @@ export class TableScene {
     if (document.hidden) this.cancelAll();
     else this.invalidate();
   };
+  private carryTile(mesh: THREE.Group, drag: Drag, now: number) {
+    if (drag.type === "public") {
+      mesh.position.set(drag.pose.x, 0.24, drag.pose.z);
+      mesh.rotation.set(-Math.PI / 2, -drag.pose.angle, 0, "YXZ");
+      return;
+    }
+    const pickup = this.reduced.matches
+      ? 1
+      : Math.max(
+          drag.pickedUp,
+          THREE.MathUtils.smoothstep(now - drag.liftAt, 0, 93),
+        );
+    let over = 0;
+    if (drag.progress > 0.55) {
+      for (const t of this.items.values()) {
+        if (t.type !== "public") continue;
+        const dx = t.x - drag.point.x,
+          dz = t.z - drag.point.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < 4.84)
+          over = Math.max(over, 1 - THREE.MathUtils.smoothstep(d2, 2.41, 4.84));
+      }
+    }
+    const tilt = carry(
+      mesh.position,
+      this.camera.position,
+      drag.anchor,
+      drag.point,
+      drag.progress,
+      pickup,
+      this.pitch,
+      mesh.userData.patina - 0.5,
+      over,
+    );
+    const yaw = mesh.userData.jitter * 0.08 * (1 - drag.progress);
+    mesh.rotation.set(tilt, yaw, 0, "YXZ");
+  }
   // Software WebGL may take longer than a frame to draw a hand. Let
   // the browser process pointer events and socket updates in the meantime.
   // Submit the newest pose when the old frame is done, without waiting
@@ -1047,13 +1200,13 @@ export class TableScene {
       this.frame = requestAnimationFrame(this.animate);
       return;
     }
-    const seconds = this.lastRender ? (now - this.lastRender) / 1000 : 1 / 60;
+    // Never integrate time spent waiting for input as movement time.
+    const seconds = this.lastRender
+      ? Math.min(0.04, (now - this.lastRender) / 1000)
+      : 1 / 60;
     this.lastRender = now;
-    const target = new THREE.Vector3();
-    const dragging = new Map<string, Drag>();
-    this.drags.forEach((d) => {
-      if (d.moved) dragging.set(d.id, d);
-    });
+    const target = this.target;
+    const dragging = this.held;
     const reveal = this.snapshot?.reveal;
     for (const [id, mesh] of this.meshes) {
       const item = this.items.get(id)!;
@@ -1082,7 +1235,12 @@ export class TableScene {
         mesh.rotation.set(tilt, -item.angle, 0, "YXZ");
         continue;
       }
-      const drop = this.drops.get(id);
+      const drag = dragging.get(id);
+      if (drag) {
+        this.carryTile(mesh, drag, now);
+        continue;
+      }
+      const drop = this.drops.get(id) ?? this.publicMoves.get(id);
       if (drop) {
         mesh.position.set(drop.x, 0.24, drop.z);
         mesh.rotation.set(0, -drop.angle, 0);
@@ -1091,65 +1249,77 @@ export class TableScene {
       }
       const rack = item.type === "hand";
       const grainX = rack ? mesh.userData.patina - 0.5 : 0,
-        grainZ = rack ? grain(id + "-z") - 0.5 : 0;
-      let handTilt = rackTilt(this.pitch, grainX);
-      const support =
-        (0.57 - 0.058) * Math.cos(handTilt) -
-        (0.24 - 0.058) * Math.sin(handTilt) +
-        0.058;
-      if (!dragging.has(id)) {
-        const flight = this.flights.get(id),
-          to = target.set(
-            (this.preview.get(id) ?? item.x) + 0.043 * grainX,
-            (rack ? support : item.y) +
-              (item.type === "hand" && this.selected === id ? 0.25 : 0),
-            item.z + grainZ * 0.079,
+        grainZ = rack ? mesh.userData.jitter : 0;
+      let handTilt = rack ? rackTilt(this.pitch, grainX) : 0;
+      const support = rack ? foot(handTilt) : item.y;
+      const flight = this.flights.get(id),
+        to = target.set(
+          (this.preview.get(id) ?? item.x) + 0.043 * grainX,
+          support + (item.type === "hand" && this.selected === id ? 0.25 : 0),
+          item.z + grainZ * 0.079,
+        );
+      const path = this.returns.get(id);
+      if (path && rack) {
+        const t = this.reduced.matches
+          ? 1
+          : Math.min(1, (now - path.started) / path.duration);
+        if (t < 1) {
+          const rest = this.normalPose.setFromEuler(
+            this.handOrientation.set(
+              handTilt,
+              -item.angle + grainZ * 0.08,
+              0,
+              "YXZ",
+            ),
           );
-        if (flight) {
-          const t = this.reduced.matches
-              ? 1
-              : THREE.MathUtils.clamp(
-                  (now - flight.started) / flight.duration,
-                  0,
-                  1,
-                ),
-            ease = t * t * (3 - 2 * t);
-          if (t >= 1) {
-            mesh.position.copy(to);
-            this.flights.delete(id);
-          } else {
-            mesh.position.copy(flight.from).lerp(to, ease);
-            if (flight.deal) {
-              handTilt = THREE.MathUtils.lerp(-Math.PI / 2, handTilt, ease);
-              mesh.position.y += Math.sin(t * Math.PI) * 0.29;
-            } else
-              mesh.position.y +=
-                Math.sin(t * Math.PI) *
-                (item.type === "meld"
-                  ? 2.2
-                  : item.type === "public"
-                    ? 1.45
-                    : 1.2);
-          }
-        } else if (finalFrame) {
-          // A blend of 1 can differ by an ulp, especially when a
-          // rejected drop returns to a slot near the center line.
+          recover(path, mesh.position, mesh.quaternion, to, rest, t);
+          continue;
+        }
+        this.returns.delete(id);
+        mesh.position.copy(to);
+      } else if (flight) {
+        const t = this.reduced.matches
+            ? 1
+            : THREE.MathUtils.clamp(
+                (now - flight.started) / flight.duration,
+                0,
+                1,
+              ),
+          ease = t * t * (3 - 2 * t);
+        if (t >= 1) {
           mesh.position.copy(to);
-        } else mesh.position.lerp(to, 1 - Math.exp(-seconds * 18));
-      } else this.flights.delete(id);
+          this.flights.delete(id);
+        } else {
+          mesh.position.copy(flight.from).lerp(to, ease);
+          if (flight.deal) {
+            handTilt = THREE.MathUtils.lerp(-Math.PI / 2, handTilt, ease);
+            mesh.position.y += Math.sin(t * Math.PI) * 0.29;
+          } else
+            mesh.position.y +=
+              Math.sin(t * Math.PI) *
+              (item.type === "meld"
+                ? 2.2
+                : item.type === "public"
+                  ? 1.45
+                  : 1.2);
+        }
+      } else if (finalFrame) {
+        // A blend of 1 can differ by an ulp, especially when a
+        // rejected drop returns to a slot near the center line.
+        mesh.position.copy(to);
+      } else mesh.position.lerp(to, 1 - Math.exp(-seconds * 18));
       mesh.rotation.set(0, -item.angle + grainZ * 0.08, 0);
-      const drag = dragging.get(id);
-      if (item.flat || (drag?.type === "hand" && drag.pose.z !== 8))
-        mesh.rotateX(item.hidden ? Math.PI / 2 : -Math.PI / 2);
+      if (item.flat) mesh.rotateX(item.hidden ? Math.PI / 2 : -Math.PI / 2);
       else if (item.type === "hand") mesh.rotateX(handTilt);
     }
     if (this.movements.advance(now)) {
       this.visualKey = "";
       this.update(this.snapshot);
     }
-    const targetZone = [...dragging.values()].some(
-      (d) => d.type === "public" || this.canDiscard(),
-    );
+    let targetZone = false;
+    for (const d of dragging.values())
+      if (d.type === "public" || (d.progress > 0.14 && this.canDiscard()))
+        targetZone = true;
     this.table.setDropArea(targetZone, this.seat() % 2 !== 0);
     this.factory.begin();
     for (const [id, mesh] of this.meshes)
@@ -1199,13 +1369,17 @@ export class TableScene {
     if (
       (!reveal || this.reduced.matches || now - this.revealAt >= 1700) &&
       !this.flights.size &&
+      !this.returns.size &&
       !this.movements.busy &&
       canvas.getAttribute("aria-busy") !== "false"
     )
       canvas.setAttribute("aria-busy", "false");
     if (
       !this.frame &&
-      (!finalFrame || this.flights.size > 0 || this.movements.busy)
+      (!finalFrame ||
+        this.flights.size > 0 ||
+        this.returns.size > 0 ||
+        this.movements.busy)
     )
       this.frame = requestAnimationFrame(this.animate);
     this.present(now);
