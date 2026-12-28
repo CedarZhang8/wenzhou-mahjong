@@ -221,9 +221,13 @@ void main(){
    float r=(i==4?.206:i==3?.133:.171)*(1.-.121*along);
    float facing=smoothstep(-.028,.139,dot(N,d));
    float near=1.-smoothstep(r*r,5.79*r*r,dot(d,d));
-   shade*=1.-facing*near*.576;
+   shade*=1.-facing*near*.687;
  }
- rgb*=mix(vec3(.21,.122,.092),vec3(1.),shade);
+ // Return some warm light from the shirt side, especially at the
+ // left seat facing away from the window.
+ float sideFill = (1.-smoothstep(-10.,-2.,w.x))*smoothstep(-.4,.85,N.z);
+ rgb+=sideFill*albedo*vec3(.195,.159,.129)*(.45+.55*ao);
+ rgb*=mix(vec3(.17,.111,.085),vec3(1.),shade);
  // A broad diffuse lobe through thinner pads, a separate, smaller
  // surface reflection. Contact brightens the compressed nail bed.
  float forward=pow(max(.0,dot(v,-incoming(w))),3.);
@@ -301,14 +305,14 @@ void main(){
 const yarn = [0x574a41, 0x323c50, 0x393a40, 0xc9c3c4];
 // Account for the stronger window light on the back of a reaching
 // hand. The three seated faces are mostly in the reflected light.
-const tones = [0xdad3cd, 0xb5b0b8, 0xb6bacc, 0xcbd3d5];
+const tones = [0xdad3cd, 0xc6bfc0, 0xb9bccc, 0xcbd3d5];
 // The same scan is used for collision, with differences in pigmentation
 // and skin texture fixed to the corresponding seat's bind coordinates.
 const details = [
   vector(1.14, 1.18, 0),
   vector(1.43, 1.28, 1.55),
   vector(1.22, 1.46, -0.82),
-  vector(0.63, 0.54, 4.13),
+  vector(0.86, 0.75, 4.13),
 ];
 const wristLocal = vector(0.052, -0.029, 0.45);
 

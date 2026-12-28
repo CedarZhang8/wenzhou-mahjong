@@ -173,8 +173,8 @@ export class Posture {
         (s === 0
           ? 0.534 * gesture(phase, 11.346, 12.352, 12.507, 13.671)
           : s > 0
-            ? 0.568 * gesture(phase, 11.095, 11.581, 11.826, 12.663) +
-              0.171 * gesture(phase, 11.954, 12.148, 12.264, 12.978)
+            ? 0.467 * gesture(phase, 11.187, 11.679, 11.874, 12.611) +
+              0.119 * gesture(phase, 11.954, 12.148, 12.264, 12.891)
             : 0.956 * gesture(phase, 11.25, 11.84, 12.09, 13.41)) +
         (s > 0 ? 0.895 : 0.63) * gesture(phase, 18.79, 19.22, 19.74, 20.49);
       // The eyes reach their target first. The shoulder under the

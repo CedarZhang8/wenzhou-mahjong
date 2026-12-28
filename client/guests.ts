@@ -2287,16 +2287,21 @@ void main(){
       // The broad cable of the sleeve ends before the narrow cuff.
       // Angle in the garment's local section keeps the fine ribs
       // running from elbow to wrist as the hand pronates.
-      float rows=smoothstep(.725,.871,stress.y);
+      float rows=smoothstep(.789,.899,stress.y);
       float border=smoothstep(.891,.942,stress.y);
       float azimuth=atan(card.w,region.y);
       float phase=azimuth*33.+2.32*stress.y+.37*sin(azimuth*4.-stress.y*19.);
       float visibility=1.-smoothstep(1.51,4.54,fwidth(phase));
       float stitch=cos(phase)+.31*cos(2.*phase+.4);
       vec3 roving=vec3(.364,.298,.234)*(1.+.158*stitch*visibility);
-      roving*=1.+.055*cos(253.*stress.y+.81*sin(phase));
+      float course=311.*stress.y+.814*sin(phase)+.661*cos(azimuth*4.);
+      float links=sin(phase*.457+.916*sin(course*.33))*sin(course);
+      float weave=1.-smoothstep(1.8,4.1,fwidth(course));
+      roving*=1.+weave*(.112*cos(course)+.051*links);
+      vec3 spun=clamp(fabric/(wash+.014),vec3(.67),vec3(1.39));
+      roving*=mix(vec3(1.),spun,.647-.217*border);
       roving*=1.-.241*exp(-pow(abs((stress.y-.91)*83.),2.));
-      rgb=mix(rgb,roving,rows*(.67+.217*border));
+      rgb=mix(rgb,roving,rows*(.53+.316*border));
     }
   }
   if(part>.5&&part<1.5){

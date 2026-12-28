@@ -730,8 +730,15 @@ export class Movements {
       if (onWayUp) {
         const clear =
           smooth(extension, 0.01, 0.204) * (1 - smooth(extension, 0.41, 0.774));
-        wrist += 0.728 * clear;
-        tip -= 0.24 * clear;
+        // Lift the forearm from the knee before straightening the
+        // wrist. The palm opens as it approaches the last upright.
+        const rising =
+          smooth(extension, 0.187, 0.385) *
+          (1 - smooth(extension, 0.421, 0.76));
+        wrist += 0.728 * clear - 0.416 * rising;
+        tip += 0.411 * rising - 0.24 * clear;
+        palm.x += 0.314 * rising;
+        palm.z += 0.735 * rising;
         palm.x += 0.69 * clear * smooth(extension, 0.274, 0.416);
         palm.z += 0.196 * clear;
       }

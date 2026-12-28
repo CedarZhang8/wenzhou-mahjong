@@ -500,8 +500,10 @@ export class Fingers {
       // instead of reaching into the next tile with all four.
       const cradle = phase(0.118, 0.224, 0.411, 0.573);
       const loose = phase(0.151, 0.266, 0.347, 0.46);
-      shape[2] = T.MathUtils.lerp(shape[2], 0.243, loose);
-      shape[3] = T.MathUtils.lerp(shape[3], 0.635, cradle);
+      shape[2] = T.MathUtils.lerp(shape[2], 0.153, loose);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.185, cradle);
+      curl[3] = T.MathUtils.lerp(curl[3], 0.38, cradle);
+      curl[2] -= 0.103 * loose;
       curl[1] -= 0.183 * loose;
     }
     if (inspect) {
@@ -526,10 +528,22 @@ export class Fingers {
         phase(0.395, 0.463, 0.511, 0.579),
       );
     } else if (piece?.userData.sideDraw) {
+      const liftAway = phase(0.321, 0.411, 0.473, 0.56);
+      shape[3] = T.MathUtils.lerp(shape[3], -0.253, liftAway);
+      shape[2] = T.MathUtils.lerp(shape[2], 0.172, liftAway);
+      curl[3] -= 0.314 * liftAway;
       const trail = phase(0.644, 0.721, 0.797, 0.884);
       shape[3] = T.MathUtils.lerp(shape[3], 0.235, trail);
       curl[3] += 0.33 * trail;
       curl[2] += 0.204 * phase(0.701, 0.797, 0.831, 0.918);
+    }
+    if (turn) {
+      // Keep the middle finger near the thumb during the turn. The
+      // shorter fingers follow the lower lip after clearing the wall.
+      const wrap = phase(0.357, 0.429, 0.524, 0.603);
+      curl[2] += 0.162 * wrap;
+      curl[3] += 0.093 * wrap;
+      curl[1] += 0.152 * wrap;
     }
     shape[0] *= relaxed;
     shape[1] *= relaxed;
