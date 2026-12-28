@@ -2245,7 +2245,7 @@ void main(){
         float bunch=sin(along*53.+1.87*sheet.z+.53*sheet.w-1.66*wristCloth.z);
         float behind=smoothstep(.724,.848,along)*(1.-smoothstep(.887,.954,along));
         float loose=behind*(1.-.66*lowEdge);
-        destination+=elbowAxis*rib*(.109*sheet.z-.146*gusset+.053*pleat);
+        destination+=elbowAxis*rib*(.143+.109*sheet.z-.146*gusset+.053*pleat);
         destination+=normal2*(.066*welt-.067*inside+.124*bunch*loose);
         normal2=normalize(normal2+elbowAxis*(.112*welt-.411*loose*bunch));
         ripples+=.147*welt-.153*gusset*rib+.153*loose*bunch;

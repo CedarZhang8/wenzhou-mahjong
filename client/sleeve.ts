@@ -264,6 +264,21 @@ export class Sleeve {
           0.5 * (room - Math.sqrt(room * room + 0.033)),
         );
         elbow.lerp(projected, weight);
+        // When the palm passes outside the knee the elbow trails the
+        // wrist, behind the shoulder. Keep the forearm from collapsing
+        // onto the cuff as the normal seated pole folds inwards.
+        const beside =
+          T.MathUtils.smoothstep(behind, 10.66, 13.22) *
+          T.MathUtils.smoothstep(wrist.dot(lateral), 3.44, 5.04) *
+          T.MathUtils.smoothstep(wrist.y, -2.6, -0.53);
+        if (beside > 0) {
+          const trailing = shoulder
+            .clone()
+            .addScaledVector(away, Math.min(3.28, 16.04 - shoulder.dot(away)))
+            .addScaledVector(lateral, 2.51);
+          trailing.y -= 4.92 - 0.12 * wrist.y;
+          elbow.lerp(trailing, beside);
+        }
       }
       const d = elbow.y - minimum;
       elbow.y = Math.min(

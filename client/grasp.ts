@@ -501,8 +501,8 @@ export class Fingers {
       const cradle = phase(0.118, 0.224, 0.411, 0.573);
       const loose = phase(0.151, 0.266, 0.347, 0.46);
       shape[2] = T.MathUtils.lerp(shape[2], 0.153, loose);
-      shape[3] = T.MathUtils.lerp(shape[3], 0.185, cradle);
-      curl[3] = T.MathUtils.lerp(curl[3], 0.38, cradle);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.054, cradle);
+      curl[3] = T.MathUtils.lerp(curl[3], 0.627, cradle);
       curl[2] -= 0.103 * loose;
       curl[1] -= 0.183 * loose;
     }

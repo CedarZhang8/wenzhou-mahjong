@@ -747,14 +747,14 @@ export class Movements {
         palm.z += 0.196 * clear;
       }
       if (side === 1 && !draw && t > release) {
-        // Carry the wrist over the end of the rack, then let the elbow
-        // swing back. Retracting directly to the lap sends the wrist
-        // through the edge of the seated view before the hand follows.
+        // Clear the rack before drawing the elbow in. Guide the palm
+        // over the working knee instead of subtracting a fixed distance
+        // from the swing. A short swing would cut through the shirt.
         const fold =
-          smooth(withdraw, 0.236, 0.644) * (1 - smooth(withdraw, 0.79, 1));
-        palm.z -= (5.79 + 0.94 * wide + 0.073 * across) * fold;
-        palm.x += (0.068 + 0.016 * across) * fold;
-        wrist += (0.688 + 0.014 * across) * fold;
+          smooth(withdraw, 0.186, 0.56) * (1 - smooth(withdraw, 0.849, 1));
+        palm.z = T.MathUtils.lerp(palm.z, 3.98, fold);
+        palm.x += 0.932 * fold;
+        wrist -= (0.088 - 0.014 * across) * fold;
         tip += 0.24 * fold;
       }
       if (draw && !op.claim) {

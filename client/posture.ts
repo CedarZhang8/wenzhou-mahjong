@@ -313,10 +313,10 @@ export class Posture {
             MathUtils.smoothstep(lean.w, 0.084, 0.718) *
             MathUtils.smoothstep(depth, 13.6, 20.8);
           const span = MathUtils.clamp(across / 6.9, -1, 1) * reach;
-          back.x += 0.087 * reach;
-          back.z -= 0.108 * span;
-          back.w += 0.697 * span;
-          this.ribs[i].y -= 0.193 * span;
+          back.x += 0.115 * reach;
+          back.z -= 0.127 * span;
+          back.w += 0.861 * span;
+          this.ribs[i].y -= 0.213 * span;
         }
         if (s > 0) {
           // Moving a tile a short way off the rack involves the shoulder

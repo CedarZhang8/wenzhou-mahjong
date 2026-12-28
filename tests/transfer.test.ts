@@ -682,6 +682,16 @@ test("a wrist moves outside the upper arm during pickup and the return to the la
         assert.ok(arc > 10 && arc < 12.5, "sleeve length " + arc + " at " + t);
       }
       if (side === 1 && !draw && t >= 0.77) {
+        // At the edge of the table the palm is no longer in front of
+        // the chest. Both the cuff and knuckles must pass on the
+        // sleeve side of the ribs until the fingers are below the rail.
+        if (pivot.x < -10.3 && pivot.y > -1.5) {
+          const knuckle = v(-0.16, -0.007, -0.257).applyMatrix4(hand.matrix);
+          assert.ok(
+            wrist.z > 4.5 && knuckle.z > 3.9,
+            "hand crossed the torso at " + t,
+          );
+        }
         const projected = wrist.clone().project(camera);
         assert.ok(
           projected.x > -0.87,
