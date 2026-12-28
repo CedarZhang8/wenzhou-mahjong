@@ -125,11 +125,16 @@ export type ReturnPath = {
   duration: number;
 };
 
-export type PlacementPath = ReturnPath & {
-  deal: boolean;
-  across: boolean;
+type Placing = {
+  from: Vector3;
+  rotation: Quaternion;
   order: number;
+  across: boolean;
 };
+export type PlacementPath = ReturnPath &
+  Placing & {
+    deal: boolean;
+  };
 
 // Height of the lowest point of the rounded shell below its centre.
 // Includes roll: this is also valid when an opponent turns a tile over.
@@ -146,7 +151,7 @@ export function supportRadius(q: Quaternion) {
 // For exposing a group or using the accessible discard button. Manual
 // pointer releases go straight to their intended spot, never through here.
 export function place(
-  path: PlacementPath,
+  path: Placing,
   position: Vector3,
   rotation: Quaternion,
   to: Vector3,

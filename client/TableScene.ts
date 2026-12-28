@@ -17,6 +17,7 @@ import * as THREE from "three";
 import { Dice, diceMs } from "./dice";
 import { TileBatch } from "./tile-batch";
 import { Movements } from "./movements";
+import { MeldTurn } from "./meld-turn";
 import { overlap } from "../shared/tile-overlap";
 import { layoutUpdate } from "./layout-update";
 import { approachVector } from "./transfer";
@@ -162,7 +163,6 @@ export class TableScene {
   private selected: string | null = null;
   private pitch = 33;
   private flights = new Map<string, PlacementPath>();
-  private rackReadyAt = 0;
   private movements: Movements;
   private anonymous: Item[] = [];
   private lastMotion = 0;
@@ -388,6 +388,43 @@ export class TableScene {
       q = this.toLocal(p.x, p.z);
     return new THREE.Vector3(q.x, 0.75, q.z);
   }
+  private uncover(seat: number, next: Item[]) {
+    // Only the public count and the newly exposed faces are known for
+    // the other seats. Take backs from their open end. Never infer the
+    // positions or kinds of their private tiles.
+    const exposed = next.filter((t) => {
+      if (t.type !== "meld" || t.seat !== seat) return false;
+      const old = this.items.get(t.id);
+      return !old || old.type === "hand";
+    });
+    if (!exposed.length) return;
+    const backs = this.anonymous
+      .filter((t) => t.type === "other" && t.seat === seat)
+      .slice(-exposed.length);
+    const paths = [];
+    for (const [i, tile] of exposed.entries()) {
+      const src = seat === this.seat() ? this.items.get(tile.id) : backs[i];
+      if (!src) return;
+      const route = this.route(src, tile);
+      const current = this.meshes.get(tile.id);
+      if (current?.userData.presented && !this.held.has(tile.id)) {
+        route.from.copy(current.position);
+        const e = this.handOrientation.setFromQuaternion(
+          current.quaternion,
+          "YXZ",
+        );
+        route.startYaw = e.y;
+        route.startTilt = e.x;
+      }
+      paths.push({
+        ...route,
+        id: tile.id,
+        kind: tile.kind,
+        order: tile.order ?? 0,
+      });
+    }
+    return new MeldTurn(paths);
+  }
   private handPoint(seat: number, x = 0) {
     const p = this.rotate(x, NEAR_RACK, ((seat - this.seat()) * Math.PI) / 2);
     return new THREE.Vector3(p.x, 0.75, p.z);
@@ -450,7 +487,6 @@ export class TableScene {
       clearTimeout(this.drawTimer);
       this.resetInput();
       this.flights.clear();
-      this.rackReadyAt = 0;
       this.returns.clear();
       this.lastDice = "";
       this.movements.clear();
@@ -701,6 +737,7 @@ export class TableScene {
                 side,
                 draw: true,
                 claim: true,
+                uncover: this.uncover(m.seat, next),
                 target: dst.id,
                 kind: dst.kind,
                 ...this.route(src, dst),
@@ -726,6 +763,14 @@ export class TableScene {
             {
               side,
               draw: true,
+              uncover: motions.some(
+                (k) =>
+                  k.kind === "kong" &&
+                  k.seat === m.seat &&
+                  k.from === undefined,
+              )
+                ? this.uncover(m.seat, next)
+                : undefined,
               target: dst.id,
               kind: dst.kind,
               beside: beside
@@ -745,32 +790,6 @@ export class TableScene {
             }, delay + 1200);
           }
         }
-      }
-    }
-    // For a remote meld only the previous count and the newly exposed
-    // faces are public. Lift backs from that rack's open end. Never infer
-    // or transmit which private slots the other player actually used.
-    const sources = new Map<string, Item>();
-    if (!restoring && !this.reduced.matches && snapshot?.phase === "playing") {
-      for (const motion of motions) {
-        if (!["chow", "pung", "kong"].includes(motion.kind)) continue;
-        if (motion.seat === this.seat()) {
-          this.rackReadyAt = now + 104;
-          continue;
-        }
-        const exposed = next.filter(
-          (t) =>
-            t.type === "meld" &&
-            t.seat === motion.seat &&
-            !this.items.has(t.id),
-        );
-        if (!exposed.length) continue;
-        const backs = this.anonymous
-          .filter((t) => t.type === "other" && t.seat === motion.seat)
-          .slice(-exposed.length);
-        exposed.forEach((t, i) => {
-          if (backs[i]) sources.set(t.id, backs[i]);
-        });
       }
     }
     this.anonymous = anonymous;
@@ -811,6 +830,7 @@ export class TableScene {
       const mesh = this.meshes.get(item.id)!;
       const old = previousItems.get(item.id);
       if (old && old.type !== item.type) {
+        this.flights.delete(item.id);
         if (item.type !== "public") this.lifted.delete(item.id);
         this.returns.delete(item.id);
         this.publicMoves.delete(item.id);
@@ -835,17 +855,14 @@ export class TableScene {
         !this.movements.has(item.id)
       ) {
         let deal = false;
-        const source = sources.get(item.id);
         let from = old
           ? mesh.position.clone()
-          : source
-            ? new THREE.Vector3(source.x, source.y, source.z)
-            : new THREE.Vector3(item.x, item.y, item.z);
+          : new THREE.Vector3(item.x, item.y, item.z);
         const rotation = old
           ? mesh.quaternion.clone()
           : new THREE.Quaternion().setFromAxisAngle(
               THREE.Object3D.DEFAULT_UP,
-              -(source?.angle ?? item.angle),
+              -item.angle,
             );
         if (item.type === "hand" && !old) {
           const draw = motions.find(
@@ -875,7 +892,7 @@ export class TableScene {
         const duration = deal ? 370 : item.type === "public" ? 380 : 460;
         const delay = deal ? dealIndex++ * 18 : 0;
         this.invalidate(item.type === "public" ? 1286 : delay + duration + 30);
-        if (!this.reduced.matches && (item.type !== "meld" || old || source))
+        if (!this.reduced.matches && (item.type !== "meld" || old))
           this.flights.set(item.id, {
             from,
             rotation,
@@ -1395,6 +1412,8 @@ export class TableScene {
     const target = this.target;
     const dragging = this.held;
     const reveal = this.snapshot?.reveal;
+    const holdRow =
+      !dragging.size && !this.reduced.matches && this.movements.holdRow(now);
     for (const [id, mesh] of this.meshes) {
       const item = this.items.get(id)!;
       if (item.tipDelay !== undefined) {
@@ -1492,7 +1511,7 @@ export class TableScene {
           handTilt = THREE.MathUtils.lerp(-Math.PI / 2, handTilt, ease);
           mesh.position.y = foot(handTilt) + Math.sin(t * Math.PI) * 0.14;
         }
-      } else if (rack && now < this.rackReadyAt && !this.reduced.matches) {
+      } else if (rack && holdRow) {
         continue;
       } else if (finalFrame) {
         // A blend of 1 can differ by an ulp, especially when a

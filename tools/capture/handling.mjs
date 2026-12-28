@@ -102,13 +102,13 @@ export async function handlingTake(page, fps) {
     [at(1.13), "moveHand"],
     [at(2.33), "discard"],
     [at(3.1), "other"],
-    [at(4.43), "return"],
-    [at(5.32), "local"],
+    [at(4.72), "return"],
+    [at(5.65), "local"],
   ]);
   const cams = new Map([
     [at(2.49), [25, 75, -7]],
-    [at(4.95), [33, 98, 0]],
-    [at(6.92), [68, 97, 0]],
+    [at(5.05), [33, 98, 0]],
+    [at(7.41), [68, 97, 0]],
   ]);
   const drags = [
     [at(0.32), at(1), 5, 3],
