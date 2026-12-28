@@ -245,7 +245,7 @@ export class Sleeve {
     // The cloth covers the last portion of the hand model. Keep this
     // part straight along the carpus. Starting an elbow bend at the very
     // edge of the cuff lets the radius poke through the side on a lift.
-    const covered = inFrame ? Math.min(0.51, forearm * 0.46) : 0;
+    const covered = Math.min(inFrame ? 0.51 : 0.72, forearm * 0.46);
     const cuffEnd = wrist.clone().addScaledVector(through, covered);
     const sleeveDir = through;
     const lower = new T.CubicBezierCurve3(
@@ -297,7 +297,7 @@ export class Sleeve {
         distance < forearm
           ? (distance - covered) / (forearm - covered)
           : (distance - forearm) / (d - forearm);
-      if (inFrame && distance <= covered) {
+      if (distance <= covered) {
         c.copy(wrist).addScaledVector(through, distance);
         dir.copy(through);
       } else {
@@ -363,13 +363,19 @@ export class Sleeve {
         const slip =
           cuff * (0.118 * up - 0.051 + 0.047 * Math.cos(3 * phi - through.y)) +
           drift * (0.74 - 0.33 * up);
-        const r =
+        const radius =
           (broad +
             drape +
             0.081 * bunch * Math.sin(distance * 6.9 + 2 * phi) +
             (i >= 6 ? ripple + slack : 0) +
             0.033 * Math.cos(phi * 4 + distance * 0.7)) *
           Math.cos(cap);
+        // Keep the hand scan under the cuff for an across-body sweep.
+        // The first ring is the rolled-under lip inside the wrist.
+        const r =
+          seat === 0 && i > 0 && distance < 0.72
+            ? Math.max(radius, 0.842 + 0.049 * Math.abs(cx))
+            : radius;
         const cos = r * cx,
           sin = r * 0.94 * sy;
         const jn = i * (SIDES + 1) + j;

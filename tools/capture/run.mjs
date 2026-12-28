@@ -12,7 +12,7 @@ const env = process.env;
 const shots = {
   window: { duration: 4.4 },
   lobby: { duration: 4.4 },
-  handling: { initial: "after27", duration: 8.75 },
+  handling: { initial: "after27", duration: 9.25 },
   view: { initial: "after23", duration: 3.75 },
   // Keep one client, one animation clock and one wall across the cuts.
   // The four snapshots are the same moves used in the public preview.

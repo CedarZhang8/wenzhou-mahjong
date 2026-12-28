@@ -9,7 +9,9 @@ export async function handlingTake(page, fps) {
     const initial = structuredClone(table.snapshot);
     initial.turnId = initial.myId;
     table.update(initial);
-    const incoming = { id: "study-bamboo", kind: "s3" };
+    // The two fives sit nine slots apart. This also exercises the
+    // intermediate pickup before the local player opens the set.
+    const incoming = { id: "study-bamboo", kind: "s5" };
     window.stepStudy = (event) => {
       const next = structuredClone(table.snapshot);
       const game = next.game;
@@ -42,6 +44,8 @@ export async function handlingTake(page, fps) {
           const [played] = next.hand.splice(index, 1);
           if (played.kind !== "m5" || Math.hypot(c.x + 4.7, c.z - 3.65) > 0.055)
             throw Error("Release missed the requested pose");
+          if (Math.abs(c.angle - Math.PI / 12) > 0.001)
+            throw Error("Wheel rotation was not retained at release");
           player(0).handCount--;
           rowLayout(next.hand);
           next.publicTiles.push({
@@ -108,7 +112,7 @@ export async function handlingTake(page, fps) {
   const cams = new Map([
     [at(2.49), [25, 75, -7]],
     [at(5.05), [33, 98, 0]],
-    [at(7.41), [68, 97, 0]],
+    [at(7.89), [68, 97, 0]],
   ]);
   const drags = [
     [at(0.32), at(1), 5, 3],
@@ -154,6 +158,7 @@ export async function handlingTake(page, fps) {
         a[0] + (b[0] - a[0]) * u - (to < 0 ? 14 : 0) * Math.sin(Math.PI * u),
         a[1] + (b[1] - a[1]) * u - (to < 0 ? 6 : 2) * Math.sin(Math.PI * u),
       );
+      if (to < 0 && frame === end - 1) await page.mouse.wheel(0, 100);
       if (frame === end) await page.mouse.up();
     }
     if (events.has(frame))

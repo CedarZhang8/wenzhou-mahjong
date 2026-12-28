@@ -103,7 +103,8 @@ export class Movements {
       (op) =>
         op.side === 0 &&
         op.uncover &&
-        now < op.start + (op.end - op.start) * op.prefix * 0.46,
+        now <
+          op.start + (op.end - op.start) * op.prefix * op.uncover.releaseRow,
     );
   }
   get busy() {

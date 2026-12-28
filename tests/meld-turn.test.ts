@@ -70,6 +70,52 @@ test("a chow in either private order clears its neighbour, the rack and the felt
     }
   }
 });
+test("a separated chow waits for the first palm before the second tile leaves the row", () => {
+  for (const side of [0, 1, 2, 3]) {
+    for (const slots of [
+      [-7.52, 6.58],
+      [6.58, -7.52],
+      [0, 1.88],
+      [0, -1.88],
+    ]) {
+      const turn = expose(side, slots);
+      const left = slots[0] < slots[1] ? 0 : 1;
+      const first = turn.tiles[left],
+        second = turn.tiles[1 - left];
+      let picked = false,
+        met = false;
+      const prior = new Vector3();
+      for (let i = 0; i <= 480; i++) {
+        const phase = i / 480;
+        const { palm } = turn.guide(phase, 0, side, side === 3 ? -1 : 1);
+        if (i) assert.ok(palm.distanceTo(prior) < 0.41);
+        prior.copy(palm);
+        if (first.piece.position.y > 1.65 && !met) {
+          if (!picked)
+            assert.ok(second.piece.position.equals(second.path.from));
+          picked = true;
+        }
+        if (!met && second.piece.position.y > second.path.from.y + 0.002) {
+          assert.ok(picked);
+          assert.ok(
+            first.piece.position.distanceTo(second.piece.position) < 1.85,
+          );
+          assert.ok(phase < turn.releaseRow);
+          met = true;
+        }
+        if (phase >= turn.releaseRow && phase <= turn.releaseRow + 0.01) {
+          for (const item of turn.tiles)
+            assert.ok(
+              item.piece.position.y - supportRadius(item.piece.quaternion) >
+                1.14,
+            );
+        }
+      }
+      assert.ok(met && picked);
+    }
+  }
+});
+
 test("a concealed or added kong lands its raised tile on top of the centre", () => {
   for (const side of [0, 1, 2, 3])
     for (const concealed of [false, true]) {

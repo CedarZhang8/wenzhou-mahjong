@@ -20,7 +20,7 @@ node tools/capture/run.mjs lobby window view discard draw deal
 | `window` | 隐藏表单，检查整段窗边画面 |
 | `view` | 缓慢改变俯仰和水平转角 |
 | `sequence` | 在同一个客户端里连续录制 15 秒。按全桌、俯视、近桌的顺序切换镜头，接续三次出牌和三次摸牌。 |
-| `handling` | 8.75 秒。通过浏览器指针理牌、打出五万、改变视角，再用两次模拟碰牌检查亮牌、取牌和归位。 |
+| `handling` | 9.25 秒。通过浏览器指针理牌、旋转并打出五万、改变视角，再用两次模拟碰牌检查亮牌、取牌和归位。 |
 | `discard` | 侧面出牌、对面摸牌 |
 | `draw` | 右侧出牌、自己摸牌 |
 | `deal` | 掷骰及发牌 |
@@ -29,7 +29,7 @@ node tools/capture/run.mjs lobby window view discard draw deal
 
 牌桌片段使用对局里的 TableScene，单独显示画布。评审只看各自镜头的录像或按时间抽取的帧。完整界面及事件响应另外用 Playwright 检查。
 
-单独录制这两个片段时，默认使用仓库里的公开回放，不需要先开测试局。要换成独立录制的局面可用 `REPLAY` 指定路径。`handling` 依赖公开回放中特定的五万和三条，换局面需要同步调整动作。
+单独录制这两个片段时，默认使用仓库里的公开回放，不需要先开测试局。要换成独立录制的局面可用 `REPLAY` 指定路径。`handling` 依赖公开回放中特定的五万和五条，换局面需要同步调整动作。
 
 ```sh
 W=960 H=540 FPS=24 node tools/capture/run.mjs sequence handling
