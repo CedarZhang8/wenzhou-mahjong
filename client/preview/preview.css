@@ -15,6 +15,7 @@
   display: block;
   position: absolute;
   inset: 0;
+  touch-action: none;
 }
 .preview-loading {
   position: absolute;
@@ -79,6 +80,12 @@
   justify-self: end;
   gap: 10px;
   color: var(--gold);
+  white-space: nowrap;
+}
+.preview-actions button {
+  min-height: 42px;
+  padding: 0 10px;
+  gap: 6px;
 }
 .preview-actions button[data-finished="true"] {
   color: var(--ivory);
@@ -98,7 +105,7 @@
 }
 @media (max-width: 760px) {
   .preview-title span,
-  .preview-actions button span {
+  .preview-actions button svg {
     display: none;
   }
   .preview-cameras button {
@@ -123,8 +130,9 @@
     display: none;
   }
   .preview-actions a,
+  .preview-actions button,
   .preview-cameras button {
-    padding: 0 10px;
+    padding: 0 clamp(5px, calc(6vw - 13px), 10px);
   }
   .preview-cameras {
     justify-self: start;

@@ -57,6 +57,23 @@ test("turning a held tile preserves its centre and crosses the angle seam contin
   assert.equal(pose.angle, current);
 });
 
+test("rotating around the stationary second finger follows the first contact too", () => {
+  const pose = { x: 2, z: 1, angle: 0 };
+  const point = { x: 3, z: 1 };
+  const twist = new TileTwist();
+  twist.turn(pose, point);
+  point.x = pose.x = 3;
+  point.z = pose.z = 0;
+  twist.turn(pose);
+  assert.equal(pose.angle, Math.PI / 2);
+  pose.x = 4;
+  pose.z = 1;
+  twist.turn(pose);
+  assert.equal(pose.angle, Math.PI);
+  twist.turn(pose, { x: 3, z: 1 });
+  assert.equal(pose.angle, Math.PI);
+});
+
 test("a stacked release clears the other tile and stays on its face ray while it lands", () => {
   const camera = new PerspectiveCamera();
   const raised = new Vector3();

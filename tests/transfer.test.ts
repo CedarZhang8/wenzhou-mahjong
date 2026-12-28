@@ -222,6 +222,49 @@ test("a seated draw nudges one adjacent tile without changing its hit box or slo
   assert.equal(queue.rackPose("next", source), source);
 });
 
+test("a draw tracks the eased insertion slot and live rack angle until handoff", () => {
+  const { queue, visible, move } = actor();
+  const proxy = new Object3D(),
+    edge = new Object3D();
+  const proxies = new Map([
+    ["piece", proxy],
+    ["edge", edge],
+  ]);
+  const target = new Vector3(7.52, 0.57, NEAR_RACK);
+  edge.position.copy(target);
+  edge.position.x -= 0.94;
+  const duration = queue.enqueue(
+    {
+      ...move,
+      side: 0,
+      draw: true,
+      from: new Vector3(-5, 0.7, 4),
+      to: target,
+      endYaw: 0.024,
+      endTilt: 0,
+      beside: { id: "edge", at: edge.position.clone(), tilt: 0, yaw: 0 },
+    },
+    0,
+  );
+  for (let frame = 0; frame < 100; frame++) {
+    const change = Math.min(1, Math.max(0, (frame - 52) / 24));
+    const tilt = -0.88 * change;
+    proxy.position.set(
+      target.x - 0.94 * change,
+      0.058 + 0.512 * Math.cos(tilt) - 0.182 * Math.sin(tilt),
+      NEAR_RACK,
+    );
+    proxy.rotation.set(tilt, 0.024, 0, "YXZ");
+    queue.advance((duration * frame) / 100, proxies);
+    if (frame < 92) continue;
+    const [tile] = visible();
+    assert.ok(tile.position.distanceTo(proxy.position) < 1e-7);
+    assert.ok(tile.quaternion.angleTo(proxy.quaternion) < 1e-6);
+    assert.equal(queue.rackPose("edge", edge), edge);
+  }
+  assert.equal(target.x, 7.52);
+});
+
 test("the far draw squares up before the final nudge and ends at the exact target", () => {
   const { queue, visible, move } = actor();
   const target = new Vector3(7.52, 0.57, -8.62);

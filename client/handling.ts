@@ -40,7 +40,12 @@ export function wheelTurn(delta: number, mode: number) {
 // fingers separate instead of flipping the tile over by half a turn.
 export class TileTwist {
   private bearing?: number;
-  turn(pose: Pose, finger: Point) {
+  // Either finger can move. Copy the second contact, since the raycaster
+  // reuses one scratch point on the next event, including the first finger.
+  private contact = { x: 0, z: 0 };
+  turn(pose: Pose, finger: Point = this.contact) {
+    this.contact.x = finger.x;
+    this.contact.z = finger.z;
     const x = finger.x - pose.x,
       z = finger.z - pose.z;
     const angle = x * x + z * z < 0.114 ? undefined : Math.atan2(z, x);

@@ -131,7 +131,7 @@ export class TableScene {
   private items = new Map<string, Item>();
   private drags = new Map<number, Drag>();
   private held = new Map<string, Drag>();
-  private twist?: { pointer: number; drag: Drag; turn: TileTwist };
+  private twist?: { pointer: number; drag: Drag; dial: TileTwist };
   private returns = new Map<string, ReturnPath>();
   private publicMoves = new Map<string, Pose>();
   private lifted = new Map<string, number | null>();
@@ -1006,9 +1006,9 @@ export class TableScene {
       (!id || id === flat.id) &&
       Math.hypot(point.x - flat.pose.x, point.z - flat.pose.z) < 3.4
     ) {
-      const turn = new TileTwist();
-      turn.turn(flat.pose, point);
-      this.twist = { pointer: e.pointerId, drag: flat, turn };
+      const dial = new TileTwist();
+      dial.turn(flat.pose, point);
+      this.twist = { pointer: e.pointerId, drag: flat, dial };
       this.renderer.domElement.setPointerCapture(e.pointerId);
       e.preventDefault();
       return;
@@ -1078,7 +1078,7 @@ export class TableScene {
     if (this.twist?.pointer === e.pointerId) {
       const point = this.project();
       if (point) {
-        this.twist.turn.turn(this.twist.drag.pose, point);
+        this.twist.dial.turn(this.twist.drag.pose, point);
         this.invalidate(0);
       }
       e.preventDefault();
@@ -1148,6 +1148,7 @@ export class TableScene {
       );
       this.invalidate(0);
     }
+    if (this.twist?.drag === drag) this.twist.dial.turn(drag.pose);
     if (!releasing && drag.type === "public" && now - drag.lastSent > 90) {
       this.sendDrag(drag, false);
       drag.lastSent = now;
@@ -1621,7 +1622,7 @@ export class TableScene {
       else if (item.type === "hand") mesh.rotateX(handTilt);
     }
     if (this.lifted.size) this.settleDiscards(now);
-    if (this.movements.advance(now)) this.packStatic();
+    if (this.movements.advance(now, this.meshes)) this.packStatic();
     let targetZone = false;
     for (const d of dragging.values())
       if (d.type === "public" || (d.progress > 0.14 && this.canDiscard()))

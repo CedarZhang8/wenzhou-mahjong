@@ -1260,6 +1260,58 @@ async function focusDetail(page: Page, x: number, y: number, shot: string) {
   );
 }
 
+test("table preview lets a visitor practise and retrieve one discard without a room", async ({
+  page,
+}) => {
+  const sockets: string[] = [];
+  page.on("websocket", (socket) => {
+    if (["/ws", "/chat"].includes(new URL(socket.url()).pathname))
+      sockets.push(socket.url());
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.goto("/?preview=table&practice=1");
+  const canvas = page.getByRole("img", { name: /试手牌桌/ });
+  await expect(canvas).toHaveAttribute("aria-busy", "false", {
+    timeout: 45000,
+  });
+  const box = (await canvas.boundingBox())!;
+  for (const x of [0, 1.88]) {
+    const a = project(box, x, 8);
+    const b = project(box, -2.9, 3.31, 0.48);
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 4 });
+    await page.mouse.up();
+    const back = page.getByRole("button", { name: "收回" });
+    await expect(back).toBeEnabled();
+    await expect(canvas).toHaveAttribute("aria-busy", "false", {
+      timeout: 15000,
+    });
+    if (x === 0) await page.screenshot({ path: "artifacts/practice.png" });
+    await back.click();
+    await expect(page.getByRole("button", { name: "重摆" })).toBeEnabled();
+    await expect(canvas).toHaveAttribute("aria-busy", "false", {
+      timeout: 15000,
+    });
+  }
+  await page.getByRole("button", { name: "回放" }).click();
+  await expect(
+    page.getByRole("img", { name: "四人温州麻将的三维回放" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "试手" }).click();
+  await expect(canvas).toBeVisible();
+  for (const width of [820, 768, 375, 320]) {
+    await page.setViewportSize({ width, height: 680 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  }
+  expect(sockets).toEqual([]);
+});
+
 test("table preview plays without joining or replacing a saved game", async ({
   page,
 }) => {

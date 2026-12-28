@@ -205,7 +205,7 @@ export class Movements {
     }
     return windowMs;
   }
-  advance(now: number) {
+  advance(now: number, proxies?: ReadonlyMap<string, T.Object3D>) {
     this.clock = now;
     this.touched = undefined;
     this.actor.hide();
@@ -214,8 +214,31 @@ export class Movements {
       this.queue.shift();
       changed = true;
     }
-    if (this.queue[0] && this.queue[0].start <= now)
-      this.pose(this.queue[0], now);
+    const head = this.queue[0];
+    if (head && head.start <= now) {
+      // The player can reorder a different tile or tilt the camera while
+      // drawing. Aim for the same eased proxy the rack will show at handoff.
+      // A remote draw must still visit its anonymous rack before a discard.
+      const rack =
+        head.side === 0 && head.draw && !head.claim
+          ? proxies?.get(head.target)
+          : undefined;
+      if (rack && head.beside) {
+        const edge = head.beside;
+        const other = proxies!.get(edge.id);
+        if (
+          !other ||
+          Math.abs(rack.position.x - other.position.x - 0.94) > 0.058 ||
+          Math.abs(other.position.y - rack.position.y) > 0.06
+        )
+          head.beside = undefined;
+        else {
+          edge.at.copy(other.position);
+          edge.tilt = 2 * Math.atan2(other.quaternion.x, other.quaternion.w);
+        }
+      }
+      this.pose(head, now, rack);
+    }
     return changed;
   }
   submit(factory: TileBatch) {
@@ -229,18 +252,13 @@ export class Movements {
         }
     }
   }
-  private pose(op: Take, now: number) {
-    const {
-      from,
-      to,
-      startYaw,
-      endYaw,
-      startTilt,
-      endTilt,
-      side,
-      draw,
-      piece,
-    } = op;
+  private pose(op: Take, now: number, rack?: T.Object3D) {
+    const { from, startYaw, endYaw, startTilt, side, draw, piece } = op;
+    const to = rack?.position ?? op.to;
+    // The rack has only Y yaw followed by X tilt, no roll.
+    const endTilt = rack
+      ? 2 * Math.atan2(rack.quaternion.x, rack.quaternion.w)
+      : op.endTilt;
     const time = (now - op.start) / (op.end - op.start);
     const t = Math.max(0, (time - op.prefix) / (1 - op.prefix));
     const near = side === 0 && draw && !op.claim;
