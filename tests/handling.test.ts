@@ -8,6 +8,8 @@ import {
   foot,
   inField,
   insertSlot,
+  liftFlat,
+  landingHeight,
   place,
   supportRadius,
   reach,
@@ -17,6 +19,31 @@ import { rackTilt } from "../client/placement.js";
 import { NEAR_RACK, tableRow } from "../shared/hand-row.js";
 import { PUBLIC_BOUNDS } from "../server/physics.js";
 import { views, viewPath, viewProgress } from "../client/views.js";
+
+test("a stacked release clears the other tile and stays on its face ray while it lands", () => {
+  const camera = new PerspectiveCamera();
+  const raised = new Vector3();
+  for (const pitch of [25, 33, 55, 80])
+    for (const yaw of [-9, 0, 9]) {
+      frameTable(camera, 1180, 720, pitch, 97, yaw);
+      for (const x of [-5.8, 0, 5.8])
+        for (const z of [-4.5, 0, 4.5]) {
+          const expected = new Vector3(x, 0.48, z).project(camera);
+          for (let ms = 0; ms <= 140; ms += 2) {
+            const lift = landingHeight(ms);
+            liftFlat(raised, camera.position, { x, z }, lift);
+            if (ms === 0) assert.ok(raised.y - 0.24 >= 0.48);
+            if (ms >= 132)
+              assert.ok(raised.distanceTo(new Vector3(x, 0.24, z)) < 1e-10);
+            raised.y += 0.24;
+            raised.project(camera);
+            assert.ok(
+              Math.hypot(raised.x - expected.x, raised.y - expected.y) < 1e-8,
+            );
+          }
+        }
+    }
+});
 
 test("camera presets and slider retargets stop exactly at the requested projection", () => {
   for (const tracking of [true, false])

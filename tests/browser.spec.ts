@@ -1064,6 +1064,71 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   }
   expect(crops[1].texels).toBe(Math.round(0.768 * crops[0].width));
   expect(crops[2].texels).toBe(crops[0].width);
+  // An occupied release waits on the neighbour, then comes down once
+  // the authoritative collision response separates the two footprints.
+  await page.evaluate(() => {
+    const w = window as any,
+      s = w.testScene;
+    s.setView(33);
+    s.update(null);
+    s.setSelection(null);
+    w.obstacle = {
+      id: "other",
+      kind: "m3",
+      ownerId: "other",
+      x: 1.4,
+      z: -0.6,
+      angle: 0.08,
+      vx: 0,
+      vz: 0,
+    };
+    s.update({ ...w.testState, publicTiles: [w.obstacle] });
+  });
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  await drag();
+  await expect.poll(async () => (await position()).y).toBeGreaterThan(0.72);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  const settled = await page.evaluate(() => {
+    const w = window as any,
+      c = w.testCommand;
+    w.testDone(true);
+    w.testScene.update({
+      ...w.testState,
+      hand: [],
+      publicTiles: [
+        { ...w.obstacle, x: 2.5 },
+        {
+          id: "tile",
+          kind: "m1",
+          ownerId: "me",
+          x: c.x,
+          z: c.z,
+          angle: c.angle,
+          vx: 0,
+          vz: 0,
+        },
+      ],
+    });
+    return { x: c.x, y: 0.24, z: c.z };
+  });
+  await expect.poll(position).toEqual(settled);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  // A claim can remove the tile between pointerdown and the first move.
+  await page.mouse.move(to.x, to.y);
+  await page.mouse.down();
+  const capture = await page.evaluate(() => {
+    const w = window as any,
+      s = w.testScene;
+    const before = s.drags.size;
+    s.update({
+      ...w.testState,
+      hand: [],
+      publicTiles: [{ ...w.obstacle, x: 2.5 }],
+    });
+    return [before, s.drags.size, s.renderer.domElement.style.cursor];
+  });
+  await page.mouse.up();
+  expect(capture).toEqual([1, 0, "grab"]);
   await page.evaluate(() => (window as any).testScene.dispose());
 });
 

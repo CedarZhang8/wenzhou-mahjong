@@ -45,6 +45,29 @@ export function foot(tilt: number) {
   );
 }
 
+// A face being lifted over a neighbour must remain centred on its
+// original screen ray. Positions sent over the socket are always on
+// the felt. This correction is purely visual and vanishes on contact.
+export function liftFlat(
+  out: Vector3,
+  camera: Vector3,
+  pose: Point,
+  height: number,
+) {
+  const amount = height / (camera.y - faceY);
+  out.set(
+    pose.x + (camera.x - pose.x) * amount,
+    0.24 + height,
+    pose.z + (camera.z - pose.z) * amount,
+  );
+}
+
+export function landingHeight(elapsed: number) {
+  const fall = clamp(elapsed / 94, 0, 1);
+  const contact = clamp((elapsed - 94) / 38, 0, 1);
+  return 0.506 * (1 - fall * fall) + 0.015 * Math.sin(Math.PI * contact);
+}
+
 // While carrying, project the *raised* face onto the same camera ray as
 // the intended release. Translating only along y makes the tile run ahead
 // of the cursor in the seated view. This compensation vanishes on release.

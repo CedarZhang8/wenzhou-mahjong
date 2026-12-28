@@ -8,6 +8,8 @@ import {
   foot,
   inField,
   insertSlot,
+  landingHeight,
+  liftFlat,
   place,
   recover,
 } from "./handling";
@@ -15,6 +17,7 @@ import * as THREE from "three";
 import { Dice, diceMs } from "./dice";
 import { TileBatch } from "./tile-batch";
 import { Movements } from "./movements";
+import { overlap } from "../shared/tile-overlap";
 import { layoutUpdate } from "./layout-update";
 import { approachVector } from "./transfer";
 import { Hands } from "./hands";
@@ -123,6 +126,7 @@ export class TableScene {
   private held = new Map<string, Drag>();
   private returns = new Map<string, ReturnPath>();
   private publicMoves = new Map<string, Pose>();
+  private lifted = new Map<string, number | null>();
   private readonly target = new THREE.Vector3();
   private readonly normalPose = new THREE.Quaternion();
   private readonly handOrientation = new THREE.Euler(0, 0, 0, "YXZ");
@@ -789,6 +793,7 @@ export class TableScene {
         this.meshes.delete(id);
         this.drops.delete(id);
         this.publicMoves.delete(id);
+        this.lifted.delete(id);
         this.returns.delete(id);
         this.flights.delete(id);
       }
@@ -806,6 +811,7 @@ export class TableScene {
       const mesh = this.meshes.get(item.id)!;
       const old = previousItems.get(item.id);
       if (old && old.type !== item.type) {
+        if (item.type !== "public") this.lifted.delete(item.id);
         this.returns.delete(item.id);
         this.publicMoves.delete(item.id);
       }
@@ -884,6 +890,7 @@ export class TableScene {
       mesh.userData.type = item.type;
     }
     if (snapshot?.phase === "exhausted") {
+      this.lifted.clear();
       this.flights.clear();
       this.returns.clear();
       this.publicMoves.clear();
@@ -957,6 +964,7 @@ export class TableScene {
     this.flights.delete(id);
     this.returns.delete(id);
     this.publicMoves.delete(id);
+    this.lifted.delete(id);
     const wasSelected = this.selected === id;
     this.selected = id;
     this.drawn = null;
@@ -1110,6 +1118,7 @@ export class TableScene {
         if (inField(x, z, this.seat())) {
           const placement = { x, z, angle };
           this.drops.set(drag.id, placement);
+          this.pin(drag.id, placement);
           this.flights.delete(drag.id);
           const mesh = this.meshes.get(drag.id)!;
           mesh.position.set(x, 0.24, z);
@@ -1124,6 +1133,7 @@ export class TableScene {
             (ok) => {
               if (!ok && this.drops.get(drag.id) === placement) {
                 this.drops.delete(drag.id);
+                this.lifted.delete(drag.id);
                 this.previewRow();
                 this.returnToRow(drag);
               }
@@ -1137,7 +1147,10 @@ export class TableScene {
         // A late echo of the penultimate pointer sample must not pull a
         // public tile backwards while the final placement is in transit.
         const placement = { x, z, angle };
-        if (final) this.publicMoves.set(drag.id, placement);
+        if (final) {
+          this.publicMoves.set(drag.id, placement);
+          this.pin(drag.id, placement);
+        }
         this.send(
           {
             type: "movePublic",
@@ -1146,9 +1159,10 @@ export class TableScene {
             angle: angle + (this.seat() * Math.PI) / 2,
           },
           final
-            ? () => {
+            ? (ok) => {
                 if (this.publicMoves.get(drag.id) !== placement) return;
                 this.publicMoves.delete(drag.id);
+                if (!ok) this.lifted.delete(drag.id);
                 this.invalidate();
               }
             : undefined,
@@ -1227,6 +1241,7 @@ export class TableScene {
       this.invalidate();
     this.drops.clear();
     this.publicMoves.clear();
+    this.lifted.clear();
     this.reorders.clear();
     this.preview.clear();
   }
@@ -1234,9 +1249,66 @@ export class TableScene {
     if (document.hidden) this.cancelAll();
     else this.invalidate();
   };
+  private blocked(id: string, pose: Pose) {
+    for (const other of this.items.values()) {
+      if (other.type !== "public" || other.id === id || this.held.has(other.id))
+        continue;
+      const { x, z } = this.meshes.get(other.id)!.position;
+      const dx = x - pose.x,
+        dz = z - pose.z;
+      if (
+        dx * dx + dz * dz < 2.06 &&
+        overlap(pose, { x, z, angle: other.angle }, 0.841, 1.141)
+      )
+        return true;
+    }
+    return false;
+  }
+  private pin(id: string, pose: Pose) {
+    if (!this.reduced.matches && this.blocked(id, pose))
+      this.lifted.set(id, null);
+  }
+  private settleDiscards(now: number) {
+    // The server resolves neighbours around the pinned release. Until
+    // their visible edges separate, rest the piece on top, not inside.
+    // Don't run an animation loop while a network response is pending.
+    for (const [id, started] of this.lifted) {
+      const pending = this.drops.get(id) ?? this.publicMoves.get(id);
+      const pose = pending ?? this.items.get(id)!;
+      const mesh = this.meshes.get(id)!;
+      if (this.reduced.matches || (started !== null && now - started >= 132)) {
+        this.lifted.delete(id);
+        mesh.position.set(pose.x, 0.24, pose.z);
+        continue;
+      }
+      if (started === null && !this.blocked(id, pose)) {
+        this.lifted.set(id, now);
+        this.invalidate(145);
+      }
+      liftFlat(
+        mesh.position,
+        this.camera.position,
+        pose,
+        landingHeight(now - (started ?? now)),
+      );
+    }
+  }
   private carryTile(mesh: THREE.Group, drag: Drag, now: number) {
     if (drag.type === "public") {
-      mesh.position.set(drag.pose.x, 0.24, drag.pose.z);
+      let lift = 0;
+      if (!this.reduced.matches) {
+        for (const t of this.items.values()) {
+          if (t.type !== "public" || t.id === drag.id) continue;
+          const { x, z } = this.meshes.get(t.id)!.position;
+          const d = (x - drag.pose.x) ** 2 + (z - drag.pose.z) ** 2;
+          if (d < 3.24)
+            lift = Math.max(
+              lift,
+              0.506 * (1 - THREE.MathUtils.smoothstep(d, 2.04, 3.24)),
+            );
+        }
+      }
+      liftFlat(mesh.position, this.camera.position, drag.pose, lift);
       mesh.rotation.set(-Math.PI / 2, -drag.pose.angle, 0, "YXZ");
       return;
     }
@@ -1431,6 +1503,7 @@ export class TableScene {
       if (item.flat) mesh.rotateX(item.hidden ? Math.PI / 2 : -Math.PI / 2);
       else if (item.type === "hand") mesh.rotateX(handTilt);
     }
+    if (this.lifted.size) this.settleDiscards(now);
     if (this.movements.advance(now)) this.packStatic();
     let targetZone = false;
     for (const d of dragging.values())
