@@ -1,4 +1,5 @@
 import * as T from "three";
+import { tileShell } from "./tile-geometry";
 import { apartment } from "./apartment";
 import resinURL from "./art/resin.webp";
 import facesURL from "./art/faces.webp";
@@ -7,55 +8,6 @@ import { TILE_KINDS } from "../shared/tile-kinds";
 
 const capacity = 192;
 const slots = new Map(TILE_KINDS.map((k, i) => [k, i]));
-// One indexed shell, including the lacquer backing. The rings describe the
-// profile from the jade reverse to the print face, in actual table units.
-function shell(shadow = false) {
-  const xyz: number[] = [],
-    normals: number[] = [],
-    triangles: number[] = [];
-  const rings = [
-    [-0.24, 0.057, -1, 0],
-    [-0.235, 0.029, -0.88, 0.48],
-    [-0.218, 0.011, -0.57, 0.82],
-    [-0.184, 0, 0, 1],
-    [0.18, 0, 0, 1],
-    [0.216, 0.01, 0.57, 0.82],
-    [0.234, 0.03, 0.88, 0.48],
-    [0.24, 0.065, 1, 0],
-  ];
-  // Both height fields resolve sub-pixel curvature through filtering.
-  // Keep the four support planes and the rounded silhouette, skipping
-  // just the two intermediate lip rings close to the print and back.
-  const profile = shadow ? rings.filter((_, i) => i !== 1 && i !== 6) : rings;
-  const steps = shadow ? 2 : 3,
-    N = 4 * (steps + 1);
-  for (const [j, [z, inset, nz, nxy]] of profile.entries()) {
-    for (let corner = 0; corner < 4; corner++) {
-      const x = corner === 0 || corner === 3 ? 0.33 : -0.33,
-        y = corner <= 1 ? 0.48 : -0.48;
-      for (let k = 0; k <= steps; k++) {
-        const angle = ((corner + k / steps) * Math.PI) / 2,
-          c = Math.cos(angle),
-          s = Math.sin(angle);
-        xyz.push(x + (0.09 - inset) * c, y + (0.09 - inset) * s, z);
-        normals.push(nxy * c, nxy * s, nz);
-        if (j > 0) {
-          const a = (j - 1) * N + corner * (steps + 1) + k,
-            b = (j - 1) * N + ((corner * (steps + 1) + k + 1) % N);
-          triangles.push(a, b, a + N, b, b + N, a + N);
-        }
-      }
-    }
-  }
-  const front = N * (profile.length - 1);
-  for (let i = 1; i < N - 1; i++)
-    triangles.push(0, i + 1, i, front, front + i, front + i + 1);
-  const g = new T.BufferGeometry();
-  g.setAttribute("position", new T.Float32BufferAttribute(xyz, 3));
-  g.setAttribute("normal", new T.Float32BufferAttribute(normals, 3));
-  g.setIndex(triangles);
-  return g;
-}
 const vertexShader = `
 attribute vec3 face;
 attribute vec2 transition;
@@ -93,7 +45,7 @@ void main(){
      tile.z=mix(original,face.z,transition.y);
   }
   float localWear=.14*(tool.x-.5)*normal.x+.13*(tool.y-.5)*normal.y;
-  float change=.046*(polish-.5+localWear);
+  float change=.03*(polish-.5+localWear)*smoothstep(.171,.213,abs(position.z));
   vec3 local=position;
   local.xy-=sign(position.xy)*abs(normal.z)*change;
   local.z-=sign(position.z)*(1.-abs(normal.z))*change;
@@ -168,7 +120,10 @@ void main(){
   vec2 coord=p.xy+vec2(p.z,p.z*.55)+seed;
   float dust=flecks(floor(coord*150.));
   float wear=flecks(floor(coord*vec2(11.,550.)));
-  float green=1.-smoothstep(-.156,-.144,p.z);
+  // Integrate the two colours over the width of one pixel. The seam
+  // should stay put as the thin backing turns edge-on at a distance.
+  float band=clamp(.54*fwidth(p.z),.004,.045);
+  float green=1.-smoothstep(-.151-band,-.151+band,p.z);
   // Manufacturing variation, anisotropic abrasion and handling marks.
   // Work in each tile's basis so a highlight follows the object in flight.
   float batch=finish.x;
@@ -240,6 +195,10 @@ void main(){
   n=normalize(n+rim*(.257*(buff-.27)*acrossFace+.124*(amber-.5)*across));
   rough+=rim*(.197*buff-.034*polish);
   float recess=0.;
+  vec2 printSize=vec2(.125,.25);
+  // Stable gradients even where the printed face meets the side wall,
+  // or where adjacent instances address unrelated parts of the atlas.
+  vec2 dx=dFdx(uv)*printSize,dy=dFdy(uv)*printSize;
   // Seat-space gradients are independent of pixel size and viewing angle.
   // Opposite walls of the same groove catch the window and felt differently.
   vec2 stepXY=vec2(.0087,.0064);
@@ -248,23 +207,29 @@ void main(){
     float drift=(offset-.5)*.034;
     vec2 die=mat2(1.,drift,-drift,1.)*(uv-.5);
     vec2 faceUV=clamp(die*(1.084+.025*taper)+.5+(vec2(seed,glaze)-.5)*.014,.01,.99);
-    vec2 scale=vec2(.125,.25);
-    vec2 atlas=(cell+faceUV)*scale;
-    vec4 ink=texture2D(prints,atlas);
-    vec2 tx=vec2(stepXY.x*scale.x,0.);
-    vec2 ty=vec2(0.,stepXY.y*scale.y);
-    vec2 g=vec2(texture2D(prints,atlas+tx).a-texture2D(prints,atlas-tx).a,
-                texture2D(prints,atlas+ty).a-texture2D(prints,atlas-ty).a);
+    vec2 atlas=(cell+faceUV)*printSize;
+    vec4 ink=textureGrad(prints,atlas,dx,dy);
+    vec2 tx=vec2(stepXY.x*printSize.x,0.);
+    vec2 ty=vec2(0.,stepXY.y*printSize.y);
+    vec2 g=vec2(textureGrad(prints,atlas+tx,dx,dy).a-textureGrad(prints,atlas-tx,dx,dy).a,
+                textureGrad(prints,atlas+ty,dx,dy).a-textureGrad(prints,atlas-ty,dx,dy).a);
     recess=min(1.,length(g));
-    n=normalize(n+(across*g.x+along*g.y)*.84);
-    vec3 stamp=ink.rgb*(.74+.19*batch)+vec3(.006,.005,.003);
+    vec3 cut=across*g.x+along*g.y;
+    n=normalize(n+cut*.76);
+    vec3 stamp=ink.rgb*(.70+.17*batch)+vec3(.004,.003,.002);
     stamp=mix(stamp,bone,(.013+.049*age)*smoothstep(.63,.998,wear));
-    col=mix(col,stamp,ink.a);
-    col*=1.-.21*recess-.048*ink.a;
-    rough+=.238*ink.a-.114*recess;
+    // The recess receives a thin shadow on its window side. A sliver of
+    // undyed material on the opposite bevel takes on the reflected light.
+    float slope=dot(cut,incoming(w));
+    float coverage=smoothstep(.033,.968,ink.a);
+    col=mix(col,stamp,mix(ink.a,coverage,.49));
+    col*=1.-.18*recess-.071*ink.a-.126*max(.0,-slope);
+    col+=bone*.094*max(.0,slope)*(1.-ink.a);
+    rough+=.201*ink.a-.152*recess;
   }
-  float join=1.-smoothstep(.0,.015,abs(p.z+.15));
-  col*=1.-.24*join;
+  float join=(1.-smoothstep(.0,.01+band,abs(p.z+.151)))*.011/(band+.007);
+  col*=1.-.42*join;
+  rough+=.11*join;
   col*=.988+.024*dust;
   // A tilted foot exposes the felt on one side. Draw the reflected
   // green light over a shorter distance on that side of the bevel.
@@ -275,7 +240,7 @@ void main(){
   // translucent lower band. Keep it legible against the contact shadow.
   diffuse=mix(diffuse,diffuse*vec3(.67,.77,.68)*(.861+.336*batch),base);
   diffuse+=green*vec3(.004,.011,.008)*(.84+.15*n.y)*(.35+.65*smoothstep(0.,.052,w.y));
-  float seam=stacked*(1.-smoothstep(.482,.581,w.y));
+  float seam=stacked*(1.-smoothstep(.482,.587,w.y));
   diffuse*=1.-.46*seam;
   diffuse+=green*vec3(.006,.032,.018)*(1.-smoothstep(.0,.029,abs(p.z+.167)));
 
@@ -292,7 +257,7 @@ void main(){
      spec*=.12+.192*glaze+.132*oil;
      spec+=image*visibility*film*(1.-rough*.84)*coated;
   }
-  spec*=(1.-.71*buff*rim)*(1.+.544*burnish-.44*glaze*crown);
+  spec*=(1.-.71*buff*rim)*(1.+.544*burnish-.44*glaze*crown)*(1.-.68*join);
   diffuse*=1.-.19*handling*rim-.079*glaze*crown+.029*burnish;
   vec3 total=diffuse+spec*(1.+.44*recess);
   total+=max(.0,tile.y)*vec3(.046,.032,.011);
@@ -329,10 +294,10 @@ export class TileBatch {
     this.resin.colorSpace = T.SRGBColorSpace;
     this.prints.colorSpace = T.SRGBColorSpace;
     this.prints.anisotropy = 4;
-    const geo = shell();
+    const geo = tileShell();
     geo.setAttribute("face", this.face);
     geo.setAttribute("transition", this.transition);
-    const proxy = shell(true);
+    const proxy = tileShell(true);
     proxy.setAttribute(
       "extent",
       new T.InstancedBufferAttribute(

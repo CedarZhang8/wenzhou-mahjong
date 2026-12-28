@@ -125,12 +125,14 @@ void main(){
  // contrast gradually, without a halo on the sharp edge of a printed tile.
  vec3 col=center.rgb*3.;
  float weight=3.;
+ float marked=center.a;
  // Sample every other ray on battery. Keep the same focal plane.
- for(int i=0;i<8;i++){
+ if(radius.x>.185*px.x) for(int i=0;i<8;i++){
   if(economy && i>=4)break;
   float phi=(economy?1.570796:.785398)*float(i);
   vec2 dir=vec2(cos(phi),sin(phi));
   vec4 sampleColor=texture2D(exposure,v+radius*dir);
+  marked=max(marked,sampleColor.a);
   float w=1.-smoothstep(.0,.35,abs(unpackDepth(sampleColor.a)-depth)*lens.x)*.80;
   col+=sampleColor.rgb*w;
   weight+=w;
@@ -138,7 +140,18 @@ void main(){
  col/=weight;
  // Integrate short shutter streaks along the moving hand. An alpha marker
  // keeps the static hand rack and the rest of the view at full resolution.
- if(exposureTime>.0){
+ // Only integrate the expensive shutter when the lens or the path
+ // actually intersects a moving surface. Reuse the lens taps, also
+ // probing the swept edges of a sleeve moving across a static tile.
+ if(exposureTime>.0 && marked<.73){
+   vec2 stepUV=.366*swipe.xy;
+   marked=max(texture2D(exposure,v+stepUV).a,texture2D(exposure,v-stepUV).a);
+   if(!economy&&marked<.73){
+     stepUV*=.41;
+     marked=max(texture2D(exposure,v+stepUV).a,texture2D(exposure,v-stepUV).a);
+   }
+ }
+ if(exposureTime>.0 && marked>=.73){
    vec2 d=v-swipe.zw;
    vec2 path=swipe.xy;
    float factor=clamp(1.-dot(d,path)/max(dot(path,path),.000001)*.003,.0,1.);

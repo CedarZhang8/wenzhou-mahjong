@@ -69,9 +69,15 @@ export function carry(
   // The end of the wall is closer to the viewer on an oblique ray.
   // Keep the underside clear until even a tilted corner has passed.
   const depth = camera.y - faceY;
-  const wall = Math.max(
-    smoothstep(Math.abs(z) + Math.abs(camera.z - z) / depth, 5.84, 6.52),
-    smoothstep(Math.abs(x) + Math.abs(camera.x - x) / depth, 5.84, 6.52),
+  const wall = smoothstep(
+    Math.max(
+      Math.abs(z),
+      Math.abs(z + ((camera.z - z) * 1.25) / depth),
+      Math.abs(x),
+      Math.abs(x + ((camera.x - x) * 1.25) / depth),
+    ),
+    4.92,
+    5.87,
   );
   const clearance = Math.max(
     1.25 * (1 - smoothstep(progress, 0.28, 0.76)),
@@ -120,7 +126,7 @@ export function recover(
       crest,
       smoothstep(t, 0, Math.max(0.08, up + 0.1)),
     );
-    const settle = smoothstep(t, 0.27 + 0.28 * out, 1);
+    const settle = smoothstep(t, 0.27 + 0.4 * out, 1);
     const clearance = lerp(high, to.y, settle);
     position.y = lerp(position.y, clearance, smoothstep(span, 0.06, 1.2));
   }

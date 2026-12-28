@@ -1194,6 +1194,7 @@ export class TableScene {
       (this.economy || this.software) &&
       !finalFrame &&
       !this.drags.size &&
+      !this.returns.size &&
       this.lastRender &&
       now - this.lastRender < (this.software ? (this.economy ? 82 : 49) : 31)
     ) {

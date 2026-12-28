@@ -1,0 +1,170 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { PerspectiveCamera, Quaternion, Vector3 } from "three";
+import { frameTable } from "../client/camera.js";
+import {
+  carry,
+  crossing,
+  foot,
+  inField,
+  insertSlot,
+  reach,
+  recover,
+} from "../client/handling.js";
+import { rackTilt } from "../client/placement.js";
+import { NEAR_RACK, tableRow } from "../shared/hand-row.js";
+import { PUBLIC_BOUNDS } from "../server/physics.js";
+
+test("insertion resists small direction reversals and reaches both ends with melds", () => {
+  for (let groups = 0; groups <= 5; groups++) {
+    const n = 17 - 3 * groups;
+    const row = tableRow(n, Array(groups).fill(3)).hand;
+    let index = 0;
+    for (let i = 1; i < n; i++) {
+      for (const dx of [0.46, 0.51, 0.448, 0.492, 0.54]) {
+        index = insertSlot(row[0], n, row[i - 1] + dx, index);
+        assert.equal(index, i - 1);
+      }
+      index = insertSlot(row[0], n, row[i - 1] + 0.56, index);
+      assert.equal(index, i);
+      assert.equal(insertSlot(row[0], n, row[i - 1] + 0.46, index), i);
+    }
+    assert.equal(insertSlot(row[0], n, -8.2, index), 0);
+    assert.equal(insertSlot(row[0], n, 8.2, 0), n - 1);
+  }
+});
+
+test("a raised face points to the exact release, on all four sides, all the way to the boundary", () => {
+  const camera = new PerspectiveCamera();
+  const anchor = {
+    x: -4,
+    z: NEAR_RACK,
+    height: 0.6,
+    pointerX: -4.36,
+    pointerZ: 7.7,
+  };
+  const p = new Vector3(),
+    q = new Vector3();
+  const { maxX, maxZ } = PUBLIC_BOUNDS;
+  for (const pitch of [25, 33, 45, 65, 80])
+    for (const yaw of [-9, 0, 9])
+      for (const width of [844, 1249, 1620]) {
+        frameTable(camera, width, width === 844 ? 285 : 680, pitch, 98, yaw);
+        for (const seat of [0, 1, 2, 3]) {
+          assert.equal(reach(seat), seat % 2 ? maxX : maxZ);
+          const w = reach(seat + 1),
+            h = reach(seat);
+          assert.ok(
+            !inField(w + 0.0001, 0, seat) && !inField(0, h + 0.0001, seat),
+          );
+          for (const x of [-w, 0, w])
+            for (const z of [-h, 0, h])
+              for (const over of [0, 0.5, 1]) {
+                assert.ok(inField(x, z, seat));
+                const turn = crossing(anchor, z, seat);
+                const tilt = carry(
+                  p,
+                  camera.position,
+                  anchor,
+                  { x, z },
+                  turn,
+                  1,
+                  pitch,
+                  0.5,
+                  over,
+                );
+                assert.equal(tilt, -Math.PI / 2);
+                assert.ok(p.y - foot(tilt) >= 0.48 * over);
+                p.y += 0.24;
+                p.project(camera);
+                q.set(x, 0.48, z).project(camera);
+                assert.ok(Math.hypot(p.x - q.x, p.y - q.y) < 1e-10);
+              }
+        }
+      }
+});
+
+test("a continuous drag clears the two-storey bank without changing tilt in one step", () => {
+  const camera = new PerspectiveCamera(),
+    p = new Vector3();
+  let worst = 10;
+  for (const [width, height] of [
+    [1440, 820],
+    [844, 280],
+    [1024, 650],
+  ])
+    for (const pitch of [25, 33, 45, 65, 80])
+      for (const yaw of [-9, 0, 9]) {
+        frameTable(camera, width, height, pitch, 98, yaw);
+        for (const seat of [0, 1])
+          for (const x of [-7.3, -3, 0, 4, 7.3]) {
+            const start = {
+              x,
+              z: NEAR_RACK,
+              height: 0.6,
+              pointerX: x,
+              pointerZ: 8.43,
+            };
+            let prev = rackTilt(pitch, 0);
+            for (let i = 0; i <= 160; i++) {
+              const point = {
+                x: x * (1 - (0.41 * i) / 160),
+                z: 8.43 - (6 * i) / 160,
+              };
+              const turn = crossing(start, point.z, seat);
+              const tilt = carry(
+                p,
+                camera.position,
+                start,
+                point,
+                turn,
+                1,
+                pitch,
+                0,
+                0,
+              );
+              assert.ok(Math.abs(tilt - prev) < 0.052);
+              prev = tilt;
+              const half = foot(Math.PI / 2 + tilt);
+              if (
+                (p.z + half > 6.54 && p.z - half < 7.93) ||
+                (Math.abs(p.x) > 6.12 && p.z < 7.96)
+              )
+                worst = Math.min(worst, p.y - foot(tilt));
+            }
+          }
+      }
+  assert.ok(worst >= 0.96, "clearance: " + worst);
+});
+
+test("a rejected release passes over the bank and ends in the precise original slot", () => {
+  const xAxis = new Vector3(1, 0, 0);
+  const out = new Vector3(),
+    rotation = new Quaternion();
+  for (const pitch of [25, 33, 55, 80]) {
+    const tilt = rackTilt(pitch, 0);
+    const rest = new Quaternion().setFromAxisAngle(xAxis, tilt);
+    for (const z of [-5.8, -2, 0, 3.35, 4.5, 5.8]) {
+      const goal = new Vector3(1.88, foot(tilt), NEAR_RACK);
+      const path = {
+        from: new Vector3(-2, 0.24, z),
+        rotation: new Quaternion().setFromAxisAngle(xAxis, -Math.PI / 2),
+        duration: 300,
+        started: 0,
+      };
+      for (let i = 0; i <= 100; i++) {
+        recover(path, out, rotation, goal, rest, i / 100);
+        const angle = 2 * Math.atan2(rotation.x, rotation.w);
+        const half = foot(Math.PI / 2 + angle);
+        if (out.z + half > 6.54 && out.z - half < 7.93)
+          assert.ok(
+            out.y - foot(angle) >= 0.96,
+            JSON.stringify({ pitch, z, i, out }),
+          );
+        if (!i)
+          assert.ok(out.equals(path.from) && rotation.equals(path.rotation));
+      }
+      assert.ok(out.distanceTo(goal) < 1e-12 && rotation.equals(rest));
+    }
+  }
+});

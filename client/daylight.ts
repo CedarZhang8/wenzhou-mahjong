@@ -60,6 +60,9 @@ export class Daylight {
   constructor(size: number) {
     const make = () =>
       new T.WebGLRenderTarget(size, size, {
+        // MAX blending stores both height classes. No depth test or write
+        // is used in either view of the shadow map.
+        depthBuffer: false,
         generateMipmaps: true,
         minFilter: T.LinearMipmapLinearFilter,
         magFilter: T.LinearFilter,
