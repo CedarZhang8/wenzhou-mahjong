@@ -6,11 +6,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
+import { handlingTake } from "./handling.mjs";
 
 const env = process.env;
 const shots = {
   window: { duration: 4.4 },
   lobby: { duration: 4.4 },
+  handling: { initial: "after27", duration: 9.25 },
   view: { initial: "after23", duration: 3.75 },
   // Keep one client, one animation clock and one wall across the cuts.
   // The four snapshots are the same moves used in the public preview.
@@ -68,11 +70,25 @@ const pitch = Number(env.PITCH || 33),
   zoom = Number(env.ZOOM || 98),
   yaw = Number(env.YAW || 0);
 const keep = new Set((env.FRAMES || "0").split(",").map(Number));
-const replay = tasks.some((x) => shots[x].initial)
+const inputReplay = tasks.some((x) => shots[x].initial)
   ? JSON.parse(
-      await readFile(env.REPLAY || "artifacts/capture/replay.json", "utf8"),
+      await readFile(
+        env.REPLAY ||
+          (tasks.every((x) => x === "sequence" || x === "handling")
+            ? "client/preview/positions.json"
+            : "artifacts/capture/replay.json"),
+        "utf8",
+      ),
     )
   : null;
+const replay = Array.isArray(inputReplay)
+  ? Object.fromEntries(
+      ["after24", "after25", "play26", "after26", "after27"].map((key, i) => [
+        key,
+        inputReplay[i],
+      ]),
+    )
+  : inputReplay;
 const server = await createServer({
   server: {
     host: "127.0.0.1",
@@ -183,7 +199,7 @@ async function prepare(page, shot, scene) {
   const config = shots[shot];
   if (scene) {
     await page.evaluate(
-      async ({ initial, replay }) => {
+      async ({ initial, replay, desktop }) => {
         const { TableScene } = await import("/client/TableScene.ts");
         // A saved test replay may predate a rack layout change. Use the same
         // migration as RoomService, preserving tile identity, wall and order.
@@ -213,12 +229,21 @@ async function prepare(page, shot, scene) {
           host,
           () => {},
           () => {},
+          undefined,
+          desktop ? "desktop" : "auto",
         );
+        // Offline time is the output video clock, not the render time.
+        // In a fixed-quality export, 24 fps mustn't simulate a slow GPU.
+        if (desktop) window.scene.optics.motionScale.step = () => 1;
         window.scene.setActive(true);
         window.scene.update(replay[initial]);
         document.querySelector("video")?.pause();
       },
-      { initial: env.SHOT || config.initial, replay },
+      {
+        initial: env.SHOT || config.initial,
+        replay,
+        desktop: env.DESKTOP === "1",
+      },
     );
     await page.waitForLoadState("networkidle");
   } else {
@@ -243,6 +268,11 @@ async function prepare(page, shot, scene) {
       window.requestAnimationFrame = (fn) => (fn === s.animate ? 0 : raf(fn));
       const gl = s.renderer.getContext(),
         ext = gl.getExtension("WEBGL_debug_renderer_info");
+      // The export reads each frame synchronously. Real-time throttling
+      // would otherwise duplicate frames on a software WebGL host.
+      if (s.pending) gl.deleteSync(s.pending);
+      s.pending = null;
+      s.software = false;
       if (!s.actor.fingers || !s.optics.guests.uniforms.faces.value)
         throw Error("Model load failed");
       return ext
@@ -276,6 +306,7 @@ async function render(shot) {
       failures.push(r.url());
   });
   const gpu = await prepare(page, shot, scene);
+  const gestures = shot === "handling" ? await handlingTake(page, fps) : null;
   if (scene && ["fit", "contact"].includes(env.PROFILE)) {
     const report = await page.evaluate(async (contact) => {
       const { measureSupport } = await import("/tools/capture/fit.mjs");
@@ -306,6 +337,15 @@ async function render(shot) {
   const stats = {
     shot,
     gpu,
+    ...(scene &&
+      (await page.evaluate(() => {
+        const o = window.scene.optics;
+        return {
+          samples: o.buffer.samples,
+          shadowWidth: o.light.contact.width,
+          economy: o.output.material.uniforms.economy.value,
+        };
+      }))),
     frames,
     fps,
     viewport,
@@ -319,6 +359,7 @@ async function render(shot) {
   const started = performance.now();
   try {
     for (let frame = 0; frame < frames; frame++) {
+      if (gestures) await gestures(frame);
       const t = frame / fps + Number(env.OFFSET || 0);
       const updates = (config.steps || [])
         .filter(([part]) => frame === Math.floor(frames * part))

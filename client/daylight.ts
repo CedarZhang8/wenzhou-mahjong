@@ -60,6 +60,9 @@ export class Daylight {
   constructor(size: number) {
     const make = () =>
       new T.WebGLRenderTarget(size, size, {
+        // MAX blending stores both height classes. No depth test or write
+        // is used in either view of the shadow map.
+        depthBuffer: false,
         generateMipmaps: true,
         minFilter: T.LinearMipmapLinearFilter,
         magFilter: T.LinearFilter,
@@ -139,8 +142,8 @@ float occluders(sampler2D field, vec2 uv, float y, float lod){
  float margin=.5-max(abs(uv.x-.5),abs(uv.y-.5));
  // A raised forearm occludes a smaller part of the sky. Suppress the
  // narrow lobes as the distance from the receiver grows.
- float width=mix(.679,.11,smoothstep(1.3,5.2,lod));
- float suspended=1.-width*smoothstep(.207,.96,depth.y);
+ float width=mix(.641,.102,smoothstep(1.3,5.2,lod));
+ float suspended=1.-width*smoothstep(.292,1.63,depth.y);
  float unionCoverage=blocked.x+(1.-blocked.x)*blocked.y*suspended;
  return unionCoverage*smoothstep(.0,.04,margin);
 }

@@ -1,5 +1,6 @@
 import * as T from "three";
 import type { Hands } from "./hands";
+import type { MeldTurn } from "./meld-turn";
 import type { TileBatch } from "./tile-batch";
 import type { Pose } from "../shared/protocol";
 import { progress } from "./transfer";
@@ -8,6 +9,7 @@ export type Transfer = {
   side: number;
   draw: boolean;
   claim?: boolean;
+  uncover?: MeldTurn;
   target: string;
   from: T.Vector3;
   to: T.Vector3;
@@ -22,7 +24,12 @@ export type Transfer = {
   neighbors?: readonly Pose[];
   beside?: { id: string; at: T.Vector3; tilt: number; yaw: number };
 };
-type Take = Transfer & { start: number; end: number; piece: T.Object3D };
+type Take = Transfer & {
+  start: number;
+  end: number;
+  prefix: number;
+  piece: T.Object3D;
+};
 
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const smooth = (t: number, a = 0, b = 1) => T.MathUtils.smoothstep(t, a, b);
@@ -70,6 +77,7 @@ function halfSpan(q: T.Quaternion) {
 // timeline for them without delaying the network, controls or acknowledgments.
 export class Movements {
   private queue: Take[] = [];
+  private clock = 0;
   private neighbour = new T.Object3D();
   private touched?: Transfer["beside"];
   rackPose(id: string, mesh: T.Object3D) {
@@ -88,44 +96,118 @@ export class Movements {
     this.actor.hide();
   }
   has(id: string) {
-    return this.queue.some((x) => x.target === id);
+    return this.queue.some((x) => x.target === id || x.uncover?.has(id));
+  }
+  holdRow(now: number) {
+    return this.queue.some(
+      (op) =>
+        op.side === 0 &&
+        op.uncover &&
+        now <
+          op.start + (op.end - op.start) * op.prefix * op.uncover.releaseRow,
+    );
   }
   get busy() {
     return this.queue.length > 0;
   }
-  cancel(id: string) {
+  // Only let the rack proxy take over after the fingers have opened.
+  // A queued draw still lives on the wall, not at its destination.
+  arriving(id: string) {
+    return this.queue.some(
+      (op) =>
+        op.uncover?.has(id) ||
+        (op.target === id &&
+          this.clock <
+            op.start + (op.end - op.start) * (0.93 + op.prefix * 0.07)),
+    );
+  }
+  // A drawn back can become a public discard before the reach finishes.
+  // Retain its anonymous material until the second action begins.
+  handoff(loose: string, revealed: string) {
+    for (const op of this.queue) {
+      if (op.draw && !op.claim && op.target === loose) op.target = revealed;
+    }
+  }
+  private retain(keep: (op: Take) => boolean, now: number) {
+    let cursor = now;
+    this.queue = this.queue.filter((op) => {
+      if (!keep(op)) return false;
+      // If an obsolete step was cancelled, close the hole before the
+      // next step. Never jump a motion that has already started.
+      if (op.start > cursor) {
+        op.end -= op.start - cursor;
+        op.start = cursor;
+      }
+      cursor = Math.max(cursor, op.end);
+      return true;
+    });
+  }
+  cancel(id: string, now = this.clock) {
     this.touched = undefined;
     for (const op of this.queue)
       if (op.beside?.id === id) op.beside = undefined;
-    this.queue = this.queue.filter((x) => x.target !== id);
+    this.retain((op) => op.target !== id, now);
   }
-  reconcile(visible: ReadonlySet<string>) {
-    this.queue = this.queue.filter((op) => visible.has(op.target));
+  reconcile(visible: ReadonlySet<string>, now = this.clock) {
+    for (const op of this.queue)
+      if (op.uncover?.tiles.some(({ id }) => !visible.has(id)))
+        op.uncover = undefined;
+    this.retain((op) => visible.has(op.target), now);
   }
   enqueue(op: Transfer, now: number) {
     // A discard that is immediately claimed is the *same* tile in transit.
     // Preserve its first landing, even if both messages arrived in one frame.
-    if (!op.claim) this.cancel(op.target);
-    if ((this.queue.at(-1)?.end ?? now) - now > 2000) this.clear();
+    const continuation =
+      !op.draw &&
+      this.queue.some(
+        (q) =>
+          q.target === op.target && q.draw && !q.claim && q.side === op.side,
+      );
+    if (!op.claim && !continuation) this.cancel(op.target, now);
     const start = Math.max(now, this.queue.at(-1)?.end ?? now);
     const distance = op.from.distanceTo(op.to);
     // Lifting a nearby tile takes less travel but still requires a
     // full reach and release. A local drop never enters this queue.
     const close = 1 - smooth(distance, 3, 9);
+    const preparation = op.uncover?.duration ?? 0;
     const end =
       start +
+      preparation +
       (op.draw
         ? op.side === 0
-          ? 1530
-          : 1240 + 146 * close
-        : 990 + 48 * close) +
-      Math.min(460, distance * 25);
+          ? op.claim
+            ? 935
+            : 1110
+          : 960 + 84 * close
+        : 755 + 38 * close) +
+      Math.min(222, distance * (op.draw ? 16 : 13));
     const piece = new T.Object3D();
     piece.userData.kind = op.kind;
-    this.queue.push({ ...op, start, end, piece });
-    return end - now;
+    piece.userData.patina = op.startTone ?? 0.5;
+    piece.position.copy(op.from);
+    piece.rotation.set(op.startTilt, op.startYaw, 0, "YXZ");
+    this.queue.push({
+      ...op,
+      start,
+      end,
+      prefix: preparation / (end - start),
+      piece,
+    });
+    // Bound the visual backlog after a burst of packets. Scale both
+    // timestamps about *now*, so even a mid-grasp pose is unchanged.
+    // The same timeline also keeps a discard and its claim continuous.
+    const remaining = end - now;
+    const windowMs = 2180;
+    if (remaining <= windowMs) return remaining;
+    const ratio = windowMs / remaining;
+    for (const step of this.queue) {
+      step.start = now + (step.start - now) * ratio;
+      step.end = now + (step.end - now) * ratio;
+    }
+    return windowMs;
   }
-  advance(now: number) {
+  advance(now: number, proxies?: ReadonlyMap<string, T.Object3D>) {
+    this.clock = now;
     this.touched = undefined;
     this.actor.hide();
     let changed = false;
@@ -133,28 +215,53 @@ export class Movements {
       this.queue.shift();
       changed = true;
     }
-    for (const op of this.queue) this.pose(op, now);
+    const head = this.queue[0];
+    if (head && head.start <= now) {
+      // The player can reorder a different tile or tilt the camera while
+      // drawing. Aim for the same eased proxy the rack will show at handoff.
+      // A remote draw must still visit its anonymous rack before a discard.
+      const rack =
+        head.side === 0 && head.draw && !head.claim
+          ? proxies?.get(head.target)
+          : undefined;
+      if (rack && head.beside) {
+        const edge = head.beside;
+        const other = proxies!.get(edge.id);
+        if (
+          !other ||
+          Math.abs(rack.position.x - other.position.x - 0.94) > 0.058 ||
+          Math.abs(other.position.y - rack.position.y) > 0.06
+        )
+          head.beside = undefined;
+        else {
+          edge.at.copy(other.position);
+          edge.tilt = 2 * Math.atan2(other.quaternion.x, other.quaternion.w);
+        }
+      }
+      this.pose(head, now, rack);
+    }
     return changed;
   }
   submit(factory: TileBatch) {
     for (const op of this.queue) {
       if (this.queue.find((piece) => piece.target === op.target) === op)
         factory.add(op.piece);
+      if (op.uncover)
+        for (const { id, piece } of op.uncover.tiles) {
+          if (!this.queue.some((prior) => prior.target === id))
+            factory.add(piece);
+        }
     }
   }
-  private pose(op: Take, now: number) {
-    const {
-      from,
-      to,
-      startYaw,
-      endYaw,
-      startTilt,
-      endTilt,
-      side,
-      draw,
-      piece,
-    } = op;
-    const t = (now - op.start) / (op.end - op.start);
+  private pose(op: Take, now: number, rack?: T.Object3D) {
+    const { from, startYaw, endYaw, startTilt, side, draw, piece } = op;
+    const to = rack?.position ?? op.to;
+    // The rack has only Y yaw followed by X tilt, no roll.
+    const endTilt = rack
+      ? 2 * Math.atan2(rack.quaternion.x, rack.quaternion.w)
+      : op.endTilt;
+    const time = (now - op.start) / (op.end - op.start);
+    const t = Math.max(0, (time - op.prefix) / (1 - op.prefix));
     const near = side === 0 && draw && !op.claim;
     const { contact, release, u, along, lift, pressure, landing } = progress(
       draw,
@@ -299,7 +406,6 @@ export class Movements {
       0.284 * mirror * reading - 0.119 * lift - 0.059 * bounce,
       "YXZ",
     );
-    if (t < 0) return;
     if (near && op.beside && t > release && t < release + 0.191) {
       // The thumb squares up the tile, then lets go. The next tile
       // rocks a fraction on the felt, with a short lag before it settles.
@@ -583,7 +689,14 @@ export class Movements {
       // From a side rack, bring the fingers over the wood on a
       // short diagonal. The elbow clears the apron behind the wrist.
       const onWayUp = side === 1 && !draw && t < contact;
-      const radius = onWayUp ? 0.61 + 0.36 * wide : 2.78 + 0.94 * wide;
+      // Once the left player has let go, retract inside the elbow.
+      // Overswinging towards the viewer used to sweep the wrist out of
+      // the frame while its shoulder was still visible over the rail.
+      const radius = onWayUp
+        ? 0.61 + 0.36 * wide
+        : side === 1 && !draw
+          ? 2.78 + 0.94 * wide - 1.31 * smooth(extension, 0.33, 0.644)
+          : 2.78 + 0.94 * wide;
       const flare = radius * swingOut * mirror;
       const clearRail =
         0.31 *
@@ -611,6 +724,17 @@ export class Movements {
         tip -= 0.24 * clear;
         palm.x += 0.69 * clear * smooth(extension, 0.274, 0.416);
         palm.z += 0.196 * clear;
+      }
+      if (side === 1 && !draw && t > release) {
+        // Carry the wrist over the end of the rack, then let the elbow
+        // swing back. Retracting directly to the lap sends the wrist
+        // through the edge of the seated view before the hand follows.
+        const fold =
+          smooth(withdraw, 0.236, 0.644) * (1 - smooth(withdraw, 0.79, 1));
+        palm.z -= (5.79 + 0.94 * wide + 0.073 * across) * fold;
+        palm.x += (0.068 + 0.016 * across) * fold;
+        wrist += (0.688 + 0.014 * across) * fold;
+        tip += 0.24 * fold;
       }
       if (draw && !op.claim) {
         // The thumb has to reach down between the live wall and the
@@ -672,6 +796,27 @@ export class Movements {
       roll = T.MathUtils.lerp(roll, mirror * bankRoll, hold);
       if (bank === 1) piece.userData.clearStack = hold;
     }
+    if (op.uncover && t < 0.284) {
+      const a = op.uncover.guide(time / op.prefix, t, side, mirror);
+      const reach = a.sweep;
+      // A smooth transition between grips. Do not drag the incoming
+      // piece back to the row while the exposed pair is being released.
+      const hand = a.palm.lerp(palm, reach);
+      return this.actor.hold(
+        hand,
+        side,
+        T.MathUtils.lerp(a.wrist, shortest(a.wrist, wrist), reach),
+        T.MathUtils.lerp(a.curl, curl, reach),
+        T.MathUtils.lerp(a.tip, tip, reach),
+        T.MathUtils.lerp(a.roll, roll, reach),
+        mirror,
+        a.active,
+        t > 0 ? piece : op.uncover.contact,
+        t > 0 ? pressure : a.pressure,
+        T.MathUtils.lerp(0.23 + 0.54 * a.p, t, reach),
+      );
+    }
+    if (op.uncover) op.uncover.sample(1);
     this.actor.hold(
       palm,
       side,

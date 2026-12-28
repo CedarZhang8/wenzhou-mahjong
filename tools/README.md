@@ -20,15 +20,29 @@ node tools/capture/run.mjs lobby window view discard draw deal
 | `window` | 隐藏表单，检查整段窗边画面 |
 | `view` | 缓慢改变俯仰和水平转角 |
 | `sequence` | 在同一个客户端里连续录制 15 秒。按全桌、俯视、近桌的顺序切换镜头，接续三次出牌和三次摸牌。 |
+| `handling` | 9.25 秒。通过浏览器指针理牌、旋转并打出五万、改变视角，再用两次模拟碰牌检查亮牌、取牌和归位。 |
 | `discard` | 侧面出牌、对面摸牌 |
 | `draw` | 右侧出牌、自己摸牌 |
 | `deal` | 掷骰及发牌 |
 | `claim` | 这次随机发牌中出现吃或碰的机会时，可按需录制 |
 | `still` | 同一张静态牌桌 |
 
-牌桌片段使用对局里的 TableScene，单独显示画布，去掉浏览器按钮、分数和姓名对真假判断的干扰。评审只收到重命名的 MP4。完整界面及事件响应另外用 Playwright 检查。
+牌桌片段使用对局里的 TableScene，单独显示画布。评审只看各自镜头的录像或按时间抽取的帧。完整界面及事件响应另外用 Playwright 检查。
+
+单独录制这两个片段时，默认使用仓库里的公开回放，不需要先开测试局。要换成独立录制的局面可用 `REPLAY` 指定路径。`handling` 依赖公开回放中特定的五万和五条，换局面需要同步调整动作。
+
+```sh
+W=960 H=540 FPS=24 node tools/capture/run.mjs sequence handling
+node tools/capture/gestures.mjs
+```
+
+第二条命令在 1280 × 720 的 Chromium 窗口中注入相同的指针轨迹，跨过四张牌再向桌心拖动，松手后模拟出牌被拒。输出 `artifacts/gestures/metrics.json` 和对应静帧。可用 `CAPTURE_DIR` 换目录。比较版本时用相同浏览器、机器和脚本。脚本记录牌心投影位移、旋转、实例矩阵上传量，并单独测量连续 128 份弃牌位置快照的场景更新耗时。提牌的前五个采样时刻另检查牌左侧与相邻牌的穿插，每次抽查 41 × 25 个点。
+
+在安装了 WebKit 的环境中运行 `npx playwright test --config playwright.tablet.config.ts`，单独检查横屏试手、触屏切换视角和收回。测试使用双倍像素密度和模拟触摸，仍需用真机评估帧率和温度。
 
 可用环境变量 `W`、`H`、`DPR`、`FPS` 控制分辨率和帧率，用 `PITCH`、`YAW`、`ZOOM` 控制取景，`OFFSET` 指定开房影片的起始秒数。设置 `FRAMES=0,12,25` 另存指定帧，`ONLY=1` 只留这些静帧。设置 `SOFTWARE=1` 在隔离的本机测试浏览器中使用软件渲染。
+
+录制时可设置 `DESKTOP=1` 固定为桌面画质。在软件绘图设备上也会启用桌面版的抗锯齿、阴影分辨率和镜头采样，并关闭动态降分辨率，避免把录像的帧间隔当成设备过载。片段的 `metrics.json` 记录实际绘图设备和画质参数。线上玩家仍自动适配设备。
 
 设置 `PROFILE=fit` 录制 `still`，在该镜头目录生成 `fit.json`。它用 WebGL 2 的变换反馈读回人物顶点，采样前 20 秒每秒 12 次、后 100 秒每秒 6 次，加上终点共 841 个姿势。用 `cloth.hits`、`jaw.hits` 查找手指越过衣服或下巴表面超过 0.032 个场景单位的采样点。`cup.hits`、`lapel.hits` 分别检查茶杯与脸、茶杯与外套的间隙。`base` 记录杯底离桌面的高度，`water` 记录茶面最高点与最低点的高度差。坐标系朝向左家，沿身体前向检测间距，非全空间碰撞检测。这条检查路径不会打包进客户端。
 
@@ -37,6 +51,8 @@ node tools/capture/run.mjs lobby window view discard draw deal
 ## 不占座的预览
 
 直接打开 `/?preview=table`，客户端使用与实战相同的三维牌桌回放一段测试对局。按钮可切换取景。回放结束后停止刷新。启用了减少动态效果时，默认直接显示最后的桌面。预览不连接房间服务。带房间码的邀请链接始终优先。
+
+`/?preview=table&practice=1` 直接进入试手。点击「重摆」恢复回放末帧，出牌后可点「收回」保留手动牌序继续操作。该模式只在当前标签页处理一张弃牌及其碰撞，不计算对手响应。
 
 要换这段回放，先用上面的 `record.mts` 生成临时测试局，再运行 `node --import tsx tools/capture/preview.mts`。脚本只截取测试局第 25 至 28 次弃牌之间单个座位能看到的状态，用临时编号替换标识，写入 `client/preview/positions.json`。正式对局的发牌和校验逻辑不会读取这份文件。
 
@@ -56,5 +72,6 @@ node --import tsx tools/capture/check.mts benchmark
 游戏已经包含成品。需要改动资产时再执行下面的命令。
 
 - 手和头像的打包工具有独立的依赖。先执行 `npm ci --prefix tools/models`，再从仓库根目录分别运行 `node tools/models/hand.mjs` 和 `node tools/models/heads.mjs`。默认下载对应的 CC0 模型，也可以用 `MODEL_DIR` 指向包含源文件的目录。文件名使用源站的短名称和 `.glb` 扩展名。输入哈希不符时停止转换。
+- 保留头像贴图、只更新几何时，执行 `MESH_ONLY=1 node tools/models/heads.mjs`。简化网格时在鼻尖、嘴唇和下颌附近提高法线权重，以保留侧脸轮廓。
 - 窗边循环影片需要先用 `npx vite --host 127.0.0.1` 在 5173 端口启动客户端。另开终端运行 `node tools/window/bake.mjs`。默认覆盖 `client/art/window.mp4`，可设置 `OUT` 另存测试版。默认长度 12 秒，24 帧／秒。
 - [美术来源及渲染方法](../docs/research/2026-12-12-light.md)

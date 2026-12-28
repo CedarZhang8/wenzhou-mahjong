@@ -112,7 +112,9 @@ export class HandShutter {
     d.z = 0;
     d.multiplyScalar((active ? 6.75 : 8.25) / dt).clampLength(
       0,
-      active ? 0.064 : 0.036,
+      // A rapid sweep should still resolve three pads around a tile.
+      // Bound the projected exposure, not the speed of the actual hand.
+      active ? 0.026 : 0.036,
     );
     if (d.lengthSq() <= (active ? 3e-6 : 1.06e-5)) return false;
     swipe.set(d.x, d.y, (1 + p.x) * 0.5, (1 + p.y) * 0.5);

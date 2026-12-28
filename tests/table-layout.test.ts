@@ -9,6 +9,7 @@ import {
 } from "../shared/hand-row.js";
 import {
   wallPlacement,
+  localRackOffset,
   concealedRack,
   rackTilt,
   rackOffset,
@@ -177,6 +178,28 @@ test("concealed slot variation clears walls and neighbours and is stable across 
       }
       assert.ok(turns.size >= Math.min(4, row.length));
     }
+  }
+});
+
+test("a naturally spaced local rack stays clear over the entire pitch range", () => {
+  // Project a conservative half-diagonal onto the felt at any tilt.
+  const depth = Math.hypot(0.57, 0.24);
+  const halfWidth = 0.42 + depth * 0.04 + 0.043 / 2;
+  const halfDepth = depth + 0.42 * 0.04 + 0.152 / 2;
+  const rack = tableRow(17).hand;
+  assert.ok(2 * halfWidth < rack[1] - rack[0]);
+  for (let i = 0; i < 128; i++) {
+    const p = wallPlacement(i);
+    const edge =
+      p.z + 0.42 * Math.abs(Math.sin(p.angle)) + 0.57 * Math.cos(p.angle);
+    assert.ok(NEAR_RACK - halfDepth > edge);
+    const pose = localRackOffset("piece" + i);
+    assert.deepEqual(pose, localRackOffset("piece" + i));
+    assert.ok(
+      Math.abs(pose.dx) <= 0.043 / 2 &&
+        Math.abs(pose.dz) <= 0.152 / 2 &&
+        Math.abs(pose.turn) <= 0.04,
+    );
   }
 });
 

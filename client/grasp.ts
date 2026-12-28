@@ -1,5 +1,6 @@
 import * as T from "three";
 import { handData } from "./hand-data";
+import { profileRelief } from "./finger-features";
 import type { Pose } from "../shared/protocol";
 const v = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const gripCenter = v(-0.036, -0.402, -0.342);
@@ -31,6 +32,8 @@ const lateral = [-0.184, 0.215, 0.0, 0.0, -0.061];
 // grip rolls over the edge. A box would catch on the corner mid-turn.
 const core = new T.Vector3(0.36, 0.51, 0.18);
 const lip = 0.06;
+// Sub-pixel clearance for the chord between two quantised skin vertices.
+const skinGap = 0.007;
 function clearance(point: T.Vector3, normal: T.Vector3) {
   const x = Math.abs(point.x) - core.x,
     y = Math.abs(point.y) - core.y,
@@ -76,6 +79,7 @@ export class Fingers {
   private mobile: Uint32Array;
   private padWeight: Float64Array;
   private thenar: Float32Array;
+  private relief: Float32Array;
   private centers = Array.from({ length: 5 }, () => [v(), v()]);
   private pads = Array.from({ length: 5 }, () => v());
   private knuckles = Array.from({ length: 5 }, () => ({
@@ -93,6 +97,7 @@ export class Fingers {
   private load = new Float32Array(5);
   private anchor = Array.from({ length: 5 }, () => v());
   private outward = Array.from({ length: 5 }, () => v());
+  private supportPlane = Array.from({ length: 5 }, () => v());
   private tangent = v();
   private toHand = new T.Matrix4();
   private toPiece = new T.Matrix4();
@@ -125,6 +130,7 @@ export class Fingers {
     const distal: number[] = [],
       mobile: number[] = [];
     this.thenar = new Float32Array(n);
+    this.relief = new Float32Array(n);
     const count = [0, 0, 0, 0, 0];
     const point = v();
     for (let i = 0; i < n; i++) {
@@ -152,6 +158,15 @@ export class Fingers {
       this.finger[i] = digit;
       this.weight[i] = T.MathUtils.smoothstep(y, roots[digit], pads[digit]);
       const w = this.weight[i];
+      // Carry the resting hand's extensor ridges onto the active hand.
+      // The pads are shaped by contact instead. Cache in the coordinate
+      // system of the quantised skin so there are no new per-frame maps.
+      const dorsal = uv[i * 2] / 32767.5 - 1;
+      this.relief[i] =
+        profileRelief(x, y, rest[3 * i + 2] / 32767, dorsal) *
+        T.MathUtils.smoothstep(dorsal, 0.068, 0.674) *
+        (1 - T.MathUtils.smoothstep(w, 0.14, 0.73)) *
+        (32767 / 127);
       if (w > 0) mobile.push(i);
       if (digit < 2 || digit === 4) {
         this.padWeight[i] = w ** 3;
@@ -434,8 +449,20 @@ export class Fingers {
       const cradle = phase(0.472, 0.516, 0.545, 0.635);
       curl[0] += 0.224 * tuck;
       curl[1] += 0.26 * cradle;
-      shape[2] = T.MathUtils.lerp(shape[2], 0.591, tuck);
-      shape[3] = T.MathUtils.lerp(shape[3], 0.754, cradle);
+      shape[2] = T.MathUtils.lerp(shape[2], 0.702, tuck);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.811, cradle);
+      // Bring the free fingers in behind the pinch before the lifted
+      // back turns to the table. Keep their release out of phase.
+      shape[2] = T.MathUtils.lerp(
+        shape[2],
+        0.465,
+        phase(0.378, 0.451, 0.484, 0.55),
+      );
+      shape[3] = T.MathUtils.lerp(
+        shape[3],
+        0.626,
+        phase(0.361, 0.428, 0.493, 0.568),
+      );
       const reachPast = piece?.userData.clearStack
         ? 0.62 * phase(0.145, 0.254, 0.317, 0.451)
         : 0;
@@ -463,8 +490,8 @@ export class Fingers {
       // instead of reaching into the next tile with all four.
       const cradle = phase(0.118, 0.224, 0.411, 0.573);
       const loose = phase(0.151, 0.266, 0.347, 0.46);
-      shape[2] = T.MathUtils.lerp(shape[2], 0.417, loose);
-      shape[3] = T.MathUtils.lerp(shape[3], 0.531, cradle);
+      shape[2] = T.MathUtils.lerp(shape[2], 0.243, loose);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.635, cradle);
       curl[1] -= 0.183 * loose;
     }
     if (inspect) {
@@ -478,6 +505,21 @@ export class Fingers {
       shape[2] = T.MathUtils.lerp(shape[2], 0.472, load);
       curl[1] += 0.345 * tuck - 0.167 * release;
       curl[4] += 0.213 * load - 0.117 * release;
+      shape[2] = T.MathUtils.lerp(
+        shape[2],
+        -0.091,
+        phase(0.374, 0.426, 0.446, 0.492),
+      );
+      shape[3] = T.MathUtils.lerp(
+        shape[3],
+        0.744,
+        phase(0.395, 0.463, 0.511, 0.579),
+      );
+    } else if (piece?.userData.sideDraw) {
+      const trail = phase(0.644, 0.721, 0.797, 0.884);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.235, trail);
+      curl[3] += 0.33 * trail;
+      curl[2] += 0.204 * phase(0.701, 0.797, 0.831, 0.918);
     }
     shape[0] *= relaxed;
     shape[1] *= relaxed;
@@ -782,8 +824,9 @@ export class Fingers {
         a[l] = x + (flexPosition[l] - x) * bend;
         b[l] = T.MathUtils.clamp(n + (flexNormal[l] - n) * bend, -127, 127);
       }
-      if (this.thenar[j] > 0.001) {
-        const tissue = oppose * this.thenar[j];
+      if (this.thenar[j] > 0.001 || this.relief[j]) {
+        const tissue =
+          oppose * this.thenar[j] + this.relief[j] * (0.58 + 0.47 * k);
         a[i] += b[i] * tissue;
         a[i + 1] += b[i + 1] * tissue;
         a[i + 2] += b[i + 2] * tissue;
@@ -929,6 +972,22 @@ export class Fingers {
       // the actual depth reached by this pad after the travel limit.
       this.load[d] =
         Math.min(compression, Math.max(0, shift - gap[d])) * support;
+      if (this.load[d]) {
+        const a = this.anchor[d],
+          plane = this.supportPlane[d];
+        // Blend face directions at the corner. Choosing just the
+        // closest axis flips the pad as it slides past the bevel.
+        const blend = 1 - T.MathUtils.smoothstep(gap[d], -0.08, -0.003);
+        plane
+          .set(
+            Math.sign(a.x) * Math.exp((Math.abs(a.x) - core.x) * 22),
+            Math.sign(a.y) * Math.exp((Math.abs(a.y) - core.y) * 22),
+            Math.sign(a.z) * Math.exp((Math.abs(a.z) - core.z) * 22),
+          )
+          .normalize()
+          .lerp(this.outward[d], 1 - blend)
+          .normalize();
+      }
       this.push[d].multiplyScalar(
         -shift * support * T.MathUtils.smoothstep(support, 0.55, 0.97),
       );
@@ -957,14 +1016,39 @@ export class Fingers {
         }
       }
       if (push.lengthSq() > 0) point.addScaledVector(push, this.weight[j]);
+      // A fingertip is a connected patch. Projecting its vertices
+      // independently onto two sides of a bevel leaves the triangle
+      // between them cutting through the corner. Share one tangent
+      // plane near the centre of pressure, relaxing at the pad rim.
+      if (this.load[d] > 0 && this.weight[j] > 0.58) {
+        const delta = this.tangent.subVectors(point, this.anchor[d]);
+        const radius2 = delta.lengthSq();
+        if (radius2 < 0.091) {
+          const normal = this.supportPlane[d];
+          const depth =
+            lip +
+            skinGap +
+            Math.abs(normal.x) * core.x +
+            Math.abs(normal.y) * core.y +
+            Math.abs(normal.z) * core.z -
+            point.dot(normal);
+          if (depth > 0) {
+            const rim = 1 - T.MathUtils.smoothstep(radius2, 0.033, 0.091);
+            point.addScaledVector(
+              normal,
+              Math.min(0.163, depth) * rim * strength,
+            );
+          }
+        }
+      }
       if (
         Math.abs(point.x) < 0.43 &&
         Math.abs(point.y) < 0.58 &&
         Math.abs(point.z) < 0.25
       ) {
         const dist = clearance(point, n);
-        if (dist < 0.0004) {
-          point.addScaledVector(n, 0.0004 - dist);
+        if (dist < skinGap) {
+          point.addScaledVector(n, skinGap - dist);
           // A pad in contact takes on the plane's opposing normal.
           n.transformDirection(this.toHand);
           const k = T.MathUtils.smoothstep(-dist, -0.009, 0.046) * 0.74;

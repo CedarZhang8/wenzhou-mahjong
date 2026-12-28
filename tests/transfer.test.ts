@@ -40,6 +40,19 @@ test("changing the lens never drags a stationary sleeve across the cup", () => {
   }
 });
 
+test("even a rapid reach keeps the shutter streak narrower than a near tile", () => {
+  const camera = new PerspectiveCamera(),
+    path = new HandShutter(),
+    swipe = new Vector4();
+  frameTable(camera, 1280, 720, 33, 98, 0);
+  for (const dt of [8.33, 16.67, 41.67, 76]) {
+    path.track(camera, 1, new Vector3(-8, 3, 1), dt, swipe);
+    assert.equal(path.track(camera, 1, new Vector3(4, 2, 3), dt, swipe), true);
+    const pixels = Math.hypot(swipe.x * 1280, swipe.y * 720);
+    assert.ok(pixels <= 34 && pixels > 0);
+  }
+});
+
 test("the lens keeps the near and far racks visible at the extremes of the controls", () => {
   const cam = new PerspectiveCamera();
   const p = new Vector3();
@@ -209,6 +222,49 @@ test("a seated draw nudges one adjacent tile without changing its hit box or slo
   assert.equal(queue.rackPose("next", source), source);
 });
 
+test("a draw tracks the eased insertion slot and live rack angle until handoff", () => {
+  const { queue, visible, move } = actor();
+  const proxy = new Object3D(),
+    edge = new Object3D();
+  const proxies = new Map([
+    ["piece", proxy],
+    ["edge", edge],
+  ]);
+  const target = new Vector3(7.52, 0.57, NEAR_RACK);
+  edge.position.copy(target);
+  edge.position.x -= 0.94;
+  const duration = queue.enqueue(
+    {
+      ...move,
+      side: 0,
+      draw: true,
+      from: new Vector3(-5, 0.7, 4),
+      to: target,
+      endYaw: 0.024,
+      endTilt: 0,
+      beside: { id: "edge", at: edge.position.clone(), tilt: 0, yaw: 0 },
+    },
+    0,
+  );
+  for (let frame = 0; frame < 100; frame++) {
+    const change = Math.min(1, Math.max(0, (frame - 52) / 24));
+    const tilt = -0.88 * change;
+    proxy.position.set(
+      target.x - 0.94 * change,
+      0.058 + 0.512 * Math.cos(tilt) - 0.182 * Math.sin(tilt),
+      NEAR_RACK,
+    );
+    proxy.rotation.set(tilt, 0.024, 0, "YXZ");
+    queue.advance((duration * frame) / 100, proxies);
+    if (frame < 92) continue;
+    const [tile] = visible();
+    assert.ok(tile.position.distanceTo(proxy.position) < 1e-7);
+    assert.ok(tile.quaternion.angleTo(proxy.quaternion) < 1e-6);
+    assert.equal(queue.rackPose("edge", edge), edge);
+  }
+  assert.equal(target.x, 7.52);
+});
+
 test("the far draw squares up before the final nudge and ends at the exact target", () => {
   const { queue, visible, move } = actor();
   const target = new Vector3(7.52, 0.57, -8.62);
@@ -271,6 +327,77 @@ test("one physical piece throughout a fast discard → pung, even in a delayed s
   }
   assert.ok(queue.advance(finish + 1));
   assert.equal(visible().length, 0);
+});
+
+test("bursts shorten the remaining reach without dropping a tile or jumping mid-grasp", () => {
+  const { queue, visible, move } = actor();
+  const first = queue.enqueue(move, 0);
+  const now = first * 0.49;
+  queue.advance(now);
+  const held = visible()[0];
+  const before = held.position.clone();
+  const rotation = held.quaternion.clone();
+  let remaining = 0;
+  for (let i = 0; i < 4; i++)
+    remaining = queue.enqueue(
+      { ...move, draw: i % 2 === 0, target: "r" + i },
+      now,
+    );
+  assert.ok(remaining <= 2200);
+  queue.advance(now);
+  assert.equal(visible().length, 5);
+  assert.ok(held.position.distanceTo(before) < 1e-9);
+  assert.ok(held.quaternion.angleTo(rotation) < 1e-6);
+  for (const waiting of visible().slice(1))
+    assert.deepEqual(waiting.position, move.from);
+  const counts = new Set<number>();
+  for (let t = now; t < now + remaining + 10; t += 8) {
+    queue.advance(t);
+    counts.add(visible().length);
+  }
+  assert.deepEqual([...counts], [5, 4, 3, 2, 1, 0]);
+});
+
+test("an instant discard keeps one anonymous back until the reveal", () => {
+  const { queue, visible, move } = actor();
+  const time = queue.enqueue(
+    {
+      ...move,
+      draw: true,
+      target: "loose",
+      from: new Vector3(0, 0.72, -7),
+      to: move.from,
+      endTilt: 0,
+      endYaw: move.startYaw,
+    },
+    0,
+  );
+  queue.advance(time / 2);
+  const back = visible()[0];
+  queue.handoff("loose", move.target);
+  queue.reconcile(new Set([move.target]), time / 2);
+  queue.enqueue({ ...move, kind: "m3" }, time / 2);
+  queue.advance(time * 0.7);
+  assert.deepEqual(visible(), [back]);
+  assert.equal(back.userData.kind, undefined);
+  queue.advance(time + 5);
+  assert.equal(visible().length, 1);
+  assert.equal(visible()[0].userData.kind, "m3");
+  assert.ok(visible()[0].position.distanceTo(move.from) < 0.001);
+});
+
+test("cancelled work does not leave a delay before a queued draw", () => {
+  const { queue, visible, move } = actor();
+  queue.enqueue(move, 0);
+  queue.enqueue({ ...move, draw: true, target: "next" }, 20);
+  assert.equal(queue.arriving("next"), true);
+  queue.cancel(move.target, 60);
+  queue.advance(620);
+  assert.ok(visible()[0].position.distanceTo(move.from) > 0.2);
+  queue.advance(1110);
+  assert.equal(queue.arriving("next"), false);
+  queue.advance(1300);
+  assert.equal(queue.busy, false);
 });
 
 test("the authoritative layout supersedes a stale queued motion", () => {
@@ -375,6 +502,8 @@ test("a folded arm stays by the chest while the wrist leaves the lap", () => {
 });
 
 test("a wrist moves outside the upper arm during pickup and the return to the lap", () => {
+  const camera = new PerspectiveCamera();
+  frameTable(camera, 960, 540, 25, 75, -7);
   const v = (x = 0, y = 0, z = 0) => new Vector3(x, y, z);
   const up = v(0, 1),
     hand = new Object3D(),
@@ -452,6 +581,17 @@ test("a wrist moves outside the upper arm during pickup and the return to the la
       );
       // Three vectors per cross section. Sample from the shoulder seam
       // through the biceps, then compare the cuff axis near the hand.
+      if (side === 1 && !draw && t >= 0.77) {
+        const projected = wrist.clone().project(camera);
+        assert.ok(
+          projected.x > -0.87,
+          "wrist left the seated view before the fingers at " + t,
+        );
+        const bend = point(pose.sleeve[30])
+          .sub(point(pose.sleeve[39]))
+          .angleTo(through);
+        assert.ok(bend < 1.1, "left wrist bent back on itself at " + t);
+      }
       for (let j = 9; j <= 21; j += 3) {
         assert.ok(
           point(pose.sleeve[j]).distanceTo(wrist) > 1.87,
@@ -547,6 +687,48 @@ test("the cuff follows a wrist turn with inertia and resets at seat and clock ch
       assert.ok(Math.abs(frame[k] - c[i][k]) < 0.05);
       assert.ok(Math.abs(b[i][k] - c[i][k]) < 0.02);
     }
+});
+
+test("the player's cuff turns with the fabric but its inner lip and lighting seam stay closed", () => {
+  const sleeve = new Sleeve();
+  const params = [
+    new Vector3(1.3, 1.6, 4.1),
+    new Vector3(0.14, 0.1, 0.97).normalize(),
+    new Vector3(4.9, 3.3, 17.2),
+    new Vector3(0.7, -0.65, 0.7),
+    1,
+    0,
+  ] as const;
+  sleeve.fit(...params);
+  const front = sleeve.geometry.attributes.position.array.slice();
+  sleeve.fit(
+    ...params,
+    undefined,
+    false,
+    new Vector4(0.108, -0.37, 0.72, 0.09),
+  );
+  const { normal, position, uv } = sleeve.geometry.attributes;
+  const stride = 33;
+  let motion = 0;
+  for (let k = 0; k < position.count; k++) {
+    const n = new Vector3().fromBufferAttribute(normal, k);
+    assert.ok(Math.abs(n.lengthSq() - 1) < 1e-5);
+    if (!(k % stride)) {
+      assert.equal(uv.getX(k), 0);
+      assert.equal(uv.getX(k + stride - 1), 1);
+      assert.deepEqual(
+        n,
+        new Vector3().fromBufferAttribute(normal, k + stride - 1),
+      );
+    }
+    const before = new Vector3().fromArray(front, k * 3);
+    const d = before.distanceTo(new Vector3().fromBufferAttribute(position, k));
+    if (k < stride || k > stride * 32) assert.ok(d < 1e-6);
+    motion = Math.max(motion, d);
+  }
+  assert.ok(motion > 0.2 && motion < 0.85);
+  sleeve.geometry.dispose();
+  sleeve.shadow.dispose();
 });
 
 test("sleeve shadows reuse the visible positions without displacing a joint", () => {

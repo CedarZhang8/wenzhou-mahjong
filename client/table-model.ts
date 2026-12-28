@@ -16,6 +16,8 @@ const fragmentShader =
   lighting +
   `
 uniform vec2 area;
+uniform vec3 fingers[10];
+uniform bool grasping;
 uniform sampler2D cloth,wood;
 varying vec3 w,nor;
 varying float b;
@@ -28,15 +30,37 @@ void main(){
     vec2 uv=vec2(w.x,-w.z)/18.82+.5;
     vec3 yarn=texture2D(cloth,uv).rgb;
     // Irregular fibres, compressed at the rail and burnished near the centre.
-    float edge=smoothstep(8.82,9.39,side);
+    float edge=smoothstep(8.89,9.39,side);
     float wear=1.-smoothstep(1.,8.,length(w.xz));
     float gloss=mix(.1,.4,wear);
-    vec3 pigment=yarn*vec3(1.63,1.08,1.84)+vec3(.011,.016,.014);
-    pigment*=1.-.56*edge;
-    float rim=pow(1.-dot(eye,n),3.);
+    // The pile is brushed into broad, uneven tracks. Recover its local
+    // slope from the photographic weave, in table space. Clamp the tail
+    // of the distribution so the nap does not glitter in a grazing view.
+    float pileHeight=yarn.g+.37*yarn.r;
+    vec3 dx=dFdx(w),dy=dFdy(w);
+    vec3 a=cross(dy,n),c=cross(n,dx);
+    float det=dot(dx,a);
+    vec3 gradient=(dFdx(pileHeight)*a+dFdy(pileHeight)*c)
+                    *sign(det)/max(.00001,abs(det));
+    float track=sin(w.z*1.51+.73*sin(w.x*.96)+.63*cos(w.z*2.7));
+    float nap=clamp(.43*track+4.*(yarn.g-.098),-.9,.9);
+    n=normalize(n-clamp(.091*gradient,vec3(-.088),vec3(.088))+
+      vec3(.026,.0,-.034)*nap);
+    vec3 pigment=yarn*vec3(1.56,1.14,1.93)+vec3(.009,.015,.013);
+    pigment*=1.-.58*edge+.045*nap;
+    float rim=pow(max(.0,1.-dot(eye,n)),3.);
     float pile=pow(max(.0,dot(reflect(-eye,n),incoming(w))),5.);
     color=illumination(w,n,ao,shadow)*pigment;
-    color+=vec3(.033,.055,.046)*(rim+pile*gloss)*ao*shadow;
+    color+=vec3(.031,.068,.061)*(rim+pile*gloss)*ao*shadow;
+    // Worn binding pressed under the wooden bead. Use distance from
+    // the rounded corner so the piping continues around the mitre.
+    vec2 bevelDist=abs(w.xz)-8.9;
+    float inset=.48-length(max(bevelDist,vec2(.0)));
+    float softness=max(.004,.64*fwidth(inset));
+    float bind=1.-smoothstep(.028-softness,.069+softness,inset);
+    float hem=1.-smoothstep(.0,.012+softness,abs(inset-.073));
+    color*=1.-.35*bind-.31*hem;
+    color+=vec3(.019,.032,.028)*ao*shadow*bind;
     // Short, cloth-coloured contact shadow below the rounded toe. The
     // green channel contains only the silhouettes touching the cloth.
     float coverage=textureLod(overhead,w.xz/24.+.5,level+1.49).g;
@@ -46,12 +70,27 @@ void main(){
     // remains on the felt when a palm moves over an existing tile.
     vec2 air=textureLod(overhead,w.xz/24.+.5,level+4.44).ba;
     float height=air.x*8./max(air.y,.001);
-    color*=1.-air.y*(.36-.227*smoothstep(.7,3.7,height));
+    color*=1.-air.y*(.421-.293*smoothstep(.86,3.7,height));
+    // A broad sky shadow alone misses the last millimetres where a
+    // finger rests against the baize. Only sample the small patch
+    // beneath the active hand, using its existing animated pad centres.
+    if(grasping && distance(fingers[1],w)<3.75){
+      float cover=0.;
+      for(int i=0;i<5;i++){
+        vec3 d=fingers[2*i+1]-w;
+        float radius=i==4?.21:(i==3?.127:.16);
+        float gap=max(.0,d.y-radius);
+        float span=radius+.087+.31*gap;
+        cover+=.487*(1.-smoothstep(.0,.817,gap))/(1.+dot(d.xz,d.xz)/(span*span));
+      }
+      color*=1.-min(.60,cover);
+    }
     if(area.x>0.){
       vec2 d=abs(w.xz)-area;
       float distance=max(d.x,d.y);
-      color*=1.+.14*(1.-smoothstep(-.2,.23,distance));
-      color+=vec3(.13,.12,.066)*(1.-smoothstep(.01,.036,abs(distance)))*ao;
+      float line=max(.009,.7*fwidth(distance));
+      color*=1.+.103*(1.-smoothstep(-.43,.18,distance));
+      color+=vec3(.081,.087,.043)*(1.-smoothstep(.0,.013+line,abs(distance)))*ao;
     }
   }else if(b>20.){
     vec2 st=w.xz+.17*w.zx;
@@ -68,15 +107,19 @@ void main(){
     bool zSide=abs(w.z)>abs(w.x);
     vec2 aligned=zSide?w.zx:w.xz;
     vec2 grainUV=vec2(aligned.y/20.+.5,.11+b*.012+step(.0,aligned.x)*.25+(zSide?.36:.0));
-    vec3 grain=texture2D(wood,grainUV).rgb;
+    vec3 grain=texture2D(wood,grainUV,-.22).rgb;
     float scratch=smoothstep(.14,.38,grain.r);
     float join=1.-smoothstep(.005,.025,abs(abs(w.x)-abs(w.z)));
     float gap=1.-smoothstep(.12,2.8,b);
     float bevel=smoothstep(4.2,7.3,b)*(1.-smoothstep(7.3,9.2,b));
     vec3 body=grain*(.74+.26*bevel)+vec3(.007,.004,.004);
     body*=1.-.76*gap-.51*join;
-    vec3 spec=lacquer(w,n,eye,.34+.09*scratch+.06*join,ao,shadow);
-    color=body*illumination(w,n,ao,shadow)+spec*(.61-.40*gap);
+    float varnish=smoothstep(.04,.26,grain.r)*(.66+.34*grain.g);
+    vec3 fibre=zSide ? vec3(1.,0.,0.) : vec3(0.,0.,1.);
+    float breakUp=sin(aligned.y*14.6+grain.r*6.5);
+    n=normalize(n+fibre*((varnish-.43)*.047+.009*breakUp));
+    vec3 spec=lacquer(w,n,eye,.28+.093*scratch+.08*join+.054*varnish,ao,shadow);
+    color=body*illumination(w,n,ao,shadow)+spec*(.73-.40*gap);
     if(b>9.5)color*=.73;
   }
   gl_FragColor=photograph(color,w);
@@ -91,6 +134,10 @@ export function makeTable(loaded: () => void, light: Daylight) {
     indices: number[] = [];
   // Half width, height, normal angle from +y towards the outside edge.
   const profile = [
+    [9.006, 0.0, 0],
+    [9.025, 0.0025, -9],
+    [9.047, 0.006, 0],
+    [9.061, 0.002, 11],
     [9.12, 0.0, 0],
     [9.14, -0.015, -34],
     [9.16, 0.05, -85],
@@ -120,7 +167,7 @@ export function makeTable(loaded: () => void, light: Daylight) {
         (k < 2 ? 8.9 : -8.9) + r * s,
       );
       normals.push(c * Math.sin(tilt), Math.cos(tilt), s * Math.sin(tilt));
-      bands.push(j);
+      bands.push(Math.max(0, j - 4));
       if (j > 0) {
         const a = j * N + i,
           b = j * N + ((i + 1) % N);

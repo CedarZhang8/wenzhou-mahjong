@@ -9,12 +9,59 @@ import { test } from "node:test";
 import { Vector3, Vector4 } from "three";
 import { Posture } from "../client/posture.js";
 import { HairMotion } from "../client/hair.js";
-import { tray } from "../client/teacup.js";
+import { tray, teacup } from "../client/teacup.js";
 import { Drape } from "../client/drape.js";
 import { collarLeaf } from "../client/garment.js";
 
 const still = new Vector4(-1, 0, 0, 0);
 const finite = (p: Vector4 | Vector3) => p.toArray().every(Number.isFinite);
+
+test("tea and the recessed cup rest face the skylight, with the foot facing down", () => {
+  const points: Vector3[] = [],
+    parts: number[] = [],
+    indices: number[] = [];
+  teacup(0, indices, (p, part) => {
+    points.push(p.clone());
+    parts.push(part);
+  });
+  const seen = new Set<number>();
+  for (let i = 0; i < indices.length; i += 3) {
+    const index = indices[i],
+      part = parts[index];
+    const a = points[index],
+      b = points[indices[i + 1]],
+      c = points[indices[i + 2]];
+    const h = part === 10 ? -1.545 : 0;
+    if ([a, b, c].some((p) => p.y !== h)) continue;
+    const normal = b.clone().sub(a).cross(c.clone().sub(a));
+    assert.ok(part === 10 ? normal.y < 0 : normal.y > 0);
+    seen.add(part);
+  }
+  assert.deepEqual(seen, new Set([10, 11, 12]));
+});
+
+test("the three seats notice a manual discard at different times without idle blinking", () => {
+  const pose = new Posture();
+  const point = new Vector3(3.7, 0.24, -2.65);
+  const starts = [Infinity, Infinity, Infinity];
+  const strength = [0, 0, 0];
+  for (let i = 0; i < 100; i++) {
+    const t = i / 60;
+    pose.update(1 + t, still, undefined, { point, age: t }, 0.92 - t);
+    pose.sight.forEach((g, j) => {
+      assert.ok(finite(g));
+      if (g.z > 0.019) starts[j] = Math.min(starts[j], t);
+      strength[j] = Math.max(strength[j], g.z);
+      if (t > 0.92) assert.equal(pose.expression[j].x, 0);
+    });
+    if (i === 20) assert.ok(pose.sight[1].x > 0 && pose.sight[2].x < 0);
+  }
+  assert.ok(starts[1] < starts[0] && starts[0] < starts[2] && starts[1] > 0.08);
+  assert.ok(strength.every((x) => x > 0.29 && x < 0.57));
+  assert.ok(pose.sight.every((g) => g.lengthSq() === 0));
+  pose.update(0.56, still, undefined, undefined, 0);
+  assert.equal(pose.expression[0].x, 0);
+});
 
 test("the player follows the visible wall cut and settles without a clock jump", () => {
   for (const side of [1, 2, 3]) {

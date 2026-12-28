@@ -917,6 +917,31 @@ input:focus {
   }
 }
 
+.view-panel > .table-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px;
+  border-radius: 9px;
+  background: #021914;
+  margin: 0 0 12px;
+}
+.table-presets button {
+  min-height: 38px;
+  color: #eadfc5;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 14px;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+.table-presets button[aria-pressed="true"] {
+  color: #f7d797;
+  border-color: #e5c48a65;
+  background: #1d4439;
+}
 .view-panel .energy-option {
   display: flex;
   width: 100%;

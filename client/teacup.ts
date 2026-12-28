@@ -318,7 +318,11 @@ export function teacup(first: number, tri: number[], vertex: Vertex) {
         if (i) {
           const a = first + (i - 1) * count + j,
             b = first + (i - 1) * count + ((j + 1) % count);
-          tri.push(a, a + count, b, b, a + count, b + count);
+          // The rest is turned from the centre of its TOP face down
+          // to its underside. The ceramic starts under the foot ring,
+          // and the tea starts on the rim. Keep normals facing the air.
+          if (part === 12) tri.push(a, b, a + count, b, b + count, a + count);
+          else tri.push(a, a + count, b, b, a + count, b + count);
         }
       }
     }

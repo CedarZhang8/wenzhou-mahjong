@@ -54,7 +54,10 @@ export default function TableView({
     );
   }, [snapshot, reveal, replay]);
   useEffect(() => scene.current?.setSelection(selected), [selected]);
-  useEffect(() => scene.current?.setView(pitch, zoom, yaw), [pitch, zoom, yaw]);
+  useEffect(
+    () => scene.current?.setView(pitch, zoom, yaw, true),
+    [pitch, zoom, yaw],
+  );
   return (
     <div className="table-canvas" ref={ref}>
       {error && (

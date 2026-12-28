@@ -11,6 +11,8 @@ const x = new Vector3(1, 0, 0),
   z = new Vector3(0, 0, 1);
 const gesture = (t: number, a: number, b: number, c: number, d: number) =>
   MathUtils.smoothstep(t, a, b) * (1 - MathUtils.smoothstep(t, c, d));
+export type Landing = { point: Vector3; age: number };
+const reactionTime = [0.135, 0.088, 0.181];
 
 // One pose per seat, shared by the torso shader, the reaching sleeve
 // and its shoulder socket. All angles are in the seated player's frame.
@@ -44,7 +46,12 @@ export class Posture {
   private lastLook = -1;
   private lookingAhead = false;
   private observedDraw = -Infinity;
-  private followPiece(tick: number, lean: Vector4, tile?: Vector3) {
+  private followPiece(
+    tick: number,
+    lean: Vector4,
+    tile?: Vector3,
+    landing?: Landing,
+  ) {
     const dt = tick - this.lastLook;
     if (dt === 0) return;
     this.lastLook = tick;
@@ -61,11 +68,17 @@ export class Posture {
     for (let i = 0; i < 3; i++) {
       const sight = this.sight[i];
       if (dt < 0 || dt > 0.275) sight.set(0, 0, 0, 0);
-      const idle = !tile || lean.z < 0.035;
-      const active = lean.x === i + 1;
+      // React to a confirmed local discard, never to a private gesture.
+      // A new reach takes priority. Different onsets keep the players
+      // from moving on a common metronome.
+      const following = tile && lean.z >= 0.035;
+      const visiblePiece = following ? tile : landing?.point;
+      const age = (landing?.age ?? -1) - reactionTime[i];
+      const interest = gesture(age, 0, 0.087, 0.273 + i * 0.024, 0.536);
+      const active = !!following && lean.x === i + 1;
       const d = MathUtils.clamp(dt, 0, 0.067);
       const fade = 1 - Math.exp(-d * (active ? 16 : 8 + i * 0.97));
-      if (idle) {
+      if (!visiblePiece || (!following && interest <= 0)) {
         sight.z *= Math.exp(-d * 9.5);
         sight.w *= Math.exp(-d * 14);
         if (sight.z < 0.003) sight.set(0, 0, 0, 0);
@@ -73,13 +86,16 @@ export class Posture {
       }
       // The local +z axis at each seat faces the centre of the table.
       const s = i - 1;
-      const across = s === 0 ? tile.x : s * tile.z;
-      const depth = s === 0 ? 15.92 + tile.z : 14.93 - s * tile.x;
+      const across = s === 0 ? visiblePiece.x : s * visiblePiece.z;
+      const depth =
+        s === 0 ? 15.92 + visiblePiece.z : 14.93 - s * visiblePiece.x;
       const near = Math.max(0.42, depth - (active ? 2.31 : 1.28));
-      const y = (s > 0 ? 8.41 : 9.57) - tile.y;
+      const y = (s > 0 ? 8.41 : 9.57) - visiblePiece.y;
       const yaw = Math.atan2(across, near);
       const pitch = Math.atan2(y, Math.hypot(across, near));
-      const look = MathUtils.smoothstep(lean.z, 0.17, 0.92);
+      const look = following
+        ? MathUtils.smoothstep(lean.z, 0.17, 0.92)
+        : interest;
       // Follow from a distance. A player reads their own discard more
       // directly than the people on either side of them.
       const ease = (active ? 0.87 : 0.427 + 0.047 * i) * look;
@@ -100,8 +116,17 @@ export class Posture {
       );
     }
   }
-  update(tick: number, lean: Vector4, tile?: Vector3) {
-    this.followPiece(tick, lean, tile);
+  update(
+    tick: number,
+    lean: Vector4,
+    tile?: Vector3,
+    landing?: Landing,
+    remaining = Infinity,
+  ) {
+    this.followPiece(tick, lean, tile, landing);
+    // Don't park an eyelid half closed when the event-driven renderer
+    // goes to sleep. This does not request extra frames while idle.
+    const blinking = MathUtils.smoothstep(remaining, 0, 0.159);
     const clock = tick % 19.8;
     for (let i = 0; i < 3; i++) {
       const s = i - 1;
@@ -125,7 +150,7 @@ export class Posture {
         0.63 * gesture(blinkTime, 4.8, 5.19, 5.46, 5.82);
       const sight = this.sight[i];
       this.expression[i].set(
-        lids,
+        lids * blinking,
         MathUtils.lerp(glance, sight.w, sight.z),
         chin,
         lifting,
@@ -165,7 +190,7 @@ export class Posture {
       const hair = gesture(phase, 11.23, 11.62, 12.26, 12.68) - glanceUp;
       this.attention[i]
         .set(eyes, glanceUp, smile, hair)
-        .multiplyScalar(1 - lifting);
+        .multiplyScalar((1 - lifting) * (1 - sight.z * 0.64));
       const t = (tick * (1 + s * 0.142) + 4 * (s + 1)) % 13.2;
       const breath =
         Math.sin(tick * (1.377 + s * 0.179) + s * 3.345 - 0.536) +

@@ -12,6 +12,18 @@ export function grain(id: string) {
   return ((code ^ (code >>> 16)) >>> 0) / 4294967296;
 }
 
+// The carry, reach and rest poses share a physical slot. Keep the surface
+// tone, small misalignments and grip angle attached to the same piece.
+export function localRackOffset(id: string) {
+  const patina = grain(id);
+  return {
+    patina,
+    dx: (patina - 0.5) * 0.043,
+    dz: (grain(id + "-z") - 0.5) * 0.152,
+    turn: (grain(id + "-yaw") - 0.5) * 0.08,
+  };
+}
+
 // Place a row as if pressed together by hand. First account for the
 // physical width projected by each turn. Distribute the remaining space
 // among the seams, leaving the four corners of the table clear.

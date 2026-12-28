@@ -393,7 +393,15 @@ for (const capacity of [3, 4] as const)
       await expect(
         pages[0].getByRole("switch", { name: "省电模式" }),
       ).toBeChecked();
+      const cameras = pages[0].getByRole("group", { name: "快捷视角" });
+      await cameras.getByRole("button", { name: "俯视" }).click();
+      await expect(pages[0].getByLabel("俯仰角")).toHaveValue("68");
+      await cameras.getByRole("button", { name: "全桌" }).click();
+      await expect(pages[0].getByLabel("牌桌缩放")).toHaveValue("75");
       await pages[0].getByRole("button", { name: "恢复默认" }).click();
+      await expect(
+        cameras.getByRole("button", { name: "近桌" }),
+      ).toHaveAttribute("aria-pressed", "true");
       await expect(pages[0].getByLabel("水平转角")).toHaveValue("0");
       expect(errors).toEqual([]);
     } finally {
@@ -842,9 +850,7 @@ test("development shadows keep the planted tile and elevated hand in either draw
   expect(p.empty).toEqual([0, 0, 0, 0]);
 });
 
-test("development scene: a dropped tile stays put through delayed acknowledgement and rolls back on rejection", async ({
-  page,
-}) => {
+async function interactiveScene(page: Page) {
   await page.goto("/");
   await page.evaluate(async () => {
     const modulePath = "/client/TableScene.ts";
@@ -880,6 +886,96 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   });
   const box = (await page.locator("canvas").last().boundingBox())!;
   await page.waitForFunction(() => !(window as any).testScene.frame);
+  return box;
+}
+
+test("development scene: long drags sharpen at rest and GPU loss releases fingers without playing a tile", async ({
+  page,
+}) => {
+  const box = await interactiveScene(page);
+  const from = project(box, 0, 8),
+    to = project(box, 1.4, -0.6, 0.48);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 3 });
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  // Drive the desktop fallback at a known scale, even on the CI software GPU.
+  await page.evaluate(() => {
+    const w = window as any,
+      o = w.testScene.optics;
+    const software = o.software,
+      economy = o.output.material.uniforms.economy,
+      previous = economy.value,
+      step = o.motionScale.step;
+    w.exposures = [];
+    o.software = economy.value = false;
+    o.motionScale.step = (_: number, moving: boolean) => {
+      w.exposures.push(moving);
+      return moving ? 0.8 : 1;
+    };
+    w.resetScale = () => {
+      o.software = software;
+      economy.value = previous;
+      o.motionScale.step = step;
+    };
+  });
+  await page.mouse.move(to.x + 22, to.y);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  const before = await page.evaluate(() => {
+    const w = window as any,
+      s = w.testScene;
+    w.resetScale();
+    return [
+      w.exposures,
+      s.held.size,
+      s.optics.buffer.viewport.z === s.renderer.domElement.width,
+    ];
+  });
+  expect(before).toEqual([[true, false], 1, true]);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.contextControl = w.testScene.renderer
+      .getContext()
+      .getExtension("WEBGL_lose_context");
+    w.contextControl.loseContext();
+  });
+  await page.waitForFunction(() => (window as any).testScene.contextLost);
+  await page.mouse.up();
+  expect(
+    await page.evaluate(() => {
+      const w = window as any,
+        s = w.testScene;
+      // The socket still delivers room changes while the GPU is unavailable.
+      s.update({ ...w.testState, hand: [{ ...w.testState.hand[0], x: -1.5 }] });
+      return [s.held.size, s.drags.size, s.frame, !!w.testCommand];
+    }),
+  ).toEqual([0, 0, 0, false]);
+  await page.evaluate(() => (window as any).contextControl.restoreContext());
+  await page.waitForFunction(() => {
+    const s = (window as any).testScene;
+    return !s.contextLost && !s.frame && s.renderer.info.render.calls > 0;
+  });
+  expect(
+    await page.evaluate(
+      () => (window as any).testScene.meshes.get("tile").position.x,
+    ),
+  ).toBeCloseTo(-1.5, 1);
+  const moved = project(box, -1.5, 8);
+  await page.mouse.move(moved.x, moved.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 3 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => (window as any).testCommand?.x)).toBeCloseTo(
+    1.4,
+    1,
+  );
+  await page.evaluate(() => (window as any).testScene.dispose());
+});
+
+test("development scene: a dropped tile stays put through delayed acknowledgement and rolls back on rejection", async ({
+  page,
+}) => {
+  const box = await interactiveScene(page);
   const from = project(box, 0, 8),
     to = project(box, 1.4, -0.6, 0.48);
   const drag = async () => {
@@ -902,10 +998,80 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   expect(c.x).toBeCloseTo(1.4, 1);
   expect(c.z).toBeCloseTo(-0.6, 1);
   for (const delay of [50, 300, 1100]) {
+    await page.evaluate((ms) => {
+      const s = (window as any).testScene;
+      window.dispatchEvent(new Event("blur"));
+      s.setView(ms === 300 ? 48 : 33);
+    }, delay);
     await page.waitForTimeout(delay);
     expect(await position()).toEqual({ x: c.x, y: 0.24, z: c.z });
   }
   // Rejection restores the original hand without mutating the authoritative snapshot.
+  await page.evaluate(() => (window as any).testDone(false));
+  await expect.poll(position).toEqual(resting);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  // Twist the carried tile about the same release point on a tablet.
+  // No finger is allowed to submit a second discard.
+  const touch = await page.context().newCDPSession(page);
+  const finger = { id: 1, ...to };
+  const east = { id: 2, ...project(box, 3.2, -0.6, 0.48) };
+  const south = { id: 2, ...project(box, 1.4, 1.2, 0.48) };
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ id: 1, ...from }],
+  });
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [finger],
+  });
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [finger, east],
+  });
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [finger, south],
+  });
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await touch.detach();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).testCommand.angle))
+    .toBeCloseTo(Math.PI / 2, 1);
+  const twisted = await page.evaluate(() => {
+    const w = window as any;
+    return {
+      ...w.testCommand,
+      held: w.testScene.held.size,
+      active: !!w.testScene.twist,
+    };
+  });
+  expect(twisted.x).toBeCloseTo(c.x, 1);
+  expect(twisted.z).toBeCloseTo(c.z, 1);
+  expect(twisted.held).toEqual(0);
+  expect(twisted.active).toEqual(false);
+  await page.evaluate(() => (window as any).testDone(false));
+  await expect.poll(position).toEqual(resting);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  // The wheel is scoped to a held tile, and a normal release preserves yaw.
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 4 });
+  await page.mouse.wheel(0, 100);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as any).testScene.held.get("tile")?.pose.angle,
+      ),
+    )
+    .toBeCloseTo(Math.PI / 12, 3);
+  await page.mouse.up();
+  const turned = await page.evaluate(() => (window as any).testCommand);
+  expect(turned.angle).toBeCloseTo(Math.PI / 12, 3);
+  expect(turned.x).toBeCloseTo(c.x, 3);
+  expect(turned.z).toBeCloseTo(c.z, 3);
   await page.evaluate(() => (window as any).testDone(false));
   await expect.poll(position).toEqual(resting);
   await drag();
@@ -983,6 +1149,181 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   const passes = await page.evaluate(() => (window as any).passes);
   expect(passes.render).toBe(0);
   expect(passes.present).toBeLessThanOrEqual(4);
+  // Use a bright guard colour outside the scaled 3D viewport. Neither
+  // the depth-of-field taps nor the centre pixel may sample the strip.
+  const crops = await page.evaluate(() => {
+    const s = (window as any).testScene;
+    const r = s.renderer,
+      o = s.optics,
+      gl = r.getContext();
+    const { width, height } = r.domElement;
+    const samples = [];
+    const step = o.motionScale.step;
+    for (const scale of [1, 0.768, 1]) {
+      o.motionScale.step = () => scale;
+      o.buffer.scissorTest = false;
+      r.setRenderTarget(o.buffer);
+      r.setClearColor(0xff00ff, 1);
+      r.clear();
+      r.setClearColor(0x000000, 0);
+      r.setRenderTarget(null);
+      o.render(
+        r,
+        s.scene,
+        s.camera,
+        performance.now(),
+        false,
+        false,
+        s.actor,
+        true,
+      );
+      o.present(r, s.camera, true);
+      const a = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, a);
+      let guard = 0,
+        brightness = 0,
+        edge = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        if (a[i] > 220 && a[i + 1] < 20 && a[i + 2] > 220) guard++;
+        brightness += a[i] + a[i + 1] + a[i + 2];
+        if (i >= (height - 2) * width * 4 || i % (width * 4) >= (width - 2) * 4)
+          edge += a[i] + a[i + 1] + a[i + 2];
+      }
+      const aim = s.camera.position
+        .clone()
+        .set(1.4, 0.48, -0.6)
+        .project(s.camera);
+      s.pointer.set(aim.x, aim.y);
+      const point = s.project();
+      samples.push({
+        guard,
+        edge,
+        brightness,
+        texels: o.buffer.viewport.z,
+        width,
+        error: gl.getError(),
+        hit: Math.hypot(point.x - 1.4, point.z + 0.6),
+      });
+    }
+    o.motionScale.step = step;
+    return samples;
+  });
+  for (const sample of crops) {
+    expect(sample.error).toBe(0);
+    expect(sample.hit).toBeLessThan(0.00001);
+    expect(sample.guard).toBe(0);
+    expect(sample.brightness / crops[0].brightness).toBeCloseTo(1, 1);
+    expect(sample.edge / crops[0].edge).toBeGreaterThan(0.85);
+  }
+  expect(crops[1].texels).toBe(Math.round(0.768 * crops[0].width));
+  expect(crops[2].texels).toBe(crops[0].width);
+  // An occupied release waits on the neighbour, then comes down once
+  // the authoritative collision response separates the two footprints.
+  await page.evaluate(() => {
+    const w = window as any,
+      s = w.testScene;
+    s.setView(33);
+    s.update(null);
+    s.setSelection(null);
+    w.obstacle = {
+      id: "other",
+      kind: "m3",
+      ownerId: "other",
+      x: 1.4,
+      z: -0.6,
+      angle: 0.08,
+      vx: 0,
+      vz: 0,
+    };
+    s.update({ ...w.testState, publicTiles: [w.obstacle] });
+  });
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  await drag();
+  await expect.poll(async () => (await position()).y).toBeGreaterThan(0.72);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  const settled = await page.evaluate(() => {
+    const w = window as any,
+      c = w.testCommand;
+    w.testDone(true);
+    w.testScene.update({
+      ...w.testState,
+      hand: [],
+      publicTiles: [
+        { ...w.obstacle, x: 2.5 },
+        {
+          id: "tile",
+          kind: "m1",
+          ownerId: "me",
+          x: c.x,
+          z: c.z,
+          angle: c.angle,
+          vx: 0,
+          vz: 0,
+        },
+      ],
+    });
+    return { x: c.x, y: 0.24, z: c.z };
+  });
+  await expect.poll(position).toEqual(settled);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  // A claim can remove the tile between pointerdown and the first move.
+  await page.mouse.move(to.x, to.y);
+  await page.mouse.down();
+  const capture = await page.evaluate(() => {
+    const w = window as any,
+      s = w.testScene;
+    const before = s.drags.size;
+    s.update({
+      ...w.testState,
+      hand: [],
+      publicTiles: [{ ...w.obstacle, x: 2.5 }],
+    });
+    return [before, s.drags.size, s.renderer.domElement.style.cursor];
+  });
+  await page.mouse.up();
+  expect(capture).toEqual([1, 0, "grab"]);
+  // Moving someone else's discard in a snapshot must use a smooth
+  // path with no stale position left over once the scene has gone idle.
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  const slide = await page.evaluate(() => {
+    const w = window as any,
+      s = w.testScene;
+    const update = (x: number, angle: number) =>
+      s.update({
+        ...w.testState,
+        hand: [],
+        publicTiles: [{ ...w.obstacle, x, angle }],
+      });
+    const root = s.items.get("other");
+    update(3.18, Math.PI - 0.025);
+    update(3.33, -Math.PI + 0.075);
+    return [!!root.track, root === s.items.get("other"), root.x];
+  });
+  expect(slide).toEqual([true, true, 3.33]);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  expect(
+    await page.evaluate(() => {
+      const s = (window as any).testScene;
+      const tile = s.meshes.get("other");
+      return [!!s.items.get("other").track, tile.position.x, tile.position.y];
+    }),
+  ).toEqual([false, 3.33, 0.24]);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.testScene.update(w.testState);
+    w.testCommand = undefined;
+  });
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 3 });
+  expect(await page.evaluate(() => (window as any).testScene.held.size)).toBe(
+    1,
+  );
+  await page.setViewportSize({ width: 1052, height: 756 });
+  await page.waitForFunction(() => !(window as any).testScene.drags.size);
+  await page.mouse.up();
+  expect(await page.evaluate(() => !!(window as any).testCommand)).toBe(false);
   await page.evaluate(() => (window as any).testScene.dispose());
 });
 
@@ -1049,13 +1390,128 @@ async function focusDetail(page: Page, x: number, y: number, shot: string) {
   );
 }
 
+test("table preview lets a visitor practise and retrieve one discard without a room", async ({
+  page,
+  hasTouch,
+}) => {
+  const sockets: string[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("console", (entry) => {
+    if (
+      /Shader Error|program not valid|GL_INVALID_FRAMEBUFFER_OPERATION/i.test(
+        entry.text(),
+      )
+    )
+      errors.push(entry.text().slice(0, 300));
+  });
+  page.on("websocket", (socket) => {
+    if (["/ws", "/ws/chat"].includes(new URL(socket.url()).pathname))
+      sockets.push(socket.url());
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.goto("/?preview=table&practice=1");
+  const canvas = page.getByRole("img", { name: /试手牌桌/ });
+  await expect(canvas).toHaveAttribute("aria-busy", "false", {
+    timeout: 45000,
+  });
+  const box = (await canvas.boundingBox())!;
+  // A WebKit device context can deliver trusted touch events while
+  // reporting zero hardware touch points on a desktop runner.
+  if (hasTouch)
+    await page.evaluate(() => {
+      const w = window as any;
+      w.receivedTouch = 0;
+      document.addEventListener(
+        "pointerdown",
+        (event) => {
+          if (event.isTrusted && event.pointerType === "touch")
+            w.receivedTouch++;
+        },
+        true,
+      );
+    });
+  for (const x of [0, 1.88]) {
+    const a = project(box, x, 8);
+    const b = project(box, -2.9, 3.31, 0.48);
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 4 });
+    await page.mouse.up();
+    const back = page.getByRole("button", { name: "收回" });
+    await expect(back).toBeEnabled();
+    await expect(canvas).toHaveAttribute("aria-busy", "false", {
+      timeout: 15000,
+    });
+    if (x === 0) await page.screenshot({ path: "artifacts/practice.png" });
+    if (hasTouch) await back.tap();
+    else await back.click();
+    await expect(page.getByRole("button", { name: "重摆" })).toBeEnabled();
+    await expect(canvas).toHaveAttribute("aria-busy", "false", {
+      timeout: 15000,
+    });
+  }
+  await page.getByRole("button", { name: "回放" }).click();
+  await expect(
+    page.getByRole("img", { name: "四人温州麻将的三维回放" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "试手" }).click();
+  await expect(canvas).toBeVisible();
+  if (hasTouch) {
+    const top = page.getByRole("button", { name: "俯视" });
+    await top.tap();
+    await expect(top).toHaveAttribute("aria-pressed", "true");
+    expect(
+      await page.evaluate(() => (window as any).receivedTouch),
+    ).toBeGreaterThanOrEqual(3);
+    await page.evaluate(async () => {
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    });
+    await page.screenshot({
+      path: "artifacts/tablet-overhead.png",
+      scale: "css",
+    });
+  }
+  for (const [width, height] of [
+    [1024, 768],
+    [844, 390],
+    [820, 680],
+    [768, 680],
+    [375, 680],
+    [320, 680],
+  ]) {
+    await page.setViewportSize({ width, height });
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <= innerWidth &&
+          [...document.querySelectorAll(".preview-tools button")].every(
+            (button) => {
+              const r = button.getBoundingClientRect();
+              return (
+                r.left >= 0 &&
+                r.right <= innerWidth + 0.5 &&
+                r.bottom <= innerHeight + 0.5 &&
+                r.height >= 32
+              );
+            },
+          ),
+      ),
+    ).toBe(true);
+  }
+  expect(errors).toEqual([]);
+  expect(sockets).toEqual([]);
+});
+
 test("table preview plays without joining or replacing a saved game", async ({
   page,
 }) => {
   const sockets: string[] = [],
     errors: string[] = [];
   page.on("websocket", (s) => {
-    if (new URL(s.url()).pathname === "/ws") sockets.push(s.url());
+    if (["/ws", "/ws/chat"].includes(new URL(s.url()).pathname))
+      sockets.push(s.url());
   });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => {
