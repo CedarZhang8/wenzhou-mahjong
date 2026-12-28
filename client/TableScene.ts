@@ -40,6 +40,7 @@ import type { Snapshot, Pose } from "../shared/protocol";
 import {
   grain,
   localRackOffset,
+  rackSlotX,
   wallPlacement,
   concealedRack,
   rackTilt,
@@ -602,8 +603,15 @@ export class TableScene {
     }
     if (snapshot) {
       if (!reveal)
-        for (const t of snapshot.hand)
-          next.push({ ...t, type: "hand", y: 0.57, z: NEAR_RACK, flat: false });
+        for (const [i, t] of snapshot.hand.entries())
+          next.push({
+            ...t,
+            type: "hand",
+            x: rackSlotX(t.x, i, snapshot.hand.length),
+            y: 0.57,
+            z: NEAR_RACK,
+            flat: false,
+          });
       for (const t of snapshot.publicTiles) {
         const p = this.toLocal(t.x, t.z);
         next.push({
@@ -816,8 +824,7 @@ export class TableScene {
           const near = side === 0;
           const beside = near
             ? next.find(
-                (t) =>
-                  t.type === "hand" && Math.abs(dst.x - t.x - 0.94) < 0.001,
+                (t) => t.type === "hand" && dst.x > t.x && dst.x - t.x < 1.13,
               )
             : undefined;
           const delay = this.movements.enqueue(
@@ -1251,7 +1258,9 @@ export class TableScene {
       ids.splice(index, 1);
       ids.splice(d.slot, 0, d.id);
     }
-    ids.forEach((id, i) => this.preview.set(id, hand[i].x));
+    ids.forEach((id, i) =>
+      this.preview.set(id, rackSlotX(hand[i].x, i, ids.length)),
+    );
   }
   private canDiscard() {
     const s = this.snapshot;

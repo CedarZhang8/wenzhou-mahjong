@@ -160,14 +160,29 @@ void main(){
  float sleeveEnd=smoothstep(-.302,-.116,p.y)*(1.-smoothstep(.305,.428,p.y));
  float extensor=sleeveEnd*dorsal*(1.-smoothstep(.134,.232,p.x))*
             smoothstep(-.405,-.28,p.x)*smoothstep(.001,.113,p.z);
- float across=(p.x+.075-.058*(p.y-.34))/(.119+.088*(p.y+.21));
- across+=.053*sin(p.y*11.2+features.z+3.4*p.x);
- float wave=6.283185*(across+.035);
- float peak=cos(wave);
- float relief=extensor*(.76+.29*foldIn+.39*knuckle)*features.y;
- N=normalize(N+tx*(relief*(.155*sin(wave)+.031*sin(2.*wave))+.16*opposition));
- albedo*=1.+relief*(.105*peak-.057+.043*warmth);
- albedo*=1.-.14*extensor*knuckle*(1.-peak);
+ // Three low arcs fan out from the wrist. Their axes and heights
+ // differ, and a rounded knuckle replaces each tendon at its tip.
+ vec3 ty=cross(dy,N)*dFdx(p.y)+cross(N,dx)*dFdy(p.y);
+ ty*=inversesqrt(max(dot(ty,ty),1.e-14));
+ vec3 ax=vec3(.081,-.076,-.215);
+ vec3 ay=vec3(.302,.324,.282);
+ vec3 by=p.y-ay;
+ float bow=.008*sin(13.*p.y+features.z);
+ vec3 lateral=p.x-ax-by*vec3(.158,-.022,-.209)-bow;
+ vec3 span=lateral*vec3(21.,17.6,23.);
+ vec3 tension=vec3(.63,1.,.47)*exp(-span*span);
+ vec3 hi=by*vec3(15.,12.,14.);
+ vec3 joint=lateral*vec3(15.,14.,16.);
+ vec3 pads=exp(-joint*joint-hi*hi)*vec3(.87,1.,.78);
+ float lift=extensor*(.53+.47*foldIn);
+ float sine=lift*dot(span,tension)*(1.-.73*knuckle);
+ float dip=extensor*knuckle;
+ N=normalize(N+tx*(.141*sine+.337*dip*dot(joint,pads)+.16*opposition)
+        +ty*(.31*dip*dot(hi,pads)));
+ float cap=dot(pads,vec3(1.));
+ albedo*=1.+lift*(.066*dot(tension,vec3(1.))-.035+.054*warmth)
+           +dip*(.194*cap-.125);
+ albedo+=vec3(.038,.008,.004)*dip*cap;
  albedo+=.024*fold*max(0.,-narrow);
  albedo+=.042*strain*vec3(.45,.28,.22);
  albedo*=mix(vec3(1.),vec3(1.07,.91,.85),strain);

@@ -10,6 +10,7 @@ import {
 import {
   wallPlacement,
   localRackOffset,
+  rackSlotX,
   concealedRack,
   rackTilt,
   rackOffset,
@@ -200,6 +201,31 @@ test("a naturally spaced local rack stays clear over the entire pitch range", ()
         Math.abs(pose.dz) <= 0.152 / 2 &&
         Math.abs(pose.turn) <= 0.04,
     );
+  }
+});
+
+test("the extra finger gap stays outside the fixed slots and clear of every meld", () => {
+  for (let melds = 0; melds <= 5; melds++) {
+    const count = 17 - 3 * melds;
+    for (const size of [3, 4]) {
+      const groups = Array(melds).fill(size);
+      const { hand, melds: open } = tableRow(count, groups);
+      const before = tableRow(count - 1, groups).hand;
+      const visual = hand.map((x, i) => rackSlotX(x, i, count));
+      assert.deepEqual(
+        visual.slice(0, -1),
+        before.map((x, i) => rackSlotX(x, i, count - 1)),
+      );
+      const span = 2 * (0.42 + 0.04 * Math.hypot(0.57, 0.24)) + 0.043;
+      for (let i = 1; i < count; i++) {
+        assert.ok(visual[i] - visual[i - 1] > span);
+        assert.ok(Math.abs(visual[i] - hand[i]) < 0.1);
+      }
+      const tail = visual[count - 1];
+      assert.ok(tail - visual[count - 2] > 1.03);
+      assert.ok(tail - hand[count - 1] < 0.47);
+      assert.ok(tail + span / 2 < (open[0]?.[0] ?? NEAR_RACK - 0.21) - 0.42);
+    }
   }
 });
 

@@ -236,10 +236,12 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
     const lip = rib ? 0.064 : 0.36;
     const profile = rib
       ? [
-          [6.47, 2.111],
-          [6.66, 2.102],
-          [6.74, 2.091],
-          [6.82, 1.984],
+          [6.29, 1.621],
+          [6.42, 1.804],
+          [6.54, 1.95],
+          [6.653, 2.021],
+          [6.764, 2.013],
+          [6.85, 1.954],
           [6.932, 1.863],
           [7.05, 1.732],
           [7.143, 1.627],
@@ -277,8 +279,15 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
           front * (rib ? 0.471 : 0.873) -
           split * (rib ? 0.061 : 0.17) +
           ripple * 0.71;
+        // The lower ribs curve under the yoke. Anchor the cast-on
+        // edge inside the chest even at full reach over the rack.
+        const hem = rib ? 1 - T.MathUtils.smoothstep(i, 1, 6) : 0;
         const x = c * r * (rib ? 1.014 : 1),
-          z = 0.63 + s * r + (rib ? 0.097 * c : 0);
+          z =
+            0.63 +
+            s * r +
+            (rib ? 0.097 * c : 0) -
+            hem * front * (0.32 + 0.044 * c);
         const u = rib ? 692 + 34 * c : side === 0 ? 330 + 16 * c : 83 + 12 * c;
         const v = rib
           ? 55 - 0.396 * i
@@ -286,7 +295,14 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
             ? 79 - 1.9 * i
             : 72 - 1.6 * i;
         const collar = side === 0 ? Math.max(0, front - 0.67) * 3 : 0;
-        vertex(V(x, h - 0.13 * collar, z - 0.73 * collar), 5, 0, u, v);
+        vertex(
+          V(x, h - 0.13 * collar - 0.117 * hem, z - 0.73 * collar),
+          5,
+          0,
+          u,
+          v,
+        );
+        if (rib) sheet[sheet.length - 4] = hem;
       });
     }
   };
@@ -1148,7 +1164,8 @@ void main(){
       if(s>.5){
          // The ribbed neck is sewn to the yoke. The weight of the
          // sweater gathers the front panel where it meets the lap.
-         float band=part==5.?1.:smoothstep(4.19,6.74,position.y);
+         float hem=part==5.?sheet.x:0.;
+         float band=part==5.?1.-.27*hem:smoothstep(4.19,6.74,position.y);
          float ease=.39+.08*band;
          p=mix(position,p,ease);
          N=normalize(mix(normal,N,ease));
@@ -1188,7 +1205,7 @@ void main(){
            float valley=position.y-6.827+.32*sin(a-.4)-.195*tuck;
            float seamFold=exp(-19.2*valley*valley)*tuck;
            p.y-=.217*tuck;
-           p.z+=.176*tuck-.219*seamFold;
+           p.z+=.176*tuck-.219*seamFold-hem*frontRib*(.058+.27*give);
            cavity*=1.-.25*seamFold;
            N.y-=3.6*valley*seamFold;
            float local=smoothstep(6.52,7.33,position.y+.26*cos(a));
@@ -1544,8 +1561,15 @@ void main(){
           p.x-=.071*press*sideLip;
           float ridge=(face.x-1244.+.59*(face.y-323.))/18.;
           float crease=exp(-ridge*ridge)*pad;
-          p.x+=.12*pad-.052*crease;
-          p.y+=.106*pad+.063*laugh*sideLip*lip;
+          // The cheek rises towards the outside corner of the eye.
+          // Narrow the eye from below without pulling up the brow.
+          vec2 rim=(lid-vec2(.52,2.13))*vec2(.56,.375);
+          float underEye=exp(-dot(rim,rim))*tighten*(1.-mood.x);
+          p.x+=.136*pad-.052*crease+.028*underEye;
+          p.y+=.14*pad+.041*laugh*sideLip*lip+.087*underEye;
+          p.z+=.093*underEye;
+          N.y+=.303*underEye*rim.y;
+          cavity*=1.-.13*underEye*rim.y;
           p.z-=.131*pad+.067*laugh*sideLip*lip;
           N.y+=.31*pad*centre.y+.11*ridge*crease;
           cavity*=1.-.24*crease+.092*pad;
@@ -2341,6 +2365,13 @@ void main(){
        float mouth=1.-smoothstep(.69,1.44,length((chart-lipCenter)/lipScale));
        float jaw=s>.5?smoothstep(.608,.981,grin)*.793:smoothstep(.509,1.,grin)*(s<-.5?.783:.924);
        front=mix(front,smile,max(jaw*mouth,.87*corner*joy*(1.-area)));
+       if(s>.5){
+         vec2 cheekbone=(chart-vec2(1256.,305.))/vec2(39.,31.);
+         float malar=exp(-dot(cheekbone,cheekbone));
+         float crease=(q.y-2.23+.31*q.x)/.55;
+         float wrinkle=exp(-crease*crease-.7*q.x*q.x);
+         front*=1.+joy*(.143*malar-.211*wrinkle);
+       }
     }
     if(s<-.5){
         float phase=mod(tick,37.41);

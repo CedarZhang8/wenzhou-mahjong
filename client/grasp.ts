@@ -308,6 +308,14 @@ export class Fingers {
       curl[1] -= 0.185 * loosen;
       shape[2] += 0.63 * trail - 0.611 * guard;
       shape[3] += 0.23 * rotate - 0.467 * loosen + 0.34 * guard;
+      // The index searches for the exposed edge before the middle
+      // finger closes. Avoid a synchronous hook across all four tips.
+      const reachEdge = phase(0.096, 0.17, 0.213, 0.285);
+      const followEdge = phase(0.158, 0.241, 0.27, 0.332);
+      curl[0] -= 0.22 * reachEdge;
+      curl[1] += 0.081 * reachEdge - 0.14 * followEdge;
+      shape[2] -= 0.312 * followEdge;
+      shape[3] += 0.37 * reachEdge;
     }
     if (drop === 3) {
       // From the player's left hand the back of the little finger
@@ -348,13 +356,13 @@ export class Fingers {
     if (turn) {
       // Wrap the free fingers back along the palm on the initial
       // lift. Open the ring finger as the index leads the hand home.
-      const cradle = phase(0.241, 0.341, 0.365, 0.481);
+      const cradle = phase(0.219, 0.31, 0.372, 0.491);
       const extend = phase(0.364, 0.473, 0.565, 0.694);
       const reach = phase(0.526, 0.609, 0.699, 0.794);
       curl[2] += 0.105 * cradle - 0.313 * extend - 0.22 * free;
       curl[3] -= 0.313 * reach + 0.24 * free;
       shape[2] = 0.462 * cradle - 0.714 * extend + 0.198 * reach - 0.364 * free;
-      shape[3] = -0.482 * cradle + 0.587 * extend - 0.53 * reach + 0.062 * free;
+      shape[3] = 0.134 * cradle + 0.387 * extend - 0.53 * reach + 0.062 * free;
       const liftOff = phase(0.46, 0.543, 0.581, 0.657);
       const straighten = phase(0.63, 0.701, 0.742, 0.81);
       curl[1] -= 0.271 * liftOff;

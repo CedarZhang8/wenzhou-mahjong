@@ -38,17 +38,22 @@ export function profileRelief(x: number, y: number, z: number, dorsal: number) {
   const across = x - axis;
   const bell = (v: number, w: number) => Math.exp((-v * v) / (w * w));
   const ridge = bell(across, 0.043);
-  const tendon = bell(y - 0.083, 0.203) * ridge;
+  const tension = [0.63, 1, 0.54, 0.36][digit];
+  const tendon =
+    bell(y - 0.092, 0.184) *
+    bell(across - 0.028 * (y - root) - 0.006 * Math.sin(y * 14), 0.056) *
+    tension;
   const top = Math.max(0, dorsal);
   const flex = bell(y - pip, 0.047);
   const tip = bell(y - dip, 0.033);
-  const knuckle = bell(y - root, 0.067) * bell(across, 0.068);
+  const knuckle =
+    bell(y - root, 0.058) * bell(across, 0.06) * (0.6 + 0.53 * tension);
   const pad = bell(y - dip - 0.073, 0.054);
   const shaft =
     bell(y - (pip + dip) * 0.5, 0.071) + bell(y - (pip + root) * 0.5, 0.088);
   const dorsalJoint =
     top *
-    (0.012 * knuckle + 0.009 * tendon + 0.003 * flex * ridge + 0.003 * tip);
+    (0.017 * knuckle + 0.006 * tendon + 0.008 * flex * ridge + 0.004 * tip);
   const radial = 0.002 * flex + 0.003 * tip + 0.005 * pad + 0.009 * shaft;
   const inside = bell(z - depth + 0.049, 0.036);
   return (

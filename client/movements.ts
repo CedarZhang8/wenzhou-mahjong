@@ -467,7 +467,9 @@ export class Movements {
           -3.66,
           8.66 + 2.74 * outside,
         ).applyAxisAngle(vec(0, 1, 0), homeAngle);
-    const palm = pivot.clone().lerp(arm, 1 - smooth(extension, 0.29, 1));
+    const palm = pivot
+      .clone()
+      .lerp(arm, 1 - smooth(extension, near ? 0.19 : 0.29, 1));
     const liftOverEdge = smooth(
       extension,
       0.024,
@@ -580,6 +582,12 @@ export class Movements {
     tip += 0.064 * steady - 0.048 * regrasp;
     if (near) {
       const cradle = smooth(t, 0.361, 0.429) * (1 - smooth(t, 0.451, 0.525));
+      // Start rotating the wrist on the approach, while the fingertips
+      // still clear the stack. Ease into the pinch before turning over.
+      const ready = smooth(t, 0.091, 0.212) * (1 - smooth(t, 0.24, 0.342));
+      wrist += mirror * 0.212 * ready;
+      roll -= mirror * 0.133 * ready;
+      palm.y += 0.081 * ready;
       palm.y += 0.104 * reveal - 0.173 * cradle;
       palm.x += mirror * (0.135 * cradle - 0.073 * steady);
       roll += mirror * (0.196 * cradle - 0.103 * steady);
