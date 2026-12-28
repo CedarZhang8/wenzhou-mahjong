@@ -7,7 +7,7 @@ permissions:
 jobs:
   review:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,6 +45,22 @@ jobs:
           path: artifacts/gestures/
           retention-days: 2
       - run: npm test
+      - if: contains(github.event.head_commit.message, '[samples]')
+        run: |
+          CAPTURE_DIR=artifacts/plates/seated PROFILE=contact SHOT=after24 PITCH=25 ZOOM=75 YAW=-7 node tools/capture/run.mjs still
+          CAPTURE_DIR=artifacts/plates/rack SHOT=after27 node tools/capture/run.mjs still
+          CAPTURE_DIR=artifacts/plates/top SHOT=after26 PITCH=68 ZOOM=97 node tools/capture/run.mjs still
+        env:
+          REPLAY: client/preview/positions.json
+          DESKTOP: "1"
+          BROWSER_CHANNEL: chromium
+          SOFTWARE: 1
+      - uses: actions/upload-artifact@v4
+        if: always() && contains(github.event.head_commit.message, '[samples]')
+        with:
+          name: table-plates
+          path: artifacts/plates/
+          retention-days: 2
       - if: contains(github.event.head_commit.message, '[lens]')
         run: npm run test:browser -- -g 'development scene|idle table|table preview'
       - if: contains(github.event.head_commit.message, '[demo]')
@@ -60,6 +76,7 @@ jobs:
           W: 960
           H: 540
           FPS: 24
+          DESKTOP: ${{ contains(github.event.head_commit.message, '[desktop]') && '1' || '0' }}
           FRAMES: "0,16,22,41,48,54,68,81,87,92,107,116,127,132,142,157,191"
       - uses: actions/upload-artifact@v4
         if: always() && contains(github.event.head_commit.message, '[demo]')
@@ -84,6 +101,7 @@ jobs:
           W: 960
           H: 540
           FPS: 24
+          DESKTOP: ${{ contains(github.event.head_commit.message, '[desktop]') && '1' || '0' }}
           FRAMES: '61,93,104,124,141,192,223,269,276,296,309'
       - uses: actions/upload-artifact@v4
         if: contains(github.event.head_commit.message, '[film]')

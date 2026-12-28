@@ -183,6 +183,7 @@ export class TableScene {
     private send: SceneCommand,
     private select: (id: string | null) => void,
     onSeated?: () => void,
+    quality: "auto" | "desktop" = "auto",
   ) {
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
@@ -199,6 +200,7 @@ export class TableScene {
       ? String(context.getParameter(debug.UNMASKED_RENDERER_WEBGL))
       : "";
     this.software =
+      quality === "auto" &&
       /SwiftShader|llvmpipe|softpipe|Microsoft Basic Render|Software Rasterizer/i.test(
         rasterizer,
       );

@@ -199,7 +199,7 @@ async function prepare(page, shot, scene) {
   const config = shots[shot];
   if (scene) {
     await page.evaluate(
-      async ({ initial, replay }) => {
+      async ({ initial, replay, desktop }) => {
         const { TableScene } = await import("/client/TableScene.ts");
         // A saved test replay may predate a rack layout change. Use the same
         // migration as RoomService, preserving tile identity, wall and order.
@@ -229,12 +229,21 @@ async function prepare(page, shot, scene) {
           host,
           () => {},
           () => {},
+          undefined,
+          desktop ? "desktop" : "auto",
         );
+        // Offline time is the output video clock, not the render time.
+        // In a fixed-quality export, 24 fps mustn't simulate a slow GPU.
+        if (desktop) window.scene.optics.motionScale.step = () => 1;
         window.scene.setActive(true);
         window.scene.update(replay[initial]);
         document.querySelector("video")?.pause();
       },
-      { initial: env.SHOT || config.initial, replay },
+      {
+        initial: env.SHOT || config.initial,
+        replay,
+        desktop: env.DESKTOP === "1",
+      },
     );
     await page.waitForLoadState("networkidle");
   } else {
@@ -328,6 +337,15 @@ async function render(shot) {
   const stats = {
     shot,
     gpu,
+    ...(scene &&
+      (await page.evaluate(() => {
+        const o = window.scene.optics;
+        return {
+          samples: o.buffer.samples,
+          shadowWidth: o.light.contact.width,
+          economy: o.output.material.uniforms.economy.value,
+        };
+      }))),
     frames,
     fps,
     viewport,
