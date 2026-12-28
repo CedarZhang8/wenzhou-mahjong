@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Euler, PerspectiveCamera, Quaternion, Vector3 } from "three";
+import {
+  Euler,
+  PerspectiveCamera,
+  Quaternion,
+  Vector2,
+  Vector3,
+  Plane,
+  Raycaster,
+} from "three";
 import { frameTable } from "../client/camera.js";
 import {
   carry,
@@ -11,6 +19,7 @@ import {
   liftFlat,
   landingHeight,
   place,
+  RackRail,
   supportRadius,
   reach,
   recover,
@@ -111,6 +120,100 @@ test("exposed turns start upright, clear the rack and finish on the felt or kong
           }
           assert.ok(r.angleTo(rest) < 1e-6 && p.distanceTo(to) < 1e-6);
         }
+});
+
+test("a straight swipe cannot leave the row, even when yaw slopes the row by multiple slots", () => {
+  const camera = new PerspectiveCamera(),
+    ray = new Raycaster();
+  const felt = new Plane(new Vector3(0, 1, 0), -0.48);
+  const intersect = (p: Vector2) => {
+    ray.setFromCamera(p, camera);
+    return ray.ray.intersectPlane(felt, new Vector3())!;
+  };
+  const screen = (x: number, y: number) => {
+    const p = new Vector3(x, y, NEAR_RACK).project(camera);
+    return new Vector2(p.x, p.y);
+  };
+  const slots = tableRow(17).hand;
+  for (const [w, h] of [
+    [1440, 720],
+    [1024, 554],
+    [844, 285],
+  ])
+    for (const pitch of [25, 33, 50, 65, 80])
+      for (const yaw of [-9, 0, 9]) {
+        frameTable(camera, w, h, pitch, 98, yaw);
+        const height = foot(rackTilt(pitch, 0));
+        for (const start of [0, 4, 8, 12, 16])
+          for (const off of [-0.45, 0, 0.45]) {
+            const x = slots[start];
+            const down = screen(x, height + off);
+            const from = intersect(down);
+            const anchor = {
+              x,
+              height,
+              z: NEAR_RACK,
+              pointerX: from.x,
+              pointerZ: from.z,
+            };
+            const rail = new RackRail(
+              camera,
+              new Vector3(x, height, NEAR_RACK),
+              down,
+            );
+            const dx = screen(x, height).x - down.x;
+            for (let slot = 0; slot < 17; slot++) {
+              const end = screen(slots[slot], height);
+              end.y = down.y;
+              const target = intersect(end);
+              const horizontal = rail.follow(end.x);
+              assert.ok(Math.abs(horizontal - target.z) < 1e-9);
+              assert.equal(
+                insertSlot(slots[0], slots.length, rail.x, start),
+                slot,
+              );
+              for (const seat of [0, 1]) {
+                const amount = crossing(anchor, target.z, seat, horizontal);
+                assert.equal(amount, 0);
+                const p = new Vector3();
+                carry(
+                  p,
+                  camera.position,
+                  anchor,
+                  target,
+                  amount,
+                  1,
+                  pitch,
+                  0,
+                  0,
+                  rail,
+                );
+                assert.ok(Math.abs(p.project(camera).x - end.x - dx) < 1e-10);
+              }
+            }
+            const realDrop = new Vector3(-1, 0.48, 1.5).project(camera);
+            const horizontal = rail.follow(realDrop.x);
+            const amount = crossing(anchor, 1.5, 0, horizontal);
+            const p = new Vector3();
+            carry(
+              p,
+              camera.position,
+              anchor,
+              { x: -1, z: 1.5 },
+              amount,
+              1,
+              pitch,
+              0,
+              0,
+              rail,
+            );
+            p.y += 0.24;
+            const result = p.project(camera);
+            assert.ok(
+              Math.hypot(result.x - realDrop.x, result.y - realDrop.y) < 1e-9,
+            );
+          }
+      }
 });
 
 test("insertion resists small direction reversals and reaches both ends with melds", () => {

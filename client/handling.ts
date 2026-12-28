@@ -1,4 +1,11 @@
-import { MathUtils, Quaternion, Vector3 } from "three";
+import {
+  MathUtils,
+  Matrix4,
+  Quaternion,
+  Vector3,
+  type Camera,
+  type Vector2,
+} from "three";
 import { NEAR_RACK, rackIndex } from "../shared/hand-row";
 import type { Pose } from "../shared/protocol";
 import { rackTilt } from "./placement";
@@ -31,11 +38,73 @@ export function insertSlot(
   return Math.abs(x - (first + last * 0.94)) < 0.555 ? last : next;
 }
 
-export function crossing(anchor: Anchor, z: number, seat: number) {
-  // Always finish the turn before reaching the legal near edge, including
-  // when the finger started on the top lip at a grazing camera angle.
-  const edge = reach(seat);
-  const start = Math.max(edge + 0.2, anchor.pointerZ - 0.27);
+// In an oblique view a horizontal swipe and the edge of the rack
+// describe two different lines on the screen. Keep the grab offset
+// on the projected rack, rather than on a horizontal plane behind it.
+// Each pointer owns its own line until the camera is free to move again.
+export class RackRail {
+  private readonly m;
+  private readonly offset: number;
+  private readonly downY: number;
+  private readonly y: number;
+  private readonly z: number;
+  x: number;
+  constructor(camera: Camera, at: Vector3, down: Vector2) {
+    this.m = new Matrix4().multiplyMatrices(
+      camera.projectionMatrix,
+      camera.matrixWorldInverse,
+    ).elements;
+    this.downY = down.y;
+    this.y = at.y;
+    this.z = at.z;
+    this.x = at.x;
+    this.offset = this.project(at.x) - down.x;
+  }
+  private project(x: number) {
+    const m = this.m;
+    return (
+      (m[0] * x + m[4] * this.y + m[8] * this.z + m[12]) /
+      (m[3] * x + m[7] * this.y + m[11] * this.z + m[15])
+    );
+  }
+  private along(sx: number, y: number, z: number) {
+    const m = this.m;
+    return (
+      ((sx * m[7] - m[4]) * y + (sx * m[11] - m[8]) * z + sx * m[15] - m[12]) /
+      (m[0] - sx * m[3])
+    );
+  }
+  follow(sx: number) {
+    this.x = clamp(this.along(sx + this.offset, this.y, this.z), -8.2, 8.2);
+    // z where a swipe at the original screen height hits the felt.
+    // Intersect the two projection rows at y = faceY.
+    const m = this.m,
+      sy = this.downY;
+    const a = m[0] - sx * m[3],
+      b = m[8] - sx * m[11],
+      c = (m[4] - sx * m[7]) * faceY + m[12] - sx * m[15];
+    const d = m[1] - sy * m[3],
+      e = m[9] - sy * m[11],
+      f = (m[5] - sy * m[7]) * faceY + m[13] - sy * m[15];
+    return (c * d - a * f) / (a * e - b * d);
+  }
+  align(at: Vector3, drift: number) {
+    if (drift < 1)
+      at.x = lerp(this.along(this.project(this.x), at.y, at.z), at.x, drift);
+  }
+}
+
+export function crossing(
+  anchor: Anchor,
+  z: number,
+  seat: number,
+  horizontal = anchor.pointerZ,
+) {
+  // Follow either the row or a screen-horizontal swipe. At the extreme
+  // corner, require a small deliberate forward motion to leave the rack.
+  const reference = Math.min(horizontal, anchor.pointerZ);
+  const edge = Math.min(reach(seat), reference - 0.71);
+  const start = Math.max(edge + 0.2, reference - 0.27);
   return clamp((start - z) / (start - edge), 0, 1);
 }
 
@@ -81,11 +150,13 @@ export function carry(
   pitch: number,
   tone: number,
   overTiles: number,
+  rail?: RackRail,
 ) {
   const turn = smoothstep(progress, 0.035, 0.91);
   const drift = smoothstep(progress, 0, 0.94);
   const tilt = lerp(rackTilt(pitch, tone), -Math.PI / 2, turn);
-  const rackX = clamp(anchor.x + pointer.x - anchor.pointerX, -8.2, 8.2);
+  const rackX =
+    rail?.x ?? clamp(anchor.x + pointer.x - anchor.pointerX, -8.2, 8.2);
   const x = lerp(rackX, pointer.x, drift);
   const z = lerp(anchor.z, pointer.z, drift);
   const base = foot(tilt);
@@ -115,6 +186,7 @@ export function carry(
   // is exactly on the ray at all pitches.
   const shift = lerp(0.36, 1, turn);
   out.set(x + (camera.x - x) * k, y, z + (camera.z - z) * k * shift);
+  rail?.align(out, drift);
   return tilt;
 }
 
@@ -159,6 +231,11 @@ export function place(
   t: number,
 ) {
   const { from, order, across } = path;
+  if (t >= 1) {
+    position.copy(to);
+    rotation.copy(rest);
+    return;
+  }
   const upper = to.y > 0.69;
   const distance = Math.hypot(from.x - to.x, from.z - to.z);
   const carry = across ? 1 : smoothstep(distance, 0.22, 1.2);

@@ -82,7 +82,7 @@ export class MeldTurn {
     this.settled = p === 1;
     for (const { path, piece, to, rest, lane } of this.tiles) {
       place(path, piece.position, piece.quaternion, to, rest, p);
-      if (lane) {
+      if (lane && p < 1) {
         const above =
           smoothstep(p, 0, 0.206) * (1 - smoothstep(p, 0.756, 0.976));
         piece.position.y = lerp(piece.position.y, 1.86 + 1.238 * lane, above);

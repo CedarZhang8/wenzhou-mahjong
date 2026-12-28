@@ -3,6 +3,7 @@ import {
   type Anchor,
   type PlacementPath,
   type ReturnPath,
+  RackRail,
   carry,
   crossing,
   foot,
@@ -80,6 +81,7 @@ type Drag = {
   id: string;
   pointer: number;
   anchor: Anchor;
+  rail?: RackRail;
   point: { x: number; z: number };
   slot: number;
   progress: number;
@@ -992,6 +994,10 @@ export class TableScene {
     this.drags.set(e.pointerId, {
       id,
       pointer: e.pointerId,
+      rail:
+        item.type === "hand"
+          ? new RackRail(this.camera, position, this.pointer)
+          : undefined,
       anchor: {
         x: position.x,
         z: position.z,
@@ -1042,8 +1048,9 @@ export class TableScene {
     if (drag.type === "hand") {
       const hand = this.snapshot?.hand;
       if (!hand?.length) return;
-      const x = point.x + anchor.x - anchor.pointerX;
-      drag.progress = crossing(anchor, point.z, this.seat());
+      const horizontal = drag.rail!.follow(this.pointer.x);
+      const x = drag.rail!.x;
+      drag.progress = crossing(anchor, point.z, this.seat(), horizontal);
       const previous = drag.slot;
       // The decision to insert changes only after a deliberate forward
       // motion. The rendered tilt is continuous through this boundary.
@@ -1356,6 +1363,7 @@ export class TableScene {
       this.pitch,
       mesh.userData.patina - 0.5,
       over,
+      drag.rail,
     );
     const yaw = mesh.userData.jitter * 0.08 * (1 - drag.progress);
     mesh.rotation.set(tilt, yaw, 0, "YXZ");
