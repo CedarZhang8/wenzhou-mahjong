@@ -191,7 +191,11 @@ void main(){
       vec4 tap=sampleLens(v+path*f+aperturePoint*radius);
       float visible=step(.73,tap.a);
       float w=1.-f*f*.85;
-      scan+=mix(col,tap.rgb,max(inside,visible))*w;
+      // A stationary ivory edge behind two moving fingers must not
+      // print a bright stripe across them. Weight the foreground for
+      // the central exposure, keeping the falloff at its moving edge.
+      float surface = visible + (1.-visible)*inside*(.38+.59*smoothstep(.13,.5,abs(f)));
+      scan+=mix(col,tap.rgb,surface)*w;
       covered+=visible*w;
       aperture+=w;
    }

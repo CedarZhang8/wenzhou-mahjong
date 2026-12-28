@@ -382,9 +382,9 @@ export class TableScene {
     if (item.type === "hand") {
       tilt = rackTilt(this.pitch, patina - 0.5);
       at.x += 0.043 * (patina - 0.5);
-      at.z += jitter * 0.079;
+      at.z += jitter * 0.152;
       at.y = foot(tilt);
-      yaw += jitter * 0.08;
+      yaw += (grain(item.id + "-yaw") - 0.5) * 0.08;
     }
     return { at, yaw, tilt, patina };
   }
@@ -865,6 +865,7 @@ export class TableScene {
         mesh.userData.id = item.id;
         mesh.userData.patina = grain(item.id);
         mesh.userData.jitter = grain(item.id + "-z") - 0.5;
+        mesh.userData.turn = (grain(item.id + "-yaw") - 0.5) * 0.08;
         mesh.traverse((child) => (child.userData.id = item.id));
         mesh.position.set(item.x, item.y, item.z);
         this.meshes.set(item.id, mesh);
@@ -1512,7 +1513,7 @@ export class TableScene {
       drag.rail,
     );
     const yaw =
-      mesh.userData.jitter * 0.08 * (1 - drag.progress) -
+      mesh.userData.turn * (1 - drag.progress) -
       drag.pose.angle * THREE.MathUtils.smoothstep(drag.progress, 0.49, 0.945);
     mesh.rotation.set(tilt, yaw, 0, "YXZ");
   }
@@ -1623,14 +1624,15 @@ export class TableScene {
       }
       const rack = item.type === "hand";
       const grainX = rack ? mesh.userData.patina - 0.5 : 0,
-        grainZ = rack ? mesh.userData.jitter : 0;
+        grainZ = rack ? mesh.userData.jitter : 0,
+        turn = rack ? mesh.userData.turn : 0;
       let handTilt = rack ? rackTilt(this.pitch, grainX) : 0;
       const support = rack ? foot(handTilt) : item.y;
       const flight = this.flights.get(id),
         to = target.set(
           (this.preview.get(id) ?? item.x) + 0.043 * grainX,
           support + (item.type === "hand" && this.selected === id ? 0.25 : 0),
-          item.z + grainZ * 0.079,
+          item.z + grainZ * 0.152,
         );
       const path = this.returns.get(id);
       if (path && rack) {
@@ -1639,12 +1641,7 @@ export class TableScene {
           : Math.min(1, (now - path.started) / path.duration);
         if (t < 1) {
           const rest = this.normalPose.setFromEuler(
-            this.handOrientation.set(
-              handTilt,
-              -item.angle + grainZ * 0.08,
-              0,
-              "YXZ",
-            ),
+            this.handOrientation.set(handTilt, -item.angle + turn, 0, "YXZ"),
           );
           recover(path, mesh.position, mesh.quaternion, to, rest, t);
           continue;
@@ -1667,7 +1664,7 @@ export class TableScene {
           const rest = this.normalPose.setFromEuler(
             this.handOrientation.set(
               item.flat ? (item.hidden ? Math.PI / 2 : -Math.PI / 2) : handTilt,
-              -item.angle + grainZ * 0.08,
+              -item.angle + turn,
               0,
               "YXZ",
             ),
@@ -1686,7 +1683,7 @@ export class TableScene {
         // rejected drop returns to a slot near the center line.
         mesh.position.copy(to);
       } else mesh.position.lerp(to, 1 - Math.exp(-seconds * 18));
-      let yaw = -item.angle + grainZ * 0.08;
+      let yaw = -item.angle + turn;
       if (
         item.type === "public" &&
         !flight &&

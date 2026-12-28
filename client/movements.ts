@@ -725,6 +725,17 @@ export class Movements {
         palm.x += 0.69 * clear * smooth(extension, 0.274, 0.416);
         palm.z += 0.196 * clear;
       }
+      if (side === 1 && !draw && t > release) {
+        // Carry the wrist over the end of the rack, then let the elbow
+        // swing back. Retracting directly to the lap sends the wrist
+        // through the edge of the seated view before the hand follows.
+        const fold =
+          smooth(withdraw, 0.236, 0.644) * (1 - smooth(withdraw, 0.79, 1));
+        palm.z -= (5.79 + 0.94 * wide + 0.073 * across) * fold;
+        palm.x += (0.068 + 0.016 * across) * fold;
+        wrist += (0.688 + 0.014 * across) * fold;
+        tip += 0.24 * fold;
+      }
       if (draw && !op.claim) {
         // The thumb has to reach down between the live wall and the
         // row of upright tiles. Arc over the rack before closing, then

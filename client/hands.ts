@@ -128,7 +128,15 @@ void main(){
  float saddleLine=exp(-sq(saddle/creaseWidth))-.42*exp(-sq((saddle-.023)/creaseWidth));
  float hollow=web*(1.-dorsal)*(.27+.73*foldIn);
  float opposition=hollow*(saddleLine+.48*exp(-sq((saddle+.051)/creaseWidth)));
- albedo*=1.-.295*webFold-.315*opposition;
+ // Along the base of the thumb the tissue bunches around the rotating
+ // joint, including the side seen when the new tile turns towards us.
+ float hinge = p.y+.092-.31*(p.x-.19)+.46*sq(p.x-.206)+.038*foldIn+.009*warmth;
+ float foldWidth=.014+.58*fwidth(hinge);
+ float fan=exp(-sq((p.x-.239)*7.18))*(.35+.65*foldIn);
+ float furrow=fan*(exp(-sq(hinge/foldWidth))+.63*exp(-sq((hinge+.049)/foldWidth))
+       -.43*exp(-sq((hinge-.025)/foldWidth)));
+ albedo*=1.-.308*webFold-.361*opposition-.271*furrow;
+ N=normalize(N+.173*furrow*(N.zxy-N.yzx));
  N=normalize(N+webFold*(.289*N.zxy-.164*N.yzx));
  float flex=thumbJoint*.71+thumbBase*(.29+.47*foldIn);
  float skinfold=features.z+172.*p.y+5.3*sin(16.*p.x+p.y*3.)+2.8*grain(p.xy*19.)+3.*p.z;
@@ -158,7 +166,7 @@ void main(){
  float peak=cos(wave);
  float relief=extensor*(.76+.29*foldIn+.39*knuckle)*features.y;
  N=normalize(N+tx*(relief*(.155*sin(wave)+.031*sin(2.*wave))+.16*opposition));
- albedo*=1.+relief*(.064*peak-.048+.033*warmth);
+ albedo*=1.+relief*(.105*peak-.057+.043*warmth);
  albedo*=1.-.14*extensor*knuckle*(1.-peak);
  albedo+=.024*fold*max(0.,-narrow);
  albedo+=.042*strain*vec3(.45,.28,.22);
@@ -222,7 +230,7 @@ void main(){
  float wristBand=1.-smoothstep(-.471,-.257,sleeve);
  float tendon=p.y+.038*sin(13.*p.x-.46*articulation.y)+.011*warmth;
  float wristLine=exp(-sq((tendon+.276)*72.))+.63*exp(-sq((tendon+.314)*98.));
- rgb*=(1.-.626*wristBand)*(1.-.167*wristLine*(1.-.68*dorsal));
+ rgb*=(1.-.417*wristBand)*(1.-.198*wristLine*(1.-.53*dorsal));
  gl_FragColor=vec4(photograph(rgb,w).rgb,movingFocus(w));
 }`;
 const clothShader =

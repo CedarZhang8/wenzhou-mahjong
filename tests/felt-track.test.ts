@@ -64,3 +64,42 @@ test("a reversal, pause or burst stays inside the new confirmed interval and tak
     previous = { x, z, angle };
   }
 });
+
+test("remote motion stays bounded through bursty delivery at 30, 60 and 120 Hz", () => {
+  // Offsets are relative to the typical transmission delay. Even
+  // in a burst, no pose is available until its actual arrival time.
+  for (const [offsets, bound] of [
+    [[0], 0.065],
+    [[0, 14, 8, -16, 11, 2, -7, 15, -9, 1], 0.16],
+    [[0, 28, -30, -12, 41, 9, -16, 8, 1, -17], 0.33],
+  ] as const) {
+    for (const hz of [30, 60, 120]) {
+      const path = new FeltTrack();
+      const previous = { x: -5, z: 0, angle: 0 };
+      let last = previous.x,
+        index = 0;
+      const arrival = () => 90 * (index + 1) + offsets[index % offsets.length];
+      const step = 1000 / hz;
+      const speeds = [];
+      for (let frame = 0; frame * step < 1800; frame++) {
+        const now = frame * step;
+        while (arrival() <= now + 1e-4) {
+          const x = -5 + (index + 1) * 0.36;
+          path.move(arrival(), previous, x, 0, 0);
+          previous.x = x;
+          index++;
+        }
+        const x = path.sample(now) ? path.x : previous.x;
+        assert.ok(x >= last - 1e-8 && x <= previous.x + 1e-8);
+        if (now > 450) speeds.push((x - last) / step);
+        last = x;
+      }
+      const avg = speeds.reduce((a, b) => a + b, 0) / speeds.length;
+      const variance =
+        speeds.reduce((a, b) => a + (b - avg) ** 2, 0) / speeds.length;
+      assert.ok(Math.abs(avg - 0.004) < 0.0002);
+      assert.ok(Math.sqrt(variance) / avg < bound);
+      assert.equal(path.sample(2000), false);
+    }
+  }
+});

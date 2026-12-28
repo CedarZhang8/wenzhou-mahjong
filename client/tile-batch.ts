@@ -257,7 +257,9 @@ void main(){
      spec*=.12+.192*glaze+.132*oil;
      spec+=image*visibility*film*(1.-rough*.84)*coated;
   }
-  spec*=(1.-.71*buff*rim)*(1.+.544*burnish-.44*glaze*crown)*(1.-.68*join);
+  float scuffBand = crown * smoothstep(.18,.87,amber+.2*scratch);
+  spec*=(1.-.71*buff*rim)*(1.+.63*burnish-.51*glaze*crown)*(1.-.68*join);
+  spec*=1.-.62*scuffBand;
   diffuse*=1.-.19*handling*rim-.079*glaze*crown+.029*burnish;
   vec3 total=diffuse+spec*(1.+.44*recess);
   total+=max(.0,tile.y)*vec3(.046,.032,.011);
