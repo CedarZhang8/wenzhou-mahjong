@@ -694,7 +694,7 @@ export class Movements {
       const radius = onWayUp
         ? 0.61 + 0.36 * wide
         : side === 1 && !draw
-          ? 1.15 + 0.61 * wide
+          ? 2.78 + 0.94 * wide - 1.31 * smooth(extension, 0.33, 0.644)
           : 2.78 + 0.94 * wide;
       const flare = radius * swingOut * mirror;
       const clearRail =
