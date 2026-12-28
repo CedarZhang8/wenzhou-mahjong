@@ -543,8 +543,18 @@ export class Fingers {
       const wrap = phase(0.357, 0.429, 0.524, 0.603);
       // The ring finger supports the near corner while the short
       // finger follows it around, well after leaving the wall.
-      curl[2] += 0.271 * wrap;
-      curl[3] += 0.187 * phase(0.398, 0.471, 0.564, 0.636);
+      const catchLip = phase(0.384, 0.456, 0.48, 0.547);
+      const openHand = phase(0.514, 0.579, 0.62, 0.716);
+      curl[2] += 0.271 * wrap + 0.186 * catchLip - 0.22 * openHand;
+      curl[3] +=
+        0.227 * phase(0.41, 0.492, 0.538, 0.591) -
+        0.301 * phase(0.555, 0.621, 0.675, 0.748);
+      shape[2] = T.MathUtils.lerp(shape[2], -0.16, openHand);
+      shape[3] = T.MathUtils.lerp(
+        shape[3],
+        -0.27,
+        phase(0.541, 0.608, 0.642, 0.716),
+      );
       curl[1] += 0.152 * wrap;
     }
     shape[0] *= relaxed;

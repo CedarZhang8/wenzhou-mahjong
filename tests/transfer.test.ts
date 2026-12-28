@@ -25,7 +25,8 @@ test("changing the lens never drags a stationary sleeve across the cup", () => {
       );
       assert.equal(path.track(camera, side, still, 1000 / 24, swipe), false);
     }
-    const next = still.clone().add(new Vector3(0.86, 0, 0));
+    // Use a gentle motion to measure exposure below the safety limit.
+    const next = still.clone().add(new Vector3(0.31, 0, 0));
     frameTable(camera, 1249, 585, 32, 94, 0);
     assert.equal(path.track(camera, side, next, 16.7, swipe), true);
     const expected = next
@@ -41,6 +42,36 @@ test("changing the lens never drags a stationary sleeve across the cup", () => {
   }
 });
 
+test("rapid reaches preserve a readable face at the grip depth across viewing angles", () => {
+  for (const [width, height, pitch, zoom, yaw] of [
+    [960, 540, 25, 75, -7],
+    [1180, 820, 33, 98, 0],
+    [1440, 720, 76, 94, 9],
+  ]) {
+    const camera = new PerspectiveCamera(),
+      path = new HandShutter(),
+      swipe = new Vector4();
+    frameTable(camera, width, height, pitch, zoom, yaw, 38);
+    // Project a physical tile lying across the optical plane at each
+    // grip. This checks the user-visible length in pixels, including
+    // diagonal sweeps on very wide screens.
+    const right = new Vector3(0.84, 0, 0).applyQuaternion(camera.quaternion);
+    for (const z of [-8.62, 0, 8.62])
+      for (const dx of [-4, 0, 4]) {
+        const grip = new Vector3(0, 1.07, z);
+        const from = grip.clone().add(new Vector3(dx, 3.5, -1.2));
+        const a = grip.clone().project(camera);
+        const b = grip.clone().add(right).project(camera);
+        const tilePx =
+          Math.hypot((a.x - b.x) * width, (a.y - b.y) * height) / 2;
+        path.track(camera, 2, from, 16.67, swipe);
+        assert.equal(path.track(camera, 2, grip, 16.67, swipe), true);
+        const exposure = Math.hypot(swipe.x * width, swipe.y * height);
+        assert.ok(exposure > 0 && exposure <= 0.42 * tilePx + 1e-6);
+      }
+  }
+});
+
 test("even a rapid reach keeps the shutter streak narrower than a near tile", () => {
   const camera = new PerspectiveCamera(),
     path = new HandShutter(),
@@ -52,6 +83,19 @@ test("even a rapid reach keeps the shutter streak narrower than a near tile", ()
     const pixels = Math.hypot(swipe.x * 1280, swipe.y * 720);
     assert.ok(pixels <= 34 && pixels > 0);
   }
+});
+
+test("a grip crossing the camera plane never seeds a streak on its way back", () => {
+  const camera = new PerspectiveCamera(),
+    path = new HandShutter(),
+    swipe = new Vector4();
+  frameTable(camera, 1280, 720, 33, 98);
+  const grip = new Vector3(2, 1, 8);
+  assert.equal(path.track(camera, 0, grip, 16, swipe), false);
+  assert.equal(path.track(camera, 0, camera.position, 16, swipe), false);
+  assert.equal(path.track(camera, 0, grip, 16, swipe), false);
+  assert.equal(path.track(camera, 0, grip.setX(2.21), 16, swipe), true);
+  assert.ok(swipe.toArray().every(Number.isFinite));
 });
 
 test("the lens keeps the near and far racks visible at the extremes of the controls", () => {

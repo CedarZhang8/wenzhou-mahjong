@@ -73,6 +73,14 @@ jobs:
             mkdir "$part"
             ffmpeg -loglevel error -i "$part.mp4" -vf fps=4 -q:v 2 "$part/%02d.jpg"
           done
+          # Preserve the original sample cadence and expose the intervening
+          # motion at 12 Hz. The endpoints here are local indices at 24 fps.
+          for shot in A:84:140 B:8:74 C:8:64; do
+            IFS=: read -r part first last <<< "$shot"
+            mkdir "$part-motion"
+            ffmpeg -loglevel error -i "$part.mp4" -vf "select='between(n,$first,$last)*not(mod(n,2))'" -fps_mode passthrough -q:v 2 "$part-motion/%02d.jpg"
+            test "$(find "$part-motion" -name '*.jpg' | wc -l)" -eq "$(( (last-first)/2+1 ))"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: table-clips

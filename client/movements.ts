@@ -180,7 +180,7 @@ export class Movements {
             ? 935
             : 1110
           : 960 + 84 * close
-        : 755 + 38 * close) +
+        : 849 + 49 * close) +
       Math.min(222, distance * (op.draw ? 16 : 13));
     const piece = new T.Object3D();
     piece.userData.kind = op.kind;

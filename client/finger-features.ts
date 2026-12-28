@@ -53,7 +53,7 @@ export function profileRelief(x: number, y: number, z: number, dorsal: number) {
     bell(y - (pip + dip) * 0.5, 0.071) + bell(y - (pip + root) * 0.5, 0.088);
   const dorsalJoint =
     top *
-    (0.017 * knuckle + 0.006 * tendon + 0.008 * flex * ridge + 0.004 * tip);
+    (0.026 * knuckle + 0.009 * tendon + 0.011 * flex * ridge + 0.005 * tip);
   const radial = 0.002 * flex + 0.003 * tip + 0.005 * pad + 0.009 * shaft;
   const inside = bell(z - depth + 0.049, 0.036);
   return (

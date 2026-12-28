@@ -105,17 +105,34 @@ export class HandShutter {
       this.previous.copy(point);
       return false;
     }
-    const p = this.head.copy(point).project(camera);
-    const d = this.motion.copy(p).sub(this.previous.project(camera));
+    const p = this.head.copy(point).applyMatrix4(camera.matrixWorldInverse);
+    const depth = -p.z;
+    const previous = this.previous.applyMatrix4(camera.matrixWorldInverse);
+    if (depth <= camera.near || -previous.z <= camera.near) {
+      this.previous.copy(point);
+      return false;
+    }
+    p.applyMatrix4(camera.projectionMatrix);
+    const d = this.motion
+      .copy(p)
+      .sub(previous.applyMatrix4(camera.projectionMatrix));
     this.previous.copy(point);
     const active = side >= 0;
     d.z = 0;
-    d.multiplyScalar((active ? 6.75 : 8.25) / dt).clampLength(
-      0,
-      // A rapid sweep should still resolve three pads around a tile.
-      // Bound the projected exposure, not the speed of the actual hand.
-      active ? 0.026 : 0.036,
-    );
+    d.multiplyScalar((active ? 6.75 : 8.25) / dt);
+    if (active) {
+      // A fixed fraction of the screen can smear a distant tile all
+      // the way across its face. Measure the shutter in the plane of
+      // the grip, where one tile is 0.84 units wide. The lens consumes
+      // UV displacements (half of NDC) and can have an off-axis crop.
+      const projection = camera.projectionMatrix.elements;
+      const extent =
+        2 * depth * Math.hypot(d.x / projection[0], d.y / projection[5]);
+      const tileWidth = 0.84;
+      const limit = 0.42 * tileWidth;
+      if (extent > limit) d.multiplyScalar(limit / extent);
+    }
+    d.clampLength(0, active ? 0.026 : 0.036);
     if (d.lengthSq() <= (active ? 3e-6 : 1.06e-5)) return false;
     swipe.set(d.x, d.y, (1 + p.x) * 0.5, (1 + p.y) * 0.5);
     return true;

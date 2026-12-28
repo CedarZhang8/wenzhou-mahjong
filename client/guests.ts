@@ -1221,7 +1221,7 @@ void main(){
            // with the inside of the doubled rib in soft shadow.
            float quarter=exp(-2.67*(a-.646)*(a-.646));
            float chinLoad=clamp(.56+.34*nape.w+.33*nape.z-.29*tug,.12,1.);
-           float notch=local*quarter*(.172+.232*chinLoad);
+           float notch=local*quarter*(.068+.164*chinLoad);
            p.y-=notch;
            p.x+=.26*notch;
            p.z+=.37*notch;
@@ -1241,6 +1241,18 @@ void main(){
            p.y+=draw*(.482*nape.y-.668*nape.z);
            cavity*=1.+draw*.217*rumple;
            N.y+=draw*1.92*foldLine*rumple;
+           // The openwork panel lags behind the lifted shoulder.
+           // Shorten and shade the inner fold as the arm falls.
+           float acrossChest=position.y+.63*position.x-4.82-.355*shift+.24*tug;
+           float tucks=draw*exp(-.87*acrossChest*acrossChest);
+           float pullAcross=.39*breathing+.74*shrug-.79*tug+.34*settle;
+           float foldAngle=5.37*acrossChest-2.37*pullAcross+.7*sin(position.x*2.);
+           float relief=tucks*(.48+.34*pullAcross);
+           p.z+=.241*relief*cos(foldAngle);
+           p.y-=.247*tucks*pullAcross;
+           N.y+=.81*relief*sin(foldAngle);
+           N.x+=.37*relief*sin(foldAngle);
+           cavity*=1.+.26*relief*cos(foldAngle);
          }
          float gather=peak*(1.-smoothstep(-.1,1.7,position.z));
          float roll=position.y+.044*position.z-.36*position.x-6.75+.71*tug;
@@ -1935,6 +1947,18 @@ void main(){
            p.x+=arm*hanging*(.096*shrug+.136*lateral);
            p.y-=hanging*(.26*compressed+.16*shrug+.148*lateral);
            p.z-=.136*hanging*(lateral-compressed);
+           // Round the sleeve head under the yoke. The shoulder
+           // settles first, then the loose fold travels down the arm.
+           float seamArc=1.-smoothstep(.0,.284,flex);
+           float lagging=sin(3.14159*smoothstep(.048,.449,flex));
+           float drapeLine=flex*26.+1.45*normal.z-1.92*nape.z+1.37*shrug;
+           float releaseFold=lagging*(.33+compressed*.33+.47*nape.z);
+           float outside=max(.0,arm*normal.x);
+           p.y-=.146*outside*seamArc;
+           p.x-=arm*.164*outside*seamArc;
+           p+=N*.162*releaseFold*cos(drapeLine);
+           N.y+=.194*seamArc*outside-.573*releaseFold*sin(drapeLine);
+           fold+=1.72*releaseFold*cos(drapeLine);
         }
         p.y-=.137*shoulderEase*normal.z;
         p.z+=.155*shoulderEase*normal.z;
