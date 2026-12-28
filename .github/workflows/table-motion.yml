@@ -164,7 +164,7 @@ jobs:
           retention-days: 2
       - run: npm run build
       - run: npx playwright install --with-deps --no-shell chromium
-      - run: node tools/capture/gestures.mjs
+      - run: node tools/capture/gestures.mjs --check
         if: "!contains(github.event.head_commit.message, '[demo]') && !contains(github.event.head_commit.message, '[lens]')"
         env:
           BROWSER_CHANNEL: chromium

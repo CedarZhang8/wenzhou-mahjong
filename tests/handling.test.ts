@@ -610,3 +610,100 @@ test("a rejected release passes over the bank and ends in the precise original s
     }
   }
 });
+
+test("a rotated discard clears the banks and adjacent hand on its way back", () => {
+  const out = new Vector3(),
+    q = new Quaternion();
+  const local = new Vector3(),
+    inverse = new Quaternion();
+  const radius = (x: number, z: number) => {
+    local.set(x, 0, z).applyQuaternion(inverse);
+    return (
+      0.058 +
+      0.362 * Math.abs(local.x) +
+      0.512 * Math.abs(local.y) +
+      0.182 * Math.abs(local.z)
+    );
+  };
+  // Include each orientation of the field. A long edge at 45 degrees
+  // can meet a stack before the centre of the discard has moved.
+  const starts = [
+    [0, 5.8],
+    [4.5, 5.8],
+    [0, -5.8],
+    [-5.8, 4.5],
+    [5.8, -4.5],
+    [0, 0],
+  ] as const;
+  for (const pitch of [25, 55, 80])
+    for (const x of [-7.52, 7.52]) {
+      const rest = new Quaternion().setFromEuler(
+        new Euler(rackTilt(pitch, 0), 0.018, 0, "YXZ"),
+      );
+      const goal = new Vector3(x, supportRadius(rest), NEAR_RACK);
+      for (const [sx, sz] of starts)
+        for (const a of [-0.59, 0.79, Math.PI / 2, 2.3, Math.PI]) {
+          const path = {
+            from: new Vector3(sx, 0.24, sz),
+            rotation: new Quaternion().setFromEuler(
+              new Euler(-Math.PI / 2, a, 0, "YXZ"),
+            ),
+            duration: 300,
+            started: 0,
+          };
+          for (let i = 0; i <= 120; i++) {
+            recover(path, out, q, goal, rest, i / 120);
+            inverse.copy(q).invert();
+            const bottom = out.y - supportRadius(q);
+            const rx = radius(1, 0),
+              rz = radius(0, 1);
+            if (
+              (Math.abs(out.z) + rz > 6.54 && Math.abs(out.z) - rz < 7.93) ||
+              (Math.abs(out.x) + rx > 6.54 && Math.abs(out.z) < 7.96)
+            )
+              assert.ok(
+                bottom >= 0.96,
+                "corner still in the wall at step " + i,
+              );
+            if (
+              out.z + rz > NEAR_RACK - 0.363 &&
+              Math.abs(out.x - x) + rx > 0.485
+            )
+              assert.ok(
+                bottom >= 1.21,
+                "rotating across a neighbour at step " + i,
+              );
+          }
+          assert.ok(out.distanceTo(goal) < 1e-12 && q.angleTo(rest) < 1e-6);
+        }
+    }
+});
+
+test("a return from mid-table brakes before the rack without extending the gesture", () => {
+  const camera = new PerspectiveCamera(),
+    point = new Vector3(),
+    q = new Quaternion();
+  frameTable(camera, 1280, 720, 33, 98);
+  const tilt = rackTilt(33, 0);
+  const rest = new Quaternion().setFromEuler(new Euler(tilt, 0, 0));
+  const goal = new Vector3(-1.88, foot(tilt), NEAR_RACK);
+  const path = {
+    from: new Vector3(-4.1, 0.24, 3.35),
+    rotation: new Quaternion().setFromEuler(new Euler(-Math.PI / 2, 0, 0)),
+    duration: 275,
+    started: 0,
+  };
+  const prior = path.from.clone().project(camera),
+    last = path.rotation.clone();
+  for (let i = 1; i <= 17; i++) {
+    recover(path, point, q, goal, rest, Math.min(1, (i * 17) / path.duration));
+    point.project(camera);
+    assert.ok(
+      Math.hypot(640 * (point.x - prior.x), 360 * (point.y - prior.y)) < 29,
+    );
+    assert.ok(last.angleTo(q) < Math.PI / 20);
+    prior.copy(point);
+    last.copy(q);
+  }
+  assert.ok(prior.distanceTo(goal.project(camera)) < 1e-10);
+});

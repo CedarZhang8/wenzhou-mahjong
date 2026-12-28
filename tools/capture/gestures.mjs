@@ -245,6 +245,7 @@ try {
     sortPx: max(70, 286, "px"),
     dragPx: max(286, 702, "px"),
     dragDegrees: max(286, 702, "deg"),
+    releasePx: max(686, 702, "px"),
     returnPx: max(702, 1230, "px"),
     returnDegrees: max(702, 1230, "deg"),
     peakDraws: Math.max(...samples.map((s) => s.calls)),
@@ -257,6 +258,18 @@ try {
   );
   await page.evaluate(() => window.study.table.dispose());
   assert.deepEqual(errors, []);
+  if (process.argv.includes("--check")) {
+    // Only deterministic geometric and upload bounds. Comparing wall
+    // clock timings across shared software runners is not meaningful.
+    assert.equal(summary.pickupIntrusion, 0);
+    assert.ok(summary.sortPx < 29 && summary.dragPx < 15);
+    assert.ok(summary.dragDegrees < 8 && summary.releasePx < 1);
+    assert.ok(summary.returnPx < 29 && summary.returnDegrees < 9);
+    assert.deepEqual(samples.at(-1).position, samples[0].position);
+    assert.deepEqual(samples.at(-1).orientation, samples[0].orientation);
+    assert.equal(summary.repacks, 0);
+    assert.ok(summary.matrixBytes > 0 && summary.matrixBytes <= 16384);
+  }
 } finally {
   await browser?.close();
   await server.close();
