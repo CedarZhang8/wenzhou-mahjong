@@ -425,6 +425,7 @@ export class Optics {
     actor.prepare(renderer, camera);
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
+    return scale < 1;
   }
   dispose() {
     for (const t of this.textures) t.dispose();

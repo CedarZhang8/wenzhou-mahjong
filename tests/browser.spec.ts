@@ -850,9 +850,7 @@ test("development shadows keep the planted tile and elevated hand in either draw
   expect(p.empty).toEqual([0, 0, 0, 0]);
 });
 
-test("development scene: a dropped tile stays put through delayed acknowledgement and rolls back on rejection", async ({
-  page,
-}) => {
+async function interactiveScene(page: Page) {
   await page.goto("/");
   await page.evaluate(async () => {
     const modulePath = "/client/TableScene.ts";
@@ -888,6 +886,96 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
   });
   const box = (await page.locator("canvas").last().boundingBox())!;
   await page.waitForFunction(() => !(window as any).testScene.frame);
+  return box;
+}
+
+test("development scene: long drags sharpen at rest and GPU loss releases fingers without playing a tile", async ({
+  page,
+}) => {
+  const box = await interactiveScene(page);
+  const from = project(box, 0, 8),
+    to = project(box, 1.4, -0.6, 0.48);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 3 });
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  // Drive the desktop fallback at a known scale, even on the CI software GPU.
+  await page.evaluate(() => {
+    const w = window as any,
+      o = w.testScene.optics;
+    const software = o.software,
+      economy = o.output.material.uniforms.economy,
+      previous = economy.value,
+      step = o.motionScale.step;
+    w.exposures = [];
+    o.software = economy.value = false;
+    o.motionScale.step = (_: number, moving: boolean) => {
+      w.exposures.push(moving);
+      return moving ? 0.8 : 1;
+    };
+    w.resetScale = () => {
+      o.software = software;
+      economy.value = previous;
+      o.motionScale.step = step;
+    };
+  });
+  await page.mouse.move(to.x + 22, to.y);
+  await page.waitForFunction(() => !(window as any).testScene.frame);
+  const before = await page.evaluate(() => {
+    const w = window as any,
+      s = w.testScene;
+    w.resetScale();
+    return [
+      w.exposures,
+      s.held.size,
+      s.optics.buffer.viewport.z === s.renderer.domElement.width,
+    ];
+  });
+  expect(before).toEqual([[true, false], 1, true]);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.contextControl = w.testScene.renderer
+      .getContext()
+      .getExtension("WEBGL_lose_context");
+    w.contextControl.loseContext();
+  });
+  await page.waitForFunction(() => (window as any).testScene.contextLost);
+  await page.mouse.up();
+  expect(
+    await page.evaluate(() => {
+      const w = window as any,
+        s = w.testScene;
+      // The socket still delivers room changes while the GPU is unavailable.
+      s.update({ ...w.testState, hand: [{ ...w.testState.hand[0], x: -1.5 }] });
+      return [s.held.size, s.drags.size, s.frame, !!w.testCommand];
+    }),
+  ).toEqual([0, 0, 0, false]);
+  await page.evaluate(() => (window as any).contextControl.restoreContext());
+  await page.waitForFunction(() => {
+    const s = (window as any).testScene;
+    return !s.contextLost && !s.frame && s.renderer.info.render.calls > 0;
+  });
+  expect(
+    await page.evaluate(
+      () => (window as any).testScene.meshes.get("tile").position.x,
+    ),
+  ).toBeCloseTo(-1.5, 1);
+  const moved = project(box, -1.5, 8);
+  await page.mouse.move(moved.x, moved.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 3 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => (window as any).testCommand?.x)).toBeCloseTo(
+    1.4,
+    1,
+  );
+  await page.evaluate(() => (window as any).testScene.dispose());
+});
+
+test("development scene: a dropped tile stays put through delayed acknowledgement and rolls back on rejection", async ({
+  page,
+}) => {
+  const box = await interactiveScene(page);
   const from = project(box, 0, 8),
     to = project(box, 1.4, -0.6, 0.48);
   const drag = async () => {

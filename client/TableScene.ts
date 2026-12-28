@@ -25,7 +25,7 @@ import { Movements } from "./movements";
 import { MeldTurn } from "./meld-turn";
 import { overlap } from "../shared/tile-overlap";
 import { layoutUpdate } from "./layout-update";
-import { FeltTrack } from "./felt-track";
+import { FeltTrack, slideMs } from "./felt-track";
 import { approachVector } from "./transfer";
 import { Hands } from "./hands";
 import gripURL from "./art/grasp.bin?url";
@@ -37,6 +37,7 @@ import { makeTable } from "./table-model";
 import type { Snapshot, Pose } from "../shared/protocol";
 import {
   grain,
+  localRackOffset,
   wallPlacement,
   concealedRack,
   rackTilt,
@@ -130,6 +131,8 @@ export class TableScene {
   private preview = new Map<string, number>();
   private reduced = matchMedia("(prefers-reduced-motion: reduce)");
   private disposed = false;
+  private contextLost = false;
+  private dragInput = false;
   private meshes = new Map<string, THREE.Group>();
   private items = new Map<string, Item>();
   private drags = new Map<number, Drag>();
@@ -162,7 +165,7 @@ export class TableScene {
   private revealAt = 0;
   private invalidate = (duration = 350) => {
     this.focusOnly = false;
-    if (this.disposed || document.hidden) return;
+    if (this.disposed || document.hidden || this.contextLost) return;
     this.animateUntil = Math.max(
       this.animateUntil,
       performance.now() + (this.reduced.matches ? 0 : duration),
@@ -247,6 +250,7 @@ export class TableScene {
     canvas.addEventListener("pointercancel", this.cancel);
     canvas.addEventListener("lostpointercapture", this.cancel);
     canvas.addEventListener("contextmenu", this.context);
+    canvas.addEventListener("webglcontextlost", this.lost);
     canvas.addEventListener("webglcontextrestored", this.restored);
     window.addEventListener("blur", this.cancelAll);
     document.addEventListener("visibilitychange", this.visibility);
@@ -259,12 +263,24 @@ export class TableScene {
     this.invalidate(duration);
   }
   private context = (e: Event) => e.preventDefault();
-  private restored = () => {
-    // Synchronisation objects from a lost context are no longer valid.
+  private lost = (e: Event) => {
+    // A suspended tablet can lose its GPU while the socket stays alive.
+    // Stop using stale hit targets and keep processing room snapshots.
+    e.preventDefault();
+    this.contextLost = true;
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
     this.pending = null;
+    this.dragInput = false;
+    this.cancelAll();
+  };
+  private restored = () => {
+    this.contextLost = false;
+    this.pending = null;
+    this.lastRender = 0;
     this.optics.restore();
     this.actor.restore();
-    this.invalidate(0);
+    this.resize();
   };
   private seat() {
     return (
@@ -286,6 +302,7 @@ export class TableScene {
     return this.rotate(x, z, (this.seat() * Math.PI) / 2);
   }
   private resize() {
+    if (this.contextLost) return;
     this.invalidate(0);
     const w = this.host.clientWidth,
       h = this.host.clientHeight;
@@ -374,17 +391,16 @@ export class TableScene {
   // Match the first and last animated transforms to the actual visible
   // instances, including tiny variations in spacing, pitch and factory finish.
   private placement(item: Item) {
-    const patina = grain(item.id),
-      jitter = grain(item.id + "-z") - 0.5;
+    const { patina, dx, dz, turn } = localRackOffset(item.id);
     const at = new THREE.Vector3(item.x, item.y, item.z);
     let yaw = -item.angle;
     let tilt = item.flat ? (item.hidden ? Math.PI / 2 : -Math.PI / 2) : 0;
     if (item.type === "hand") {
       tilt = rackTilt(this.pitch, patina - 0.5);
-      at.x += 0.043 * (patina - 0.5);
-      at.z += jitter * 0.152;
+      at.x += dx;
+      at.z += dz;
       at.y = foot(tilt);
-      yaw += (grain(item.id + "-yaw") - 0.5) * 0.08;
+      yaw += turn;
     }
     return { at, yaw, tilt, patina };
   }
@@ -477,6 +493,7 @@ export class TableScene {
         if (change === "discards") {
           const yaw = (this.seat() * Math.PI) / 2;
           const now = performance.now();
+          let duration = slideMs;
           for (let i = 0; i < snapshot.publicTiles.length; i++) {
             const a = previous.publicTiles[i],
               b = snapshot.publicTiles[i];
@@ -491,12 +508,12 @@ export class TableScene {
             ) {
               item.track ??= new FeltTrack();
               item.track.move(now, item, local.x, local.z, b.angle - yaw);
-            }
+            } else duration = 310;
             item.x = local.x;
             item.z = local.z;
             item.angle = b.angle - yaw;
           }
-          this.invalidate(310);
+          this.invalidate(duration);
         } else if (
           this.held.size &&
           (previous.paused !== snapshot.paused ||
@@ -863,9 +880,7 @@ export class TableScene {
       if (!this.meshes.has(item.id)) {
         const mesh = this.factory.make(item.kind);
         mesh.userData.id = item.id;
-        mesh.userData.patina = grain(item.id);
-        mesh.userData.jitter = grain(item.id + "-z") - 0.5;
-        mesh.userData.turn = (grain(item.id + "-yaw") - 0.5) * 0.08;
+        Object.assign(mesh.userData, localRackOffset(item.id));
         mesh.traverse((child) => (child.userData.id = item.id));
         mesh.position.set(item.x, item.y, item.z);
         this.meshes.set(item.id, mesh);
@@ -982,7 +997,8 @@ export class TableScene {
   // A mouse hovering over a still table only needs the lens pass. Any
   // pending scene change (including a drag) takes priority over this path.
   private requestFocusFrame() {
-    if (this.frame || document.hidden || this.disposed) return;
+    if (this.frame || document.hidden || this.disposed || this.contextLost)
+      return;
     this.focusOnly = true;
     this.frame = requestAnimationFrame(this.animate);
   }
@@ -990,6 +1006,7 @@ export class TableScene {
     if (this.optics.focusAt()) this.requestFocusFrame();
   };
   private aim(e: PointerEvent) {
+    if (this.contextLost) return false;
     const box = this.renderer.domElement.getBoundingClientRect();
     if (!box.width || !box.height) {
       this.cancelAll();
@@ -1025,6 +1042,7 @@ export class TableScene {
     drag.pose.angle = wrapAngle(
       drag.pose.angle + wheelTurn(e.deltaY, e.deltaMode),
     );
+    this.dragInput = true;
     this.invalidate(0);
   };
   private endTwist() {
@@ -1135,6 +1153,7 @@ export class TableScene {
       const point = this.project();
       if (point) {
         this.twist.dial.turn(this.twist.drag.pose, point);
+        this.dragInput = true;
         this.invalidate(0);
       }
       e.preventDefault();
@@ -1150,6 +1169,7 @@ export class TableScene {
     const point = this.project();
     if (!point) return;
     const now = performance.now();
+    this.dragInput = true;
     const first = !drag.moved;
     if (first) {
       drag.moved = true;
@@ -1535,7 +1555,7 @@ export class TableScene {
   }
   private animate = () => {
     this.frame = 0;
-    if (document.hidden || this.disposed) return;
+    if (document.hidden || this.disposed || this.contextLost) return;
     const now = performance.now(),
       finalFrame = now >= this.animateUntil;
     if (this.software && !this.frameAvailable(now)) {
@@ -1623,16 +1643,16 @@ export class TableScene {
         continue;
       }
       const rack = item.type === "hand";
-      const grainX = rack ? mesh.userData.patina - 0.5 : 0,
-        grainZ = rack ? mesh.userData.jitter : 0,
-        turn = rack ? mesh.userData.turn : 0;
-      let handTilt = rack ? rackTilt(this.pitch, grainX) : 0;
+      const turn = rack ? mesh.userData.turn : 0;
+      let handTilt = rack
+        ? rackTilt(this.pitch, mesh.userData.patina - 0.5)
+        : 0;
       const support = rack ? foot(handTilt) : item.y;
       const flight = this.flights.get(id),
         to = target.set(
-          (this.preview.get(id) ?? item.x) + 0.043 * grainX,
+          (this.preview.get(id) ?? item.x) + (rack ? mesh.userData.dx : 0),
           support + (item.type === "hand" && this.selected === id ? 0.25 : 0),
-          item.z + grainZ * 0.152,
+          item.z + (rack ? mesh.userData.dz : 0),
         );
       const path = this.returns.get(id);
       if (path && rack) {
@@ -1762,7 +1782,9 @@ export class TableScene {
       (this.animateUntil - now) * 0.001,
     );
     this.actor.fitSleeve(posture, now * 0.001);
-    this.optics.render(
+    // An uninterrupted drag outlives the pickup animation. Only a scaled
+    // exposure needs an extra full-resolution frame when the finger stops.
+    const scaled = this.optics.render(
       this.renderer,
       this.scene,
       this.camera,
@@ -1776,8 +1798,9 @@ export class TableScene {
           this.flights.size > 0 ||
           this.returns.size > 0 ||
           (!!this.view && !this.drags.size) ||
-          (!finalFrame && dragging.size > 0)),
+          (dragging.size > 0 && (!finalFrame || this.dragInput))),
     );
+    this.dragInput = false;
     const canvas = this.renderer.domElement;
     if (
       (!reveal || this.reduced.matches || now - this.revealAt >= 1700) &&
@@ -1789,7 +1812,8 @@ export class TableScene {
       canvas.setAttribute("aria-busy", "false");
     if (
       !this.frame &&
-      (!finalFrame ||
+      (scaled ||
+        !finalFrame ||
         this.flights.size > 0 ||
         (this.view && !this.drags.size) ||
         this.returns.size > 0 ||
@@ -1836,6 +1860,7 @@ export class TableScene {
     c.removeEventListener("pointercancel", this.cancel);
     c.removeEventListener("lostpointercapture", this.cancel);
     c.removeEventListener("contextmenu", this.context);
+    c.removeEventListener("webglcontextlost", this.lost);
     c.removeEventListener("webglcontextrestored", this.restored);
     const gl = this.renderer.getContext();
     if (this.pending && "deleteSync" in gl && !gl.isContextLost())

@@ -4,7 +4,7 @@ import { wrapAngle } from "./handling";
 // Remote table positions arrive roughly every 90 ms. Carry velocity
 // between consecutive samples with a bounded cubic. Stop exactly at the
 // last confirmed pose if the player lets go or a packet is delayed.
-const duration = 150;
+export const slideMs = 150;
 function limit(speed: number, distance: number) {
   if (speed * distance <= 0) return 0;
   // This bound keeps the entire cubic between the confirmed endpoints.
@@ -19,7 +19,7 @@ export class FeltTrack implements Pose {
   private distance = { x: 0, z: 0, angle: 0 };
   private velocity = { x: 0, z: 0, angle: 0 };
   private progress(at: number) {
-    return Math.max(0, Math.min(1, (at - this.start) / duration));
+    return Math.max(0, Math.min(1, (at - this.start) / slideMs));
   }
   // Set the exact target separately on the final frame. In particular
   // the network's -pi..pi representation can differ by one full turn.
