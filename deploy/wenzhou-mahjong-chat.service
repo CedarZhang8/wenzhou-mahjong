@@ -1,0 +1,23 @@
+[Unit]
+Description=Wenzhou Mahjong room chat
+After=wenzhou-mahjong.service
+[Service]
+Type=simple
+User=wenzhou-mahjong
+Group=wenzhou-mahjong
+WorkingDirectory=/srv/wenzhou-mahjong/chat-current
+ExecStart=/opt/wenzhou-mahjong/node/bin/node dist/server/chat-service.js
+Environment=NODE_ENV=production
+Environment=DATABASE_PATH=/var/lib/wenzhou-mahjong/mahjong.db
+Environment=CHAT_PORT=8788
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+MemoryMax=192M
+CPUQuota=40%
+TasksMax=48
+[Install]
+WantedBy=multi-user.target

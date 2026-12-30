@@ -1,4 +1,6 @@
 import { useState } from "react";
+import logo from "../art/logo.webp";
+import { WindowLight } from "./WindowLight";
 import { Icon } from "./Icon";
 export function Lobby({
   onEnter,
@@ -20,33 +22,30 @@ export function Lobby({
     [code, setCode] = useState(invited);
   return (
     <div className="lobby-shade">
+      <WindowLight />
       <section className="lobby-panel" aria-label="进入牌桌">
-        <div className="lobby-title">
-          <span className="line" />
-          <span>熟悉的人，围坐一桌</span>
-        </div>
-        <h1>牌桌上的闲时光。</h1>
-        <p className="intro">
-          开一桌温州麻将，邀朋友来坐。
-          <br />
-          拿起牌，慢慢理，按自己的习惯来。
-        </p>
+        <h1>
+          <img src={logo} alt="瓯间 · 温州麻将" fetchPriority="high" />
+        </h1>
         <form
           onSubmit={(e) => {
             e.preventDefault();
             onEnter(name.trim(), capacity, tab === "join" ? code : undefined);
           }}
         >
-          <label htmlFor="nickname">你的称呼</label>
-          <input
-            id="nickname"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={14}
-            placeholder="朋友怎么称呼你"
-            autoComplete="nickname"
-            required
-          />
+          <div className="name-field">
+            <Icon name="person" size={26} />
+            <input
+              id="nickname"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={14}
+              aria-label="你的称呼"
+              placeholder="你的称呼"
+              autoComplete="nickname"
+              required
+            />
+          </div>
           <div className="tabs" role="tablist" aria-label="进入方式">
             <button
               type="button"
@@ -67,7 +66,6 @@ export function Lobby({
           </div>
           {tab === "create" ? (
             <div className="capacity">
-              <span>这一桌几个人</span>
               <div>
                 {([3, 4] as const).map((n) => (
                   <button
@@ -83,9 +81,9 @@ export function Lobby({
             </div>
           ) : (
             <div className="code-input">
-              <label htmlFor="join-code">房间码</label>
               <input
                 id="join-code"
+                aria-label="房间码"
                 inputMode="numeric"
                 pattern="[0-9]{6}"
                 maxLength={6}
@@ -109,7 +107,7 @@ export function Lobby({
               : tab === "create"
                 ? "创建房间"
                 : "加入房间"}
-            <Icon name="arrow" />
+            <Icon name="arrow" size={28} />
           </button>
         </form>
         {recentCode && (
@@ -121,18 +119,7 @@ export function Lobby({
             返回房间 {recentCode}
           </button>
         )}
-        <p className="lobby-note">
-          本版可联机发牌、理牌与轮流摸打；吃碰杠胡及计分尚未开放。
-        </p>
       </section>
-      <div className="lobby-side-note">
-        <span>瓯</span>
-        <p>
-          一张桌，一手牌。
-          <br />
-          留一点时间给朋友。
-        </p>
-      </div>
     </div>
   );
 }

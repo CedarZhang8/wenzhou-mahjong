@@ -1,20 +1,35 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TableScene, type SceneCommand } from "./TableScene";
+import type { Showdown } from "./showdown";
 import type { Snapshot } from "../shared/protocol";
-export function TableView({
+export default function TableView({
   snapshot,
+  reveal,
+  replay,
   active,
+  covered,
+  pendingAction,
   send,
   selected,
   onSelect,
-  overhead,
+  pitch,
+  zoom,
+  yaw,
+  economy,
 }: {
   snapshot: Snapshot | null;
+  reveal: Showdown | null;
+  replay: number;
   active: boolean;
+  covered: boolean;
+  pendingAction: boolean;
   send: SceneCommand;
   selected: string | null;
   onSelect: (id: string | null) => void;
-  overhead: boolean;
+  pitch: number;
+  zoom: number;
+  yaw: number;
+  economy: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null),
     scene = useRef<TableScene | null>(null),
@@ -23,11 +38,11 @@ export function TableView({
   const [error, setError] = useState("");
   sendRef.current = send;
   selectRef.current = onSelect;
-  useEffect(() => {
+  useLayoutEffect(() => {
     try {
       scene.current = new TableScene(
         ref.current!,
-        (c) => sendRef.current(c),
+        (c, onResult) => sendRef.current(c, onResult),
         (id) => selectRef.current(id),
       );
     } catch {
@@ -35,12 +50,23 @@ export function TableView({
     }
     return () => scene.current?.dispose();
   }, []);
-  useEffect(() => scene.current?.setActive(active), [active]);
-  useEffect(() => {
-    scene.current?.update(snapshot);
-  }, [snapshot]);
+  useEffect(() => scene.current?.setEconomy(economy), [economy]);
+  useLayoutEffect(
+    () => scene.current?.setActive(active, covered),
+    [active, covered],
+  );
+  useLayoutEffect(() => {
+    scene.current?.update(
+      snapshot && (reveal || pendingAction)
+        ? { ...snapshot, ...(reveal ? { reveal, replay } : {}), pendingAction }
+        : snapshot,
+    );
+  }, [snapshot, reveal, replay, pendingAction]);
   useEffect(() => scene.current?.setSelection(selected), [selected]);
-  useEffect(() => scene.current?.setView(overhead), [overhead]);
+  useEffect(
+    () => scene.current?.setView(pitch, zoom, yaw, true),
+    [pitch, zoom, yaw],
+  );
   return (
     <div className="table-canvas" ref={ref}>
       {error && (
