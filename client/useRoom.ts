@@ -82,6 +82,10 @@ export function useRoom() {
       // A snapshot can arrive after the input event but before React's
       // next render. Never stamp an old intent with a newer turn/revision.
       const guarded = command as Record<string, unknown>;
+      if ("roundId" in guarded && guarded.roundId !== state?.roundId) {
+        onResult?.(false);
+        return;
+      }
       if (
         (command.type === "discard" || command.type === "choose") &&
         (!state ||
@@ -128,7 +132,10 @@ export function useRoom() {
       `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`,
     );
     socket.current = ws;
-    ws.onopen = () => ws.send(JSON.stringify(auth.current));
+    ws.onopen = () => {
+      if (socket.current === ws && auth.current)
+        ws.send(JSON.stringify(auth.current));
+    };
     ws.onmessage = (e) => {
       if (socket.current !== ws) return;
       const message = JSON.parse(e.data) as ServerMessage;
@@ -268,6 +275,7 @@ export function useRoom() {
       );
     };
     ws.onerror = () => {
+      if (socket.current !== ws) return;
       setError("暂时连接不上牌桌，正在尝试恢复");
     };
   }, []);

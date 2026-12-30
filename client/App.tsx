@@ -120,7 +120,12 @@ export default function App() {
     if (!s?.game || room.busy) return;
     const label = actionNames[option.type];
     room.send(
-      { type: "choose", optionId: option.id, revision: s.game.revision },
+      {
+        type: "choose",
+        roundId: s.roundId,
+        optionId: option.id,
+        revision: s.game.revision,
+      },
       (ok) => {
         if (ok && decision) setReceipt({ key: decision, label });
       },
@@ -193,6 +198,7 @@ export default function App() {
     if (!tile || isHand) return;
     room.send({
       type: "movePublic",
+      roundId: s?.roundId,
       tileId: tile.id,
       x: tile.x,
       z: tile.z,
@@ -243,7 +249,7 @@ export default function App() {
       setInvite(true);
     }
   };
-  let title = "",
+  let title: React.ReactNode = "",
     detail = "";
   if (s) {
     const current = s.players.find((p) => p.id === s.turnId);
@@ -270,14 +276,17 @@ export default function App() {
           : "这一手，慢慢收好";
       detail = s.game ? "核对账单，准备下一局" : "余牌 8 张 · 本次理牌体验结束";
     } else if (s.paused) {
-      title = `等${
-        s.game?.response
-          ? s.players
-              .filter((p) => !p.online)
-              .map((p) => p.name)
-              .join("、")
-          : (current?.name ?? "朋友")
-      }回来`;
+      const waitingFor = s.game?.response
+        ? s.players
+            .filter((p) => !p.online)
+            .map((p) => p.name)
+            .join("、")
+        : current?.name;
+      title = (
+        <>
+          等<bdi title={waitingFor}>{waitingFor || "朋友"}</bdi>回来
+        </>
+      );
     } else if (s.game?.phase === "response") {
       title =
         receipt && receipt.key === decision && s.game.response?.answered
@@ -285,9 +294,13 @@ export default function App() {
           : "等待吃碰杠胡响应";
     } else {
       title =
-        s.turnId === s.myId
-          ? "轮到你出牌"
-          : `${current?.name ?? "朋友"}正在出牌`;
+        s.turnId === s.myId ? (
+          "轮到你出牌"
+        ) : (
+          <>
+            <bdi title={current?.name}>{current?.name ?? "朋友"}</bdi>正在出牌
+          </>
+        );
     }
   }
   const mine =

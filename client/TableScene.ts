@@ -1350,11 +1350,21 @@ export class TableScene {
         )
           return;
         this.reorders.add(drag);
-        this.send({ type: "moveHand", tileId: drag.id, x, z, angle }, () => {
-          this.reorders.delete(drag);
-          this.previewRow();
-          this.invalidate();
-        });
+        this.send(
+          {
+            type: "moveHand",
+            roundId: this.snapshot?.roundId,
+            tileId: drag.id,
+            x,
+            z,
+            angle,
+          },
+          () => {
+            this.reorders.delete(drag);
+            this.previewRow();
+            this.invalidate();
+          },
+        );
       } else if (final && this.canDiscard(drag)) {
         const w = this.toWorld(x, z);
         if (inField(x, z, this.seat())) {
@@ -1374,6 +1384,7 @@ export class TableScene {
           this.send(
             {
               type: "discard",
+              roundId: this.snapshot?.roundId,
               turnIndex: drag.turn,
               tileId: drag.id,
               ...w,
@@ -1407,6 +1418,7 @@ export class TableScene {
         this.send(
           {
             type: "movePublic",
+            roundId: this.snapshot?.roundId,
             tileId: drag.id,
             ...w,
             angle: angle + (this.seat() * Math.PI) / 2,

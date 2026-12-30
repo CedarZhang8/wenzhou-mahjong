@@ -50,6 +50,28 @@
   border-radius: 24px;
   pointer-events: none;
 }
+/* Keep the action verb and the first control separate, even at 14 CJK
+   characters. The avatar and the full nickname are still available above. */
+.turn-status strong:has(bdi) {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: baseline;
+}
+.turn-status bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 7em;
+}
+@media (min-width: 721px) {
+  .bottom-bar:not(.choosing):has(.turn-status) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(
+        max-content,
+        1fr
+      );
+    column-gap: 10px;
+  }
+}
 button.sound-toggle {
   color: var(--gold);
   min-width: 44px;
@@ -75,11 +97,17 @@ button.sound-toggle[aria-label="开启音效"] {
   overscroll-behavior: contain;
 }
 .hand-tray .tile-buttons {
+  --tile-gap: 4px;
+  gap: var(--tile-gap);
+  max-width: min(90vw, calc(95vw - 50px));
   padding: 8px 4px;
   scroll-padding: 10px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .hand-tray .tile-buttons button {
-  width: clamp(36px, 4.55vw, 56px);
+  width: clamp(34px, calc((90vw - 80px) / 17), 56px);
   height: auto;
   aspect-ratio: 0.74;
   padding: 3px;
@@ -88,6 +116,46 @@ button.sound-toggle[aria-label="开启音效"] {
     0 3px #b7a385,
     0 5px #182a218c;
   transition: transform 0.14s ease;
+}
+@media (min-width: 650px) {
+  .hand-tray .tile-buttons button {
+    cursor: grab;
+    touch-action: pan-y;
+  }
+}
+@media (max-width: 920px) {
+  .hand-tray {
+    padding-inline: 10px;
+  }
+  .hand-tray .tile-buttons {
+    --tile-gap: 2px;
+    max-width: 92vw;
+  }
+  .hand-tray .tile-buttons button {
+    width: clamp(32px, calc((92vw - 44px) / 17), 49px);
+  }
+}
+@media (max-width: 649px) {
+  .hand-tray .drag-hint {
+    display: none;
+  }
+}
+.hand-tray .tile-buttons[data-sorting] button {
+  transition: translate 105ms ease-out;
+}
+.hand-tray .tile-buttons button[data-shift="left"] {
+  translate: calc(-100% - var(--tile-gap));
+}
+.hand-tray .tile-buttons button[data-shift="right"] {
+  translate: calc(100% + var(--tile-gap));
+}
+.hand-tray .tile-buttons button[aria-pressed="true"][data-shift="held"] {
+  position: relative;
+  z-index: 1;
+  translate: var(--held-x, 0);
+  transition: none;
+  cursor: grabbing;
+  filter: brightness(1.08);
 }
 .hand-tray .tile-buttons button[aria-pressed="true"] {
   border-color: #ffc757;
@@ -401,6 +469,7 @@ button.sound-toggle[aria-label="开启音效"] {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .hand-tray .tile-buttons[data-sorting] button,
   .hand-tray .tile-buttons button,
   .turn-clock circle:last-child {
     transition: none;
