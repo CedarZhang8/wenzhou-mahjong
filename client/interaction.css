@@ -1,0 +1,406 @@
+/* A drag label is deliberately outside the depth-of-field pass. */
+.drag-label:not([hidden]) {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  user-select: none;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  white-space: nowrap;
+  background: rgba(5, 32, 28, 0.95);
+  border: 1px solid #f0cf8a99;
+  box-shadow: 0 3px 15px #18120555;
+  padding: 4px 13px 4px 6px;
+  border-radius: 9px;
+  font:
+    600 14px/1.3 system-ui,
+    sans-serif;
+  color: #fff4d7;
+}
+.drag-label.is-drop {
+  background: linear-gradient(170deg, #ffedbf, #edc174);
+  border-color: #fff4cb;
+  color: #1b2819;
+}
+.drag-label img,
+.claim-bar img {
+  flex: none;
+  width: 22px;
+  height: 29px;
+  padding: 2px;
+  background: linear-gradient(#fffef3, #efe4c8);
+  box-shadow: 0 2px 0 #bea378;
+  object-fit: contain;
+  border-radius: 3px;
+}
+.immersive-turn {
+  position: absolute;
+  z-index: 2;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  font: 600 16px/1 var(--serif);
+  letter-spacing: 0.09em;
+  color: #ffe2a2;
+  padding: 9px 18px;
+  background: #031d19cc;
+  border: 1px solid #cbb0788c;
+  border-radius: 24px;
+  pointer-events: none;
+}
+button.sound-toggle {
+  color: var(--gold);
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+}
+button.sound-toggle:hover,
+button.sound-toggle:focus-visible {
+  background: #ffefcc10;
+}
+button.sound-toggle[aria-label="开启音效"] {
+  color: #c7cabb;
+}
+.view-panel input[type="range"] {
+  touch-action: pan-y;
+  cursor: pointer;
+}
+.view-panel:has(#table-volume) {
+  max-height: calc(100dvh - var(--bar) - var(--foot) - 20px);
+  overscroll-behavior: contain;
+}
+.hand-tray {
+  overscroll-behavior: contain;
+}
+.hand-tray .tile-buttons {
+  padding: 8px 4px;
+  scroll-padding: 10px;
+}
+.hand-tray .tile-buttons button {
+  width: clamp(36px, 4.55vw, 56px);
+  height: auto;
+  aspect-ratio: 0.74;
+  padding: 3px;
+  background: linear-gradient(160deg, #fffbeb, #ebe1c7);
+  box-shadow:
+    0 3px #b7a385,
+    0 5px #182a218c;
+  transition: transform 0.14s ease;
+}
+.hand-tray .tile-buttons button[aria-pressed="true"] {
+  border-color: #ffc757;
+  box-shadow:
+    0 3px #b88029,
+    0 0 0 2px #ffe4a8;
+  transform: translateY(-4px);
+}
+.hand-tray .tile-adjust > span {
+  font-size: 14px;
+  color: var(--ivory);
+  font-variant-numeric: tabular-nums;
+}
+.hand-tray .tile-adjust > button {
+  min-width: 48px;
+  min-height: 44px;
+  touch-action: manipulation;
+}
+.hand-tray .tray-discard:not(:disabled) {
+  margin-left: 8px;
+  color: #172d23;
+  background: #f3cf8c;
+  font-weight: 700;
+}
+
+/* Keep the response in one place. Knock-on snapshots and a countdown
+   never resize the 3D viewport. Only the available play choices wrap. */
+.bottom-bar.choosing {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.bottom-bar.choosing .me {
+  display: none;
+}
+.bottom-bar.responding {
+  grid-template-columns: minmax(0, 1fr);
+}
+.responding .bottom-actions {
+  position: absolute;
+  right: 12px;
+}
+.responding .bottom-actions > button,
+.responding .room-chat > :not(.barrage) {
+  display: none;
+}
+.responding .room-chat {
+  width: 0;
+  height: 0;
+  border: none;
+  margin: 0;
+}
+.claim-bar,
+.claim-fixed,
+.claim-choices,
+.response-source {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(6px, 0.75vw, 12px);
+}
+.claim-bar {
+  min-width: 0;
+  gap: clamp(9px, 1.6vw, 24px);
+  font-size: clamp(16px, 1.35vw, 21px);
+}
+.claim-choices {
+  min-width: 0;
+  flex-wrap: wrap;
+  /* A rare combination of multiple kong options on a small display. */
+  max-height: min(36dvh, 160px);
+  overflow-y: auto;
+  align-content: safe center;
+  padding: 2px;
+}
+.claim-fixed,
+.response-source {
+  flex-shrink: 0;
+}
+.claim-fixed {
+  border-left: 1px solid #e6ca8742;
+  padding-left: clamp(9px, 1.5vw, 22px);
+}
+.response-source {
+  font:
+    500 14px/1.35 system-ui,
+    sans-serif;
+}
+.response-name {
+  display: grid;
+  text-align: left;
+  white-space: nowrap;
+}
+.response-name span {
+  max-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #cfddcf;
+  font-size: 12px;
+}
+.response-name b {
+  color: var(--gold);
+}
+.claim-bar .offered-tile {
+  width: 30px;
+  height: 40px;
+  border-radius: 4px;
+}
+.turn-prompt {
+  color: var(--gold);
+  white-space: nowrap;
+}
+.turn-clock {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 42px;
+  width: 42px;
+  color: #ffda92;
+  font:
+    600 16px/1 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.turn-clock[aria-label="响应暂停"] {
+  font-size: 12px;
+}
+.turn-clock svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke-width: 2.6;
+  stroke: currentColor;
+}
+.turn-clock circle:first-child {
+  opacity: 0.19;
+}
+.turn-clock circle:last-child {
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.38s linear;
+}
+.turn-clock.urgent {
+  color: #ffa284;
+}
+.claim-bar button {
+  flex: none;
+  min-height: 44px;
+  border-radius: 9px;
+  padding: 0 clamp(8px, 1.12vw, 20px);
+  border: 1px solid #debe7999;
+  background: linear-gradient(165deg, #235349, #0c3730);
+  box-shadow:
+    inset 0 1px #fff1,
+    0 2px 3px #0002;
+  color: #fff1d5;
+  gap: 4px;
+  touch-action: manipulation;
+}
+.claim-bar button:focus-visible {
+  outline-offset: -3px;
+}
+.claim-bar button strong {
+  font-size: 1.1em;
+}
+.claim-bar button:has(img) strong {
+  margin-right: 3px;
+}
+.claim-bar button small {
+  font:
+    500 14px system-ui,
+    sans-serif;
+}
+.claim-fixed button {
+  min-width: clamp(54px, 5.4vw, 86px);
+}
+.claim-bar button[data-action="pass"] {
+  background: transparent;
+  color: #ecdab6;
+  margin-left: 4px;
+  border-color: #f0cf9159;
+}
+.claim-bar button[data-action="win"] {
+  color: #3b2007;
+  border-color: #ffe6a3;
+  background: linear-gradient(140deg, #ffebaf, #edb55f);
+  text-shadow: 0 1px #ffedc299;
+}
+@media (min-width: 1101px) {
+  .bottom-bar.choosing:not(.responding) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr) auto;
+  }
+  .bottom-bar.choosing:not(.responding) .me {
+    display: flex;
+  }
+}
+@media (max-width: 1100px) {
+  .claim-bar.dense button {
+    padding-inline: 8px;
+  }
+  .claim-bar.dense .response-name span {
+    max-width: 5.4em;
+  }
+}
+@media (max-width: 900px) {
+  .bottom-bar.choosing:not(.responding)
+    .bottom-actions
+    > button[aria-label="旋转"],
+  .bottom-bar.choosing:not(.responding)
+    .bottom-actions
+    > button[aria-label="牌墙校验"] {
+    display: none;
+  }
+  .claim-bar {
+    justify-content: safe center;
+  }
+  .claim-bar .turn-prompt {
+    display: none;
+  }
+  .claim-bar.dense .response-name {
+    display: none;
+  }
+  .claim-bar.dense {
+    gap: 8px;
+  }
+  .claim-bar button {
+    padding-inline: 8px;
+  }
+  .claim-bar img {
+    width: 20px;
+    height: 27px;
+  }
+  .claim-bar .claim-fixed {
+    gap: 6px;
+    padding-left: 8px;
+  }
+  .claim-bar .claim-fixed button {
+    min-width: 46px;
+  }
+}
+@media (max-width: 720px) {
+  .claim-bar .response-name {
+    display: none;
+  }
+  .claim-bar.dense button,
+  .claim-bar button {
+    padding-inline: 5px;
+    gap: 2px;
+  }
+  .claim-bar .claim-choices,
+  .claim-bar .claim-fixed {
+    gap: 5px;
+  }
+  .claim-bar .claim-fixed button {
+    min-width: 44px;
+  }
+  .turn-clock {
+    width: 36px;
+    height: 36px;
+  }
+  .claim-bar .offered-tile {
+    width: 26px;
+    height: 35px;
+  }
+  .topbar {
+    grid-template-columns: auto 1fr auto;
+    gap: 5px;
+  }
+  .topbar .match-status {
+    justify-self: center;
+    gap: 7px;
+    font-size: 13px;
+  }
+  .topbar .header-actions button {
+    min-width: 37px;
+  }
+  .topbar .room-label {
+    font-size: 13px;
+  }
+  .hand-tray .tile-adjust {
+    gap: 5px;
+  }
+  .hand-tray .tile-adjust > span {
+    font-size: 13px;
+    margin-right: 3px;
+  }
+}
+@media (max-width: 620px) {
+  .claim-bar.dense .claim-choices {
+    padding: 5px;
+    background: #092823;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .bottom-bar.responding:has(.dense) {
+    height: 100px;
+  }
+  .topbar .match-status > span:first-child {
+    display: none;
+  }
+}
+@media (max-height: 550px) {
+  .hand-tray .tile-buttons button {
+    max-width: 40px;
+  }
+  .hand-tray .tile-adjust > button {
+    min-height: 42px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hand-tray .tile-buttons button,
+  .turn-clock circle:last-child {
+    transition: none;
+  }
+}

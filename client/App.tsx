@@ -3,7 +3,7 @@ import {
   GameControls,
   GameStatus,
 } from "./components/GameControls";
-import { useEffect, useState, lazy, Suspense } from "react";
+import { useEffect, useRef, useState, lazy, Suspense } from "react";
 import type { Showdown } from "./showdown";
 import { useRoom } from "./useRoom";
 import { Seat } from "./components/Seat";
@@ -11,7 +11,12 @@ import { RoomChat } from "./components/RoomChat";
 import { Lobby } from "./components/Lobby";
 import { Icon } from "./components/Icon";
 import { views, type TableViewpoint } from "./views";
-import { tileAsset, tileName } from "./tile-names";
+import { HandTray } from "./components/HandTray";
+import { SoundButton, Volume } from "./components/Sound";
+import { actionNames } from "./components/ClaimBar";
+import type { ActionOption } from "../shared/game";
+import { decisionKey, needsResponse, turnKey } from "./play-intent";
+import { playCue, unlockSound } from "./sounds";
 import { preload } from "react-dom";
 import faces from "./art/faces.webp";
 import resin from "./art/resin.webp";
@@ -89,6 +94,47 @@ export default function App() {
     [invite, setInvite] = useState(false),
     [copied, setCopied] = useState(false),
     [tray, setTray] = useState(false);
+  const responding = needsResponse(s);
+  const priority = turnKey(s);
+  const decision = decisionKey(s);
+  const lastPriority = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      priority &&
+      priority !== lastPriority.current &&
+      room.status === "online" &&
+      !s?.paused
+    ) {
+      if (responding) {
+        playCue("rack");
+        playCue("tap", 0, 122);
+      } else if (s?.phase === "playing") playCue("tap");
+    }
+    lastPriority.current = priority;
+  }, [priority, responding, room.status, s?.paused]);
+  const [receipt, setReceipt] = useState<{ key: string; label: string } | null>(
+    null,
+  );
+  const choose = (option: ActionOption) => {
+    if (!s?.game || room.busy) return;
+    const label = actionNames[option.type];
+    room.send(
+      { type: "choose", optionId: option.id, revision: s.game.revision },
+      (ok) => {
+        if (ok && decision) setReceipt({ key: decision, label });
+      },
+    );
+  };
+  useEffect(() => {
+    if (!decision) setReceipt(null);
+  }, [decision]);
+  useEffect(() => {
+    if (!responding) return;
+    setInvite(false);
+    setAudit(false);
+    setTray(false);
+    setViewOpen(false);
+  }, [priority, responding]);
   const me = s?.players.find((p) => p.id === s.myId);
   const tile =
     s?.hand.find((t) => t.id === selected) ??
@@ -98,7 +144,12 @@ export default function App() {
   useEffect(() => {
     const changed = () => setExpanded(!!document.fullscreenElement);
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (
+        e.key === "Escape" &&
+        !e.isComposing &&
+        !e.defaultPrevented &&
+        !(e.target as HTMLElement)?.matches?.("input:not([readonly]), textarea")
+      ) {
         setTray(false);
         setViewOpen(false);
         setInvite(false);
@@ -147,30 +198,40 @@ export default function App() {
       angle: tile.angle + Math.PI / 12,
     });
   };
-  const move = (dx: number) => {
-    if (!tile || !isHand) return;
-    room.send({
-      type: "moveHand",
-      tileId: tile.id,
-      x: Math.max(-8.2, Math.min(8.2, tile.x + dx)),
-      z: tile.z,
-      angle: tile.angle,
-    });
-  };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).matches("input,textarea")) return;
+      if (
+        e.isComposing ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.repeat ||
+        (e.target as HTMLElement)?.closest?.(
+          'input,textarea,[contenteditable="true"]',
+        ) ||
+        !canAct ||
+        responding ||
+        viewOpen ||
+        invite ||
+        audit ||
+        tray
+      )
+        return;
       if (e.key.toLowerCase() === "r") rotate();
-      if (tray && selected) {
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-          e.preventDefault();
-          move(e.key === "ArrowLeft" ? -0.94 : 0.94);
-        }
-      }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [tile, tray, selected]);
+  }, [
+    tile,
+    isHand,
+    tray,
+    selected,
+    canAct,
+    responding,
+    viewOpen,
+    invite,
+    audit,
+  ]);
   const invitation = s ? `${location.origin}/?room=${s.code}` : "";
   const copy = async () => {
     try {
@@ -217,7 +278,10 @@ export default function App() {
           : (current?.name ?? "朋友")
       }回来`;
     } else if (s.game?.phase === "response") {
-      title = "等待吃碰杠胡响应";
+      title =
+        receipt && receipt.key === decision && s.game.response?.answered
+          ? `已选${receipt.label}，等其他家`
+          : "等待吃碰杠胡响应";
     } else {
       title =
         s.turnId === s.myId
@@ -225,10 +289,21 @@ export default function App() {
           : `${current?.name ?? "朋友"}正在出牌`;
     }
   }
+  const mine =
+    !!s &&
+    s.phase === "playing" &&
+    canAct &&
+    !s.paused &&
+    s.turnId === s.myId &&
+    (!s.game || s.game.phase === "turn");
+  const minimal =
+    immersive &&
+    s?.phase === "playing" &&
+    !s.paused &&
+    canAct &&
+    !s.game?.options.length;
   return (
-    <main
-      className={`app-shell${immersive && s?.phase === "playing" && !s.paused && canAct && !s.game?.options.length ? " immersive" : ""}`}
-    >
+    <main className={`app-shell${minimal ? " immersive" : ""}`}>
       {s && (
         <header className="topbar">
           <div className="room-brand">
@@ -241,6 +316,7 @@ export default function App() {
             <button
               className="room-label"
               aria-label="查看房间邀请"
+              disabled={responding}
               onClick={() => setInvite(true)}
             >
               房间 <b data-testid="room-code">{s.code}</b>
@@ -255,9 +331,11 @@ export default function App() {
             </div>
           )}
           <div className="header-actions">
+            <SoundButton />
             <button
               title="邀请好友"
               aria-label="邀请好友"
+              disabled={responding}
               onClick={() => setInvite(true)}
             >
               <Icon name="invite" size={25} />
@@ -292,7 +370,17 @@ export default function App() {
         </header>
       )}
       <div
-        onPointerDown={viewOpen ? () => setViewOpen(false) : undefined}
+        onPointerDownCapture={
+          viewOpen || tray
+            ? (e) => {
+                if (!(e.target instanceof HTMLCanvasElement)) return;
+                setViewOpen(false);
+                setTray(false);
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            : undefined
+        }
         className={`table-stage ${s ? "has-room" : ""}${reveal ? " showdown" : ""}`}
       >
         {s && (
@@ -321,6 +409,11 @@ export default function App() {
               >
                 <Icon name="view" size={21} />
               </button>
+            )}
+            {minimal && mine && (
+              <div role="status" className="immersive-turn">
+                轮到你出牌
+              </div>
             )}
             {!reveal && (
               <>
@@ -393,7 +486,6 @@ export default function App() {
                 s={s}
                 reveal={reveal}
                 enabled={false}
-                send={room.send}
               />
             )}
             {(room.status === "reconnecting" ||
@@ -414,7 +506,10 @@ export default function App() {
         )}
         {!s && (
           <Lobby
-            onEnter={room.enter}
+            onEnter={(...args) => {
+              unlockSound();
+              room.enter(...args);
+            }}
             connecting={room.status === "connecting"}
             name={room.savedName}
             recentCode={room.recentCode}
@@ -424,7 +519,7 @@ export default function App() {
       </div>
       {s && (
         <footer
-          className={`bottom-bar ${s.game?.options.length && s.phase === "playing" ? "choosing" : ""}`}
+          className={`bottom-bar ${s.game?.options.length && s.phase === "playing" ? "choosing" : ""}${responding ? " responding" : ""}`}
         >
           <div className="me">
             <Seat s={s} seat={me?.seat ?? 0} relative={0} />
@@ -451,13 +546,14 @@ export default function App() {
             </div>
           ) : s.phase === "playing" && s.game?.options.length ? (
             <GameControls
+              key={priority}
               s={s}
               enabled={canAct && !room.busy}
-              send={room.send}
+              choose={choose}
             />
           ) : (
             <div
-              className={`turn-status ${s.turnId === s.myId && !s.paused ? "mine" : ""}`}
+              className={`turn-status ${mine ? "mine" : ""}`}
               aria-live="polite"
             >
               {s.phase === "playing" && <strong>{title}</strong>}
@@ -517,6 +613,8 @@ export default function App() {
               roomId={s.roomId}
               playerId={s.myId}
               token={room.chatToken}
+              priority={priority}
+              locked={responding}
               onOpen={() => {
                 setTray(false);
                 setViewOpen(false);
@@ -525,7 +623,7 @@ export default function App() {
           </div>
         </footer>
       )}
-      {viewOpen && (
+      {viewOpen && !responding && (
         <section className="view-panel" aria-label="视角设置">
           <div className="table-presets" role="group" aria-label="快捷视角">
             {views.map((view) => (
@@ -585,6 +683,7 @@ export default function App() {
               localStorage.setItem("oujian.yaw", e.target.value);
             }}
           />
+          <Volume />
           <button
             className="energy-option"
             role="switch"
@@ -614,75 +713,25 @@ export default function App() {
           </button>
         </section>
       )}
-      {tray && s && (
-        <section className="hand-tray" aria-label="手牌操作">
-          <div className="tray-title">
-            <span>选择一张牌，再用左右键调整顺序</span>
-            <button
-              className="icon-button"
-              aria-label="关闭手牌操作"
-              onClick={() => setTray(false)}
-            >
-              <Icon name="close" />
-            </button>
-          </div>
-          <div className="tile-buttons">
-            {s.hand.map((t) => (
-              <button
-                key={t.id}
-                data-tile-id={t.id}
-                aria-label={tileName(t.kind)}
-                aria-pressed={selected === t.id}
-                onClick={() => setSelected(t.id)}
-              >
-                <img src={tileAsset(t.kind)} alt={tileName(t.kind)} />
-              </button>
-            ))}
-          </div>
-          {tile && isHand && (
-            <div className="tile-adjust">
-              <span data-testid="selection-position">
-                {tileName(tile.kind)} · 第{" "}
-                {s.hand.findIndex((t) => t.id === tile.id) + 1} 张
-              </span>
-              <button aria-label="向左移动" onClick={() => move(-0.94)}>
-                <Icon name="back" />
-              </button>
-              <button aria-label="向右移动" onClick={() => move(0.94)}>
-                <Icon name="arrow" />
-              </button>
-              <button
-                disabled={
-                  !canAct ||
-                  s.turnId !== s.myId ||
-                  s.paused ||
-                  (!!s.game && s.game.phase !== "turn")
-                }
-                onClick={() => {
-                  setTray(false);
-                  room.send({
-                    type: "discard",
-                    tileId: tile.id,
-                    x: 0,
-                    z: 0,
-                    angle: 0,
-                  });
-                }}
-              >
-                打出
-              </button>
-            </div>
-          )}
-        </section>
+      {tray && s && !responding && (
+        <HandTray
+          key={s.roundId}
+          s={s}
+          enabled={canAct && !room.busy}
+          selected={selected}
+          select={setSelected}
+          close={() => setTray(false)}
+          send={room.send}
+        />
       )}
-      {audit && s && (
+      {audit && s && !responding && (
         <Suspense
           fallback={<div className="modal-backdrop">正在载入校验…</div>}
         >
           <AuditPanel snapshot={s} onClose={() => setAudit(false)} />
         </Suspense>
       )}
-      {invite && s && (
+      {invite && s && !responding && (
         <div className="modal-backdrop" onClick={() => setInvite(false)}>
           <section
             className="dialog invite-dialog"

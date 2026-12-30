@@ -1,4 +1,5 @@
 import { observeReceipt } from "../shared/receipts";
+import { discardTurn } from "./play-intent";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   Auth,
@@ -78,12 +79,22 @@ export function useRoom() {
         return;
       }
       const state = latest.current;
+      // A snapshot can arrive after the input event but before React's
+      // next render. Never stamp an old intent with a newer turn/revision.
+      const guarded = command as Record<string, unknown>;
       if (
-        command.type === "discard" &&
+        (command.type === "discard" || command.type === "choose") &&
         (!state ||
-          state.turnId !== state.myId ||
-          state.paused ||
-          (state.game && state.game.phase !== "turn"))
+          [...pending.current.values()].some(
+            (c) => c.type === "choose" || c.type === "discard",
+          ) ||
+          (command.type === "discard"
+            ? discardTurn(state, false) === null ||
+              guarded.turnIndex !== state.turnIndex
+            : !state.game ||
+              state.paused ||
+              guarded.revision !== state.game.revision ||
+              !state.game.options.some((o) => o.id === guarded.optionId)))
       ) {
         onResult?.(false);
         return;
@@ -92,10 +103,6 @@ export function useRoom() {
         ...command,
         requestId: randomId(),
         roundId: state?.roundId ?? null,
-        ...(command.type === "discard" ? { turnIndex: state?.turnIndex } : {}),
-        ...(command.type === "choose"
-          ? { revision: state?.game?.revision }
-          : {}),
       } as Command;
       if (onResult) results.current.set(c.requestId, onResult);
       pending.current.set(c.requestId, c);
@@ -315,6 +322,7 @@ export function useRoom() {
   };
   const reset = () => {
     auth.current = null;
+    latest.current = null;
     results.current.forEach((done) => done(false));
     results.current.clear();
     pending.current.clear();
@@ -322,6 +330,7 @@ export function useRoom() {
     if (socket.current) {
       socket.current.onclose = null;
       socket.current.close();
+      socket.current = null;
     }
     setRecentCode(saved.current?.code ?? "");
     saved.current = null;

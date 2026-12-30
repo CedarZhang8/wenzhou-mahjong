@@ -5,7 +5,7 @@ import base from "./playwright.config";
 // input protocol, so keep the two engines' entry points separate.
 export default defineConfig({
   ...base,
-  grep: /table preview lets a visitor/,
+  grep: /table preview lets a visitor|table actions:/,
   use: {
     ...base.use,
     browserName: "webkit",

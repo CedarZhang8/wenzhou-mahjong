@@ -3,6 +3,7 @@ import type { Hands } from "./hands";
 import type { MeldTurn } from "./meld-turn";
 import type { TileBatch } from "./tile-batch";
 import type { Pose } from "../shared/protocol";
+import type { Cue } from "./foley";
 import { progress } from "./transfer";
 import { adjacentSlots } from "./placement";
 
@@ -26,6 +27,8 @@ export type Transfer = {
   beside?: { id: string; at: T.Vector3; tilt: number; yaw: number };
 };
 type Take = Transfer & {
+  picked?: boolean;
+  landed?: boolean;
   start: number;
   end: number;
   prefix: number;
@@ -90,7 +93,10 @@ export class Movements {
     this.neighbour.userData = mesh.userData;
     return this.neighbour;
   }
-  constructor(private actor: Hands) {}
+  constructor(
+    private actor: Hands,
+    private sound?: (name: Cue, side: number) => void,
+  ) {}
   clear() {
     this.touched = undefined;
     this.queue = [];
@@ -270,6 +276,19 @@ export class Movements {
       t,
       near,
     );
+    // Follow the *actual* contact frames, including a compressed queue
+    // after a burst of packets. A cancelled reach has no pending timers.
+    if (this.sound) {
+      if (!op.picked && t >= contact) {
+        op.picked = true;
+        if (t < contact + 0.145) this.sound(op.claim ? "brush" : "pick", side);
+      }
+      if (!op.landed && t >= release) {
+        op.landed = true;
+        if (t < release + 0.175)
+          this.sound(op.claim ? "meld" : draw ? "settle" : "drop", side);
+      }
+    }
     const homeAngle = (-side * Math.PI) / 2;
     const c = Math.cos(homeAngle),
       s = Math.sin(homeAngle);

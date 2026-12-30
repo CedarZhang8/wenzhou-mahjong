@@ -1,3 +1,5 @@
+import { ClaimBar } from "./ClaimBar";
+import type { ActionOption } from "../../shared/game";
 import type { Showdown } from "../showdown";
 import { RevealedHands, SeatLabels, WinHeader } from "./RevealedHands";
 import type { Snapshot } from "../../shared/protocol";
@@ -6,57 +8,19 @@ export function GameControls({
   s,
   enabled,
   reveal,
-  send,
+  choose,
 }: {
   s: Snapshot;
   enabled: boolean;
   reveal?: Showdown | null;
-  send: (c: Record<string, unknown>) => void;
+  choose?: (option: ActionOption) => void;
 }) {
   const g = s.game;
   if (!g) return null;
-  const names: Record<string, string> = {
-    pass: "过",
-    win: "胡",
-    chow: "吃",
-    pung: "碰",
-    kong: "明杠",
-    concealedKong: "暗杠",
-    addedKong: "补杠",
-  };
   return (
     <>
-      {s.phase === "playing" && g.options.length > 0 && (
-        <section className="claim-controls" aria-label="吃碰杠胡操作">
-          {g.response && (
-            <p>
-              {g.response.kind === "robKong" ? "抢杠响应" : "出牌响应"} ·{" "}
-              {tileName(g.response.tile.kind)} ·{" "}
-              {s.paused
-                ? "暂停"
-                : `${Math.ceil(g.response.remainingMs / 1000)} 秒`}
-            </p>
-          )}
-          <div>
-            {g.options.map((o) => (
-              <button
-                key={o.id}
-                className={o.type === "win" ? "primary" : "outline"}
-                disabled={!enabled || s.paused}
-                onClick={() => send({ type: "choose", optionId: o.id })}
-                aria-label={
-                  names[o.type] +
-                  (o.kinds.length ? " " + o.kinds.map(tileName).join("、") : "")
-                }
-              >
-                <strong>{names[o.type]}</strong>
-                {o.kinds.map((k, i) => (
-                  <img key={i} src={tileAsset(k)} alt={tileName(k)} />
-                ))}
-              </button>
-            ))}
-          </div>
-        </section>
+      {s.phase === "playing" && g.options.length > 0 && choose && (
+        <ClaimBar s={s} enabled={enabled} choose={choose} />
       )}
       {g.settlement && (
         <section className="score-sheet" aria-label="本局结算">
