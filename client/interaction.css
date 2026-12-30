@@ -284,8 +284,10 @@ button.sound-toggle[aria-label="开启音效"] {
     sans-serif;
   font-variant-numeric: tabular-nums;
 }
-.turn-clock[aria-label="响应暂停"] {
-  font-size: 12px;
+.turn-clock.labeled {
+  font-size: 11px;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 .turn-clock svg {
   position: absolute;
@@ -302,7 +304,7 @@ button.sound-toggle[aria-label="开启音效"] {
 }
 .turn-clock circle:last-child {
   stroke-linecap: round;
-  transition: stroke-dasharray 0.38s linear;
+  transition: stroke-dasharray 0.24s linear;
 }
 .turn-clock.urgent {
   color: #ffa284;

@@ -295,7 +295,11 @@ export default function App() {
     } else {
       title =
         s.turnId === s.myId ? (
-          "轮到你出牌"
+          room.busy ? (
+            "等待确认"
+          ) : (
+            "轮到你出牌"
+          )
         ) : (
           <>
             <bdi title={current?.name}>{current?.name ?? "朋友"}</bdi>正在出牌
@@ -405,6 +409,7 @@ export default function App() {
                 reveal={reveal}
                 replay={replay}
                 active={canAct && s.phase === "playing"}
+                covered={tray || viewOpen || audit || invite}
                 pendingAction={room.busy}
                 send={room.send}
                 selected={selected}
@@ -567,6 +572,7 @@ export default function App() {
             <GameControls
               key={priority}
               s={s}
+              submitting={room.busy}
               enabled={canAct && !room.busy}
               choose={choose}
             />

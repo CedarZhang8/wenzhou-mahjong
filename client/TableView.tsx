@@ -7,6 +7,7 @@ export default function TableView({
   reveal,
   replay,
   active,
+  covered,
   pendingAction,
   send,
   selected,
@@ -20,6 +21,7 @@ export default function TableView({
   reveal: Showdown | null;
   replay: number;
   active: boolean;
+  covered: boolean;
   pendingAction: boolean;
   send: SceneCommand;
   selected: string | null;
@@ -49,7 +51,10 @@ export default function TableView({
     return () => scene.current?.dispose();
   }, []);
   useEffect(() => scene.current?.setEconomy(economy), [economy]);
-  useLayoutEffect(() => scene.current?.setActive(active), [active]);
+  useLayoutEffect(
+    () => scene.current?.setActive(active, covered),
+    [active, covered],
+  );
   useLayoutEffect(() => {
     scene.current?.update(
       snapshot && (reveal || pendingAction)

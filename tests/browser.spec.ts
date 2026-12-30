@@ -1050,6 +1050,8 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
     await page.evaluate((ms) => {
       const s = (window as any).testScene;
       window.dispatchEvent(new Event("blur"));
+      s.setActive(true, true);
+      s.setActive(true, false);
       s.setView(ms === 300 ? 48 : 33);
     }, delay);
     await page.waitForTimeout(delay);
@@ -1460,12 +1462,34 @@ test("table preview lets a visitor practise and retrieve one discard without a r
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1180, height: 820 });
+  await page.addInitScript(() => {
+    const a = window as any;
+    a.hits = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      // Only count real decoded impacts, not the finger lift or rack click.
+      if (
+        this.buffer &&
+        this.buffer.duration > 4 &&
+        (args[1] === 0.855 || args[1] === 1.18)
+      )
+        a.hits.push(args[1]);
+      return start.apply(this, args);
+    };
+  });
   await page.goto("/?preview=table&practice=1");
   const canvas = page.getByRole("img", { name: /试手牌桌/ });
   await expect(canvas).toHaveAttribute("aria-busy", "false", {
     timeout: 45000,
   });
   const box = (await canvas.boundingBox())!;
+  // Warm the small bank through the same trusted control as a player.
+  const bank = page.waitForResponse((res) =>
+    /table-foley[^/]*\.wav($|\?)/.test(res.url()),
+  );
+  await page.getByRole("button", { name: "关闭音效" }).click();
+  expect((await bank).ok()).toBe(true);
+  await page.getByRole("button", { name: "开启音效" }).click();
   // A WebKit device context can deliver trusted touch events while
   // reporting zero hardware touch points on a desktop runner.
   if (hasTouch)
@@ -1501,6 +1525,9 @@ test("table preview lets a visitor practise and retrieve one discard without a r
       timeout: 15000,
     });
   }
+  await expect
+    .poll(() => page.evaluate(() => (window as any).hits))
+    .toEqual([0.855, 1.18]);
   await page.getByRole("button", { name: "回放" }).click();
   await expect(
     page.getByRole("img", { name: "四人温州麻将的三维回放" }),
@@ -1871,6 +1898,23 @@ test("development scene: a held rack tile cannot turn into a discard, even acros
   await safe();
   await begin();
   await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await safe();
+  await begin();
+  await expect(hint).toContainText("松手打出");
+  await page.evaluate(() => (window as any).testScene.setActive(true, true));
+  await expect(hint).toBeHidden();
+  await page.evaluate(() => (window as any).testScene.setActive(true, false));
+  await page.mouse.up();
+  await safe();
+  await begin();
+  await page.evaluate(() => {
+    const menu = document.createElement("button");
+    menu.textContent = "邀请好友";
+    document.body.append(menu);
+    menu.focus();
+    menu.remove();
+  });
   await page.mouse.up();
   await safe();
   await page.evaluate(() => {
@@ -2249,16 +2293,25 @@ test("table actions: timed choices stay visible, keep chat drafts and survive sl
     .toBeGreaterThan(0);
   expect((await clips()).every((c) => c.frames > 90000)).toBeTruthy();
   const hitCount = (await clips()).length;
+  // Withhold all incoming packets beyond a short sample. The display
+  // can count down locally, but only the server may pass for a player.
+  s.game!.response!.remainingMs = 475;
+  send();
+  await expect(page.getByRole("timer")).toContainText("等结果");
+  await expect(button("过")).toBeDisabled();
+  expect(changes).toHaveLength(0);
   s.paused = true;
+  s.game!.response!.remainingMs = 2950;
   send();
   await expect(button("过")).toBeDisabled();
   await expect(page.getByRole("timer")).toContainText("暂停");
   s.paused = false;
-  s.game!.response!.remainingMs = 2440;
   send();
   await expect(page.getByRole("timer")).toContainText("3");
   await tap("吃 四万、六万");
   await expect.poll(() => changes.length).toBe(1);
+  await expect(page.getByRole("timer")).toContainText("确认中");
+  await expect(button("过")).toBeDisabled();
   expect(changes[0]).toMatchObject({
     optionId: "chow4",
     roundId: s.roundId,

@@ -202,8 +202,12 @@ void main(){
   // Seat-space gradients are independent of pixel size and viewing angle.
   // Opposite walls of the same groove catch the window and felt differently.
   vec2 stepXY=vec2(.0087,.0064);
-  if(p.z>.228 && tile.x>=0.){
-    vec2 cell=vec2(mod(tile.x,8.),3.-floor(tile.x/8.));
+  // Perspective interpolation can turn a constant 24 into 23.999998.
+  // Restore the discrete face index before mod/floor, or fragments at
+  // each row boundary (9m, 8p, 7s) sample the wrong row of the atlas.
+  float faceIndex=floor(tile.x+.5);
+  if(p.z>.228 && faceIndex>=0.){
+    vec2 cell=vec2(mod(faceIndex,8.),3.-floor(faceIndex/8.));
     float drift=(offset-.5)*.034;
     vec2 die=mat2(1.,drift,-drift,1.)*(uv-.5);
     vec2 faceUV=clamp(die*(1.084+.025*taper)+.5+(vec2(seed,glaze)-.5)*.014,.01,.99);

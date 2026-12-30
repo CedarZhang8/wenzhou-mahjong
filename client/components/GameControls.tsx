@@ -7,11 +7,13 @@ import { tileAsset, tileName } from "../tile-names";
 export function GameControls({
   s,
   enabled,
+  submitting = false,
   reveal,
   choose,
 }: {
   s: Snapshot;
   enabled: boolean;
+  submitting?: boolean;
   reveal?: Showdown | null;
   choose?: (option: ActionOption) => void;
 }) {
@@ -20,7 +22,12 @@ export function GameControls({
   return (
     <>
       {s.phase === "playing" && g.options.length > 0 && choose && (
-        <ClaimBar s={s} enabled={enabled} choose={choose} />
+        <ClaimBar
+          s={s}
+          enabled={enabled}
+          submitting={submitting}
+          choose={choose}
+        />
       )}
       {g.settlement && (
         <section className="score-sheet" aria-label="本局结算">

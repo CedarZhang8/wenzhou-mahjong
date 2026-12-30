@@ -1,4 +1,5 @@
 import type { ActionOption } from "../../shared/game";
+import { useLayoutEffect, useState } from "react";
 import type { Snapshot } from "../../shared/protocol";
 import { tileAsset, tileName } from "../tile-names";
 
@@ -12,20 +13,59 @@ export const actionNames = {
   addedKong: "补杠",
 };
 
+// The server owns the deadline, including a pause for an offline player.
+// A stalled connection can expire our display but never send a pass.
+function useRemaining(ms: number | undefined, paused: boolean) {
+  const [left, setLeft] = useState(ms ?? 0);
+  useLayoutEffect(() => {
+    if (ms === undefined || paused) {
+      setLeft(ms ?? 0);
+      return;
+    }
+    const end = performance.now() + ms;
+    let timer: number | undefined;
+    function tick() {
+      window.clearTimeout(timer);
+      const now = Math.max(0, Math.ceil(end - performance.now()));
+      setLeft(now);
+      if (now > 0 && !document.hidden)
+        timer = window.setTimeout(tick, Math.min(250, now % 1000 || 1000));
+    }
+    tick();
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [ms, paused]);
+  return left;
+}
+
 export function ClaimBar({
   s,
   enabled,
+  submitting,
   choose,
 }: {
   s: Snapshot;
   enabled: boolean;
+  submitting: boolean;
   choose: (option: ActionOption) => void;
 }) {
   const g = s.game!;
   const response = g.response;
   const source = response && s.players.find((p) => p.seat === response.source);
-  const seconds = Math.ceil((response?.remainingMs ?? 0) / 1000);
-  const urgent = !s.paused && seconds <= 3;
+  const remaining = useRemaining(response?.remainingMs, s.paused);
+  const seconds = Math.ceil(remaining / 1000);
+  const expired = !!response && !s.paused && seconds === 0;
+  const label = s.paused
+    ? "暂停"
+    : submitting
+      ? "确认中"
+      : expired
+        ? "等结果"
+        : "";
+  const urgent = !label && seconds <= 3;
   const alternatives = g.options.filter(
     (o) => o.type !== "pass" && o.type !== "win",
   );
@@ -38,7 +78,7 @@ export function ClaimBar({
         key={o.id}
         type="button"
         data-action={o.type}
-        disabled={!enabled || s.paused}
+        disabled={!enabled || s.paused || submitting || expired}
         onClick={() => choose(o)}
         aria-label={
           actionNames[o.type] +
@@ -71,10 +111,10 @@ export function ClaimBar({
       {response && (
         <div className="response-source" aria-live="polite">
           <div
-            className={`turn-clock${urgent ? " urgent" : ""}`}
+            className={`turn-clock${urgent ? " urgent" : ""}${label ? " labeled" : ""}`}
             role="timer"
             aria-live="off"
-            aria-label={s.paused ? "响应暂停" : `剩余 ${seconds} 秒`}
+            aria-label={label ? "响应" + label : `剩余 ${seconds} 秒`}
           >
             <svg viewBox="0 0 40 40" aria-hidden="true">
               <circle cx="20" cy="20" r="17" />
@@ -83,10 +123,10 @@ export function ClaimBar({
                 cy="20"
                 r="17"
                 pathLength="100"
-                strokeDasharray={`${Math.min(100, response.remainingMs / 100)} 100`}
+                strokeDasharray={`${Math.min(100, remaining / 100)} 100`}
               />
             </svg>
-            <span>{s.paused ? "暂停" : seconds}</span>
+            <span>{label || seconds}</span>
           </div>
           <img
             className="offered-tile"
@@ -102,7 +142,11 @@ export function ClaimBar({
           </div>
         </div>
       )}
-      {!response && <span className="turn-prompt">轮到你出牌</span>}
+      {!response && (
+        <span className="turn-prompt">
+          {submitting ? "等待确认" : "轮到你出牌"}
+        </span>
+      )}
       {alternatives.length > 0 && (
         <div className="claim-choices" role="group" aria-label="可选牌组">
           {alternatives.map(button)}

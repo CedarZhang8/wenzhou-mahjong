@@ -161,9 +161,10 @@ export class TableScene {
   private readonly pointer = new THREE.Vector2();
   private readonly planePoint = new THREE.Vector3();
   private active = false;
-  setActive(active: boolean) {
-    this.active = active;
+  setActive(active: boolean, covered = false) {
+    this.active = active && !covered;
     if (!active) this.resetInput();
+    else if (covered) this.cancelAll();
   }
   private snapshot: TablePosition | null = null;
   private drops = new Map<string, Pose>();
@@ -265,6 +266,8 @@ export class TableScene {
     canvas.addEventListener("webglcontextlost", this.lost);
     canvas.addEventListener("webglcontextrestored", this.restored);
     window.addEventListener("blur", this.cancelAll);
+    document.addEventListener("pointerdown", this.leaveTable, true);
+    document.addEventListener("focusin", this.leaveTable, true);
     window.addEventListener("keydown", this.escape, true);
     document.addEventListener("visibilitychange", this.visibility);
     this.observer = new ResizeObserver(() => this.resize());
@@ -1506,6 +1509,17 @@ export class TableScene {
     this.previewRow();
     this.returnToRow(drag);
   };
+  // The original pointer stays captured even when a second finger or
+  // keyboard focus opens a menu. A release over that menu cannot play.
+  private leaveTable = (e: Event) => {
+    if (
+      this.drags.size &&
+      e.target !== this.renderer.domElement &&
+      e.target instanceof Element &&
+      e.target.closest("button,input,textarea,select,[role=dialog]")
+    )
+      this.cancelAll();
+  };
   private cancelAll = () => {
     this.homeFocus();
     if (!this.drags.size) return;
@@ -1969,6 +1983,8 @@ export class TableScene {
     this.observer.disconnect();
     this.resetInput();
     window.removeEventListener("blur", this.cancelAll);
+    document.removeEventListener("pointerdown", this.leaveTable, true);
+    document.removeEventListener("focusin", this.leaveTable, true);
     window.removeEventListener("keydown", this.escape, true);
     this.label.dispose();
     document.removeEventListener("visibilitychange", this.visibility);
