@@ -12,6 +12,22 @@ export function grain(id: string) {
   return ((code ^ (code >>> 16)) >>> 0) / 4294967296;
 }
 
+// A thumb lets go a little outside the row. The gap is a property
+// of the extra slot, never of a particular face or of the deal.
+export function rackSlotX(x: number, slot: number, count: number) {
+  // With no meld, take the spare room from the small seams. Neither
+  // corner can extend any closer to the adjacent player's tiles.
+  if (count >= 16) return slot === 16 ? x : x - slot * 0.0062;
+  return count % 3 === 2 && slot === count - 1 ? x + 0.097 : x;
+}
+
+// A compressed seam starts at 0.9338. The loosest draw slot is 1.037.
+// Each neighbour can sit at most 0.0215 either way inside its own slot.
+export function adjacentSlots(left: number, right: number) {
+  const space = right - left;
+  return space >= 0.89 && space <= 1.081;
+}
+
 // The carry, reach and rest poses share a physical slot. Keep the surface
 // tone, small misalignments and grip angle attached to the same piece.
 export function localRackOffset(id: string) {
@@ -20,7 +36,7 @@ export function localRackOffset(id: string) {
     patina,
     dx: (patina - 0.5) * 0.043,
     dz: (grain(id + "-z") - 0.5) * 0.152,
-    turn: (grain(id + "-yaw") - 0.5) * 0.08,
+    turn: Math.sin((grain(id + "-yaw") - 0.5) * Math.PI) * 0.04,
   };
 }
 

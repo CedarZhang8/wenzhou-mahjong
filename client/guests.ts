@@ -236,10 +236,12 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
     const lip = rib ? 0.064 : 0.36;
     const profile = rib
       ? [
-          [6.47, 2.111],
-          [6.66, 2.102],
-          [6.74, 2.091],
-          [6.82, 1.984],
+          [6.29, 1.621],
+          [6.42, 1.804],
+          [6.54, 1.95],
+          [6.653, 2.021],
+          [6.764, 2.013],
+          [6.85, 1.954],
           [6.932, 1.863],
           [7.05, 1.732],
           [7.143, 1.627],
@@ -277,8 +279,15 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
           front * (rib ? 0.471 : 0.873) -
           split * (rib ? 0.061 : 0.17) +
           ripple * 0.71;
+        // The lower ribs curve under the yoke. Anchor the cast-on
+        // edge inside the chest even at full reach over the rack.
+        const hem = rib ? 1 - T.MathUtils.smoothstep(i, 1, 6) : 0;
         const x = c * r * (rib ? 1.014 : 1),
-          z = 0.63 + s * r + (rib ? 0.097 * c : 0);
+          z =
+            0.63 +
+            s * r +
+            (rib ? 0.097 * c : 0) -
+            hem * front * (0.32 + 0.044 * c);
         const u = rib ? 692 + 34 * c : side === 0 ? 330 + 16 * c : 83 + 12 * c;
         const v = rib
           ? 55 - 0.396 * i
@@ -286,7 +295,14 @@ function build(buf: ArrayBuffer, hand: ArrayBuffer, source: ArrayBuffer) {
             ? 79 - 1.9 * i
             : 72 - 1.6 * i;
         const collar = side === 0 ? Math.max(0, front - 0.67) * 3 : 0;
-        vertex(V(x, h - 0.13 * collar, z - 0.73 * collar), 5, 0, u, v);
+        vertex(
+          V(x, h - 0.13 * collar - 0.117 * hem, z - 0.73 * collar),
+          5,
+          0,
+          u,
+          v,
+        );
+        if (rib) sheet[sheet.length - 4] = hem;
       });
     }
   };
@@ -1148,7 +1164,8 @@ void main(){
       if(s>.5){
          // The ribbed neck is sewn to the yoke. The weight of the
          // sweater gathers the front panel where it meets the lap.
-         float band=part==5.?1.:smoothstep(4.19,6.74,position.y);
+         float hem=part==5.?sheet.x:0.;
+         float band=part==5.?1.-.27*hem:smoothstep(4.19,6.74,position.y);
          float ease=.39+.08*band;
          p=mix(position,p,ease);
          N=normalize(mix(normal,N,ease));
@@ -1188,7 +1205,7 @@ void main(){
            float valley=position.y-6.827+.32*sin(a-.4)-.195*tuck;
            float seamFold=exp(-19.2*valley*valley)*tuck;
            p.y-=.217*tuck;
-           p.z+=.176*tuck-.219*seamFold;
+           p.z+=.176*tuck-.219*seamFold-hem*frontRib*(.058+.27*give);
            cavity*=1.-.25*seamFold;
            N.y-=3.6*valley*seamFold;
            float local=smoothstep(6.52,7.33,position.y+.26*cos(a));
@@ -1199,6 +1216,18 @@ void main(){
            float edge=cos(a+.24);
            p.z+=local*(.109+.193*edge+.214*tug-.107*give);
            p.y+=local*(.089*edge+.151*give*edge);
+           // The weight of the chin folds down the near quarter of
+           // the roll. Leave a small hollow under the jaw as it rises,
+           // with the inside of the doubled rib in soft shadow.
+           float quarter=exp(-2.67*(a-.646)*(a-.646));
+           float chinLoad=clamp(.56+.34*nape.w+.33*nape.z-.29*tug,.12,1.);
+           float notch=local*quarter*(.068+.164*chinLoad);
+           p.y-=notch;
+           p.x+=.26*notch;
+           p.z+=.37*notch;
+           N.x-=1.2*(a-.646)*notch;
+           float underJaw=local*(.51*quarter+.49*frontRib);
+           cavity*=1.-(.181+.292*chinLoad)*underJaw;
            cavity*=1.-.396*local*smoothstep(.03,.72,-dot(N.xz,vec2(sin(a),cos(a))));
            N.y+=.18*slack*local;
            cavity*=1.-.193*local*(1.-cos(a));
@@ -1212,6 +1241,18 @@ void main(){
            p.y+=draw*(.482*nape.y-.668*nape.z);
            cavity*=1.+draw*.217*rumple;
            N.y+=draw*1.92*foldLine*rumple;
+           // The openwork panel lags behind the lifted shoulder.
+           // Shorten and shade the inner fold as the arm falls.
+           float acrossChest=position.y+.63*position.x-4.82-.355*shift+.24*tug;
+           float tucks=draw*exp(-.87*acrossChest*acrossChest);
+           float pullAcross=.39*breathing+.74*shrug-.79*tug+.34*settle;
+           float foldAngle=5.37*acrossChest-2.37*pullAcross+.7*sin(position.x*2.);
+           float relief=tucks*(.48+.34*pullAcross);
+           p.z+=.241*relief*cos(foldAngle);
+           p.y-=.247*tucks*pullAcross;
+           N.y+=.81*relief*sin(foldAngle);
+           N.x+=.37*relief*sin(foldAngle);
+           cavity*=1.+.26*relief*cos(foldAngle);
          }
          float gather=peak*(1.-smoothstep(-.1,1.7,position.z));
          float roll=position.y+.044*position.z-.36*position.x-6.75+.71*tug;
@@ -1544,8 +1585,15 @@ void main(){
           p.x-=.071*press*sideLip;
           float ridge=(face.x-1244.+.59*(face.y-323.))/18.;
           float crease=exp(-ridge*ridge)*pad;
-          p.x+=.12*pad-.052*crease;
-          p.y+=.106*pad+.063*laugh*sideLip*lip;
+          // The cheek rises towards the outside corner of the eye.
+          // Narrow the eye from below without pulling up the brow.
+          vec2 rim=(lid-vec2(.52,2.13))*vec2(.56,.375);
+          float underEye=exp(-dot(rim,rim))*tighten*(1.-mood.x);
+          p.x+=.136*pad-.052*crease+.028*underEye;
+          p.y+=.14*pad+.041*laugh*sideLip*lip+.087*underEye;
+          p.z+=.093*underEye;
+          N.y+=.303*underEye*rim.y;
+          cavity*=1.-.13*underEye*rim.y;
           p.z-=.131*pad+.067*laugh*sideLip*lip;
           N.y+=.31*pad*centre.y+.11*ridge*crease;
           cavity*=1.-.24*crease+.092*pad;
@@ -1899,6 +1947,18 @@ void main(){
            p.x+=arm*hanging*(.096*shrug+.136*lateral);
            p.y-=hanging*(.26*compressed+.16*shrug+.148*lateral);
            p.z-=.136*hanging*(lateral-compressed);
+           // Round the sleeve head under the yoke. The shoulder
+           // settles first, then the loose fold travels down the arm.
+           float seamArc=1.-smoothstep(.0,.284,flex);
+           float lagging=sin(3.14159*smoothstep(.048,.449,flex));
+           float drapeLine=flex*26.+1.45*normal.z-1.92*nape.z+1.37*shrug;
+           float releaseFold=lagging*(.33+compressed*.33+.47*nape.z);
+           float outside=max(.0,arm*normal.x);
+           p.y-=.146*outside*seamArc;
+           p.x-=arm*.164*outside*seamArc;
+           p+=N*.162*releaseFold*cos(drapeLine);
+           N.y+=.194*seamArc*outside-.573*releaseFold*sin(drapeLine);
+           fold+=1.72*releaseFold*cos(drapeLine);
         }
         p.y-=.137*shoulderEase*normal.z;
         p.z+=.155*shoulderEase*normal.z;
@@ -2176,6 +2236,20 @@ void main(){
       destination-=normal2*.118*inside;
       normal2=normalize(normal2+elbowAxis*(.43*rimRoll+.78*inside));
       ripples+=rimRoll*(.092+.134*pleat)-.599*inside;
+      if(s<-.5){
+        // The placket side of the open shirt cuff settles lower than
+        // the side with the fastening. Roll the facing back inwards,
+        // leaving a fine lit welt and a darker lining behind it.
+        float gusset=smoothstep(.52,.98,dot(vec2(.79,-.61),sheet.zw));
+        float welt=smoothstep(.903,.949,along)-smoothstep(.949,.982,along);
+        float bunch=sin(along*53.+1.87*sheet.z+.53*sheet.w-1.66*wristCloth.z);
+        float behind=smoothstep(.724,.848,along)*(1.-smoothstep(.887,.954,along));
+        float loose=behind*(1.-.66*lowEdge);
+        destination+=elbowAxis*rib*(.143+.109*sheet.z-.146*gusset+.053*pleat);
+        destination+=normal2*(.066*welt-.067*inside+.124*bunch*loose);
+        normal2=normalize(normal2+elbowAxis*(.112*welt-.411*loose*bunch));
+        ripples+=.147*welt-.153*gusset*rib+.153*loose*bunch;
+      }
     }
     destination.y-=rib*(.073+.048*lowEdge);
     normal2=normalize(normal2-elbowAxis*rimRoll*(.24*pleat+.16*under));
@@ -2263,16 +2337,21 @@ void main(){
       // The broad cable of the sleeve ends before the narrow cuff.
       // Angle in the garment's local section keeps the fine ribs
       // running from elbow to wrist as the hand pronates.
-      float rows=smoothstep(.725,.871,stress.y);
+      float rows=smoothstep(.789,.899,stress.y);
       float border=smoothstep(.891,.942,stress.y);
       float azimuth=atan(card.w,region.y);
       float phase=azimuth*33.+2.32*stress.y+.37*sin(azimuth*4.-stress.y*19.);
       float visibility=1.-smoothstep(1.51,4.54,fwidth(phase));
       float stitch=cos(phase)+.31*cos(2.*phase+.4);
       vec3 roving=vec3(.364,.298,.234)*(1.+.158*stitch*visibility);
-      roving*=1.+.055*cos(253.*stress.y+.81*sin(phase));
+      float course=311.*stress.y+.814*sin(phase)+.661*cos(azimuth*4.);
+      float links=sin(phase*.457+.916*sin(course*.33))*sin(course);
+      float weave=1.-smoothstep(1.8,4.1,fwidth(course));
+      roving*=1.+weave*(.112*cos(course)+.051*links);
+      vec3 spun=clamp(fabric/(wash+.014),vec3(.67),vec3(1.39));
+      roving*=mix(vec3(1.),spun,.647-.217*border);
       roving*=1.-.241*exp(-pow(abs((stress.y-.91)*83.),2.));
-      rgb=mix(rgb,roving,rows*(.67+.217*border));
+      rgb=mix(rgb,roving,rows*(.53+.316*border));
     }
   }
   if(part>.5&&part<1.5){
@@ -2341,6 +2420,13 @@ void main(){
        float mouth=1.-smoothstep(.69,1.44,length((chart-lipCenter)/lipScale));
        float jaw=s>.5?smoothstep(.608,.981,grin)*.793:smoothstep(.509,1.,grin)*(s<-.5?.783:.924);
        front=mix(front,smile,max(jaw*mouth,.87*corner*joy*(1.-area)));
+       if(s>.5){
+         vec2 cheekbone=(chart-vec2(1256.,305.))/vec2(39.,31.);
+         float malar=exp(-dot(cheekbone,cheekbone));
+         float crease=(q.y-2.23+.31*q.x)/.55;
+         float wrinkle=exp(-crease*crease-.7*q.x*q.x);
+         front*=1.+joy*(.143*malar-.211*wrinkle);
+       }
     }
     if(s<-.5){
         float phase=mod(tick,37.41);

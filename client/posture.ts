@@ -173,8 +173,8 @@ export class Posture {
         (s === 0
           ? 0.534 * gesture(phase, 11.346, 12.352, 12.507, 13.671)
           : s > 0
-            ? 0.568 * gesture(phase, 11.095, 11.581, 11.826, 12.663) +
-              0.171 * gesture(phase, 11.954, 12.148, 12.264, 12.978)
+            ? 0.467 * gesture(phase, 11.187, 11.679, 11.874, 12.611) +
+              0.119 * gesture(phase, 11.954, 12.148, 12.264, 12.891)
             : 0.956 * gesture(phase, 11.25, 11.84, 12.09, 13.41)) +
         (s > 0 ? 0.895 : 0.63) * gesture(phase, 18.79, 19.22, 19.74, 20.49);
       // The eyes reach their target first. The shoulder under the
@@ -313,10 +313,10 @@ export class Posture {
             MathUtils.smoothstep(lean.w, 0.084, 0.718) *
             MathUtils.smoothstep(depth, 13.6, 20.8);
           const span = MathUtils.clamp(across / 6.9, -1, 1) * reach;
-          back.x += 0.087 * reach;
-          back.z -= 0.108 * span;
-          back.w += 0.697 * span;
-          this.ribs[i].y -= 0.193 * span;
+          back.x += 0.115 * reach;
+          back.z -= 0.127 * span;
+          back.w += 0.861 * span;
+          this.ribs[i].y -= 0.213 * span;
         }
         if (s > 0) {
           // Moving a tile a short way off the rack involves the shoulder

@@ -38,6 +38,8 @@ node tools/capture/gestures.mjs
 
 第二条命令在 1280 × 720 的 Chromium 窗口中注入相同的指针轨迹，跨过四张牌再向桌心拖动，松手后模拟出牌被拒。输出 `artifacts/gestures/metrics.json` 和对应静帧。可用 `CAPTURE_DIR` 换目录。比较版本时用相同浏览器、机器和脚本。脚本记录牌心投影位移、旋转、实例矩阵上传量，并单独测量连续 128 份弃牌位置快照的场景更新耗时。提牌的前五个采样时刻另检查牌左侧与相邻牌的穿插，每次抽查 41 × 25 个点。
 
+在动作测试分支上可运行 `node tools/capture/gestures.mjs --check`。脚本额外检查提牌间隙、逐帧位移和转角，要求松手时牌心偏移小于 1 个 CSS 像素，撤回后位置和朝向完全复原。它也限制这段轨迹的牌实例矩阵上传量，检查单纯移动弃牌时是否重建了静态牌墙。对照旧版本时省略 `--check`，保留原始数据。不同机器的计时结果只供参考。
+
 在安装了 WebKit 的环境中运行 `npx playwright test --config playwright.tablet.config.ts`，单独检查横屏试手、触屏切换视角和收回。测试使用双倍像素密度和模拟触摸，仍需用真机评估帧率和温度。
 
 可用环境变量 `W`、`H`、`DPR`、`FPS` 控制分辨率和帧率，用 `PITCH`、`YAW`、`ZOOM` 控制取景，`OFFSET` 指定开房影片的起始秒数。设置 `FRAMES=0,12,25` 另存指定帧，`ONLY=1` 只留这些静帧。设置 `SOFTWARE=1` 在隔离的本机测试浏览器中使用软件渲染。
@@ -55,6 +57,16 @@ node tools/capture/gestures.mjs
 `/?preview=table&practice=1` 直接进入试手。点击「重摆」恢复回放末帧，出牌后可点「收回」保留手动牌序继续操作。该模式只在当前标签页处理一张弃牌及其碰撞，不计算对手响应。
 
 要换这段回放，先用上面的 `record.mts` 生成临时测试局，再运行 `node --import tsx tools/capture/preview.mts`。脚本只截取测试局第 25 至 28 次弃牌之间单个座位能看到的状态，用临时编号替换标识，写入 `client/preview/positions.json`。正式对局的发牌和校验逻辑不会读取这份文件。
+
+## 对比抓牌动作
+
+在两份实现使用相同手模型和轨迹的前提下，从仓库根目录执行以下命令，把参数换成另一份已安装依赖的检出目录内的文件。
+
+```sh
+node --import tsx tools/capture/grip-check.mjs ../reference/client/grasp.ts
+```
+
+八个动作各取 137 个姿势。脚本逐字节对比各顶点的位置、法线和受力值。每次轮换两个实现的执行先后，扣除最初 40 个姿势后，输出手指变形和防穿模的 CPU 耗时。比较不启动浏览器，不包含绘制时间。
 
 ## 联机与性能
 

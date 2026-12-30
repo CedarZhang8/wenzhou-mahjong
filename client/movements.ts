@@ -3,7 +3,9 @@ import type { Hands } from "./hands";
 import type { MeldTurn } from "./meld-turn";
 import type { TileBatch } from "./tile-batch";
 import type { Pose } from "../shared/protocol";
+import type { Cue } from "./foley";
 import { progress } from "./transfer";
+import { adjacentSlots } from "./placement";
 
 export type Transfer = {
   side: number;
@@ -25,6 +27,8 @@ export type Transfer = {
   beside?: { id: string; at: T.Vector3; tilt: number; yaw: number };
 };
 type Take = Transfer & {
+  picked?: boolean;
+  landed?: boolean;
   start: number;
   end: number;
   prefix: number;
@@ -89,7 +93,10 @@ export class Movements {
     this.neighbour.userData = mesh.userData;
     return this.neighbour;
   }
-  constructor(private actor: Hands) {}
+  constructor(
+    private actor: Hands,
+    private sound?: (name: Cue, side: number) => void,
+  ) {}
   clear() {
     this.touched = undefined;
     this.queue = [];
@@ -179,7 +186,7 @@ export class Movements {
             ? 935
             : 1110
           : 960 + 84 * close
-        : 755 + 38 * close) +
+        : 849 + 49 * close) +
       Math.min(222, distance * (op.draw ? 16 : 13));
     const piece = new T.Object3D();
     piece.userData.kind = op.kind;
@@ -229,7 +236,8 @@ export class Movements {
         const other = proxies!.get(edge.id);
         if (
           !other ||
-          Math.abs(rack.position.x - other.position.x - 0.94) > 0.058 ||
+          !adjacentSlots(other.position.x, rack.position.x) ||
+          Math.abs(rack.position.z - other.position.z) > 0.16 ||
           Math.abs(other.position.y - rack.position.y) > 0.06
         )
           head.beside = undefined;
@@ -268,6 +276,19 @@ export class Movements {
       t,
       near,
     );
+    // Follow the *actual* contact frames, including a compressed queue
+    // after a burst of packets. A cancelled reach has no pending timers.
+    if (this.sound) {
+      if (!op.picked && t >= contact) {
+        op.picked = true;
+        if (t < contact + 0.145) this.sound(op.claim ? "brush" : "pick", side);
+      }
+      if (!op.landed && t >= release) {
+        op.landed = true;
+        if (t < release + 0.175)
+          this.sound(op.claim ? "meld" : draw ? "settle" : "drop", side);
+      }
+    }
     const homeAngle = (-side * Math.PI) / 2;
     const c = Math.cos(homeAngle),
       s = Math.sin(homeAngle);
@@ -467,7 +488,9 @@ export class Movements {
           -3.66,
           8.66 + 2.74 * outside,
         ).applyAxisAngle(vec(0, 1, 0), homeAngle);
-    const palm = pivot.clone().lerp(arm, 1 - smooth(extension, 0.29, 1));
+    const palm = pivot
+      .clone()
+      .lerp(arm, 1 - smooth(extension, near ? 0.19 : 0.29, 1));
     const liftOverEdge = smooth(
       extension,
       0.024,
@@ -580,6 +603,12 @@ export class Movements {
     tip += 0.064 * steady - 0.048 * regrasp;
     if (near) {
       const cradle = smooth(t, 0.361, 0.429) * (1 - smooth(t, 0.451, 0.525));
+      // Start rotating the wrist on the approach, while the fingertips
+      // still clear the stack. Ease into the pinch before turning over.
+      const ready = smooth(t, 0.091, 0.212) * (1 - smooth(t, 0.24, 0.342));
+      wrist += mirror * 0.212 * ready;
+      roll -= mirror * 0.133 * ready;
+      palm.y += 0.081 * ready;
       palm.y += 0.104 * reveal - 0.173 * cradle;
       palm.x += mirror * (0.135 * cradle - 0.073 * steady);
       roll += mirror * (0.196 * cradle - 0.103 * steady);
@@ -642,10 +671,14 @@ export class Movements {
         // to read it. Open back out to bring the new end tile upright.
         const readFace =
           smooth(t, 0.454, 0.527) * (1 - smooth(t, 0.591, 0.683));
-        palm.y -= 0.489 * readFace;
+        // Cup the raised tile in the palm. Otherwise the hand has to
+        // open back up for a few frames between clearing the stack
+        // and reading the face, leaving just the fingernails over it.
+        const carry = smooth(t, 0.378, 0.458) * (1 - smooth(t, 0.597, 0.683));
+        palm.y -= 0.421 * readFace + 0.273 * carry;
         palm.x += 0.273 * readFace;
         palm.z += 0.213 * readFace;
-        roll += 0.351 * readFace;
+        roll += 0.351 * readFace - 0.115 * carry;
         const cradle = smooth(t, 0.317, 0.383) * (1 - smooth(t, 0.411, 0.521));
         palm.y -= 0.182 * cradle;
         tip += 0.101 * cradle;
@@ -720,20 +753,27 @@ export class Movements {
       if (onWayUp) {
         const clear =
           smooth(extension, 0.01, 0.204) * (1 - smooth(extension, 0.41, 0.774));
-        wrist += 0.728 * clear;
-        tip -= 0.24 * clear;
+        // Lift the forearm from the knee before straightening the
+        // wrist. The palm opens as it approaches the last upright.
+        const rising =
+          smooth(extension, 0.187, 0.385) *
+          (1 - smooth(extension, 0.421, 0.76));
+        wrist += 0.728 * clear - 0.416 * rising;
+        tip += 0.411 * rising - 0.24 * clear;
+        palm.x += 0.314 * rising;
+        palm.z += 0.735 * rising;
         palm.x += 0.69 * clear * smooth(extension, 0.274, 0.416);
         palm.z += 0.196 * clear;
       }
       if (side === 1 && !draw && t > release) {
-        // Carry the wrist over the end of the rack, then let the elbow
-        // swing back. Retracting directly to the lap sends the wrist
-        // through the edge of the seated view before the hand follows.
+        // Clear the rack before drawing the elbow in. Guide the palm
+        // over the working knee instead of subtracting a fixed distance
+        // from the swing. A short swing would cut through the shirt.
         const fold =
-          smooth(withdraw, 0.236, 0.644) * (1 - smooth(withdraw, 0.79, 1));
-        palm.z -= (5.79 + 0.94 * wide + 0.073 * across) * fold;
-        palm.x += (0.068 + 0.016 * across) * fold;
-        wrist += (0.688 + 0.014 * across) * fold;
+          smooth(withdraw, 0.186, 0.56) * (1 - smooth(withdraw, 0.849, 1));
+        palm.z = T.MathUtils.lerp(palm.z, 3.98, fold);
+        palm.x += 0.932 * fold;
+        wrist -= (0.088 - 0.014 * across) * fold;
         tip += 0.24 * fold;
       }
       if (draw && !op.claim) {

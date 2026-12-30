@@ -1,5 +1,9 @@
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
+    speaker: (
+      <path d="M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8M18.6 4.8a10 10 0 0 1 0 14.4" />
+    ),
+    muted: <path d="M3 9h4l5-5v16l-5-5H3zM16 9l6 6M22 9l-6 6" />,
     up: <path d="m5 15 7-7 7 7" />,
     send: <path d="m21 3-7 18-3.5-7.5L3 10l18-7Zm0 0L10.5 13.5" />,
     person: (

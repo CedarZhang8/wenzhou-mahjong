@@ -105,7 +105,7 @@
 }
 @media (max-width: 760px) {
   .preview-title span,
-  .preview-actions button svg {
+  .preview-actions button:not(.sound-toggle) svg {
     display: none;
   }
   .preview-cameras button {
@@ -118,6 +118,31 @@
   }
   .preview-actions {
     gap: 2px;
+  }
+}
+@media (max-width: 920px) {
+  .preview-tools {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+  }
+  .preview-title span {
+    display: none;
+  }
+  .preview-actions {
+    gap: 4px;
+  }
+}
+@media (max-width: 625px) {
+  .preview-tools {
+    grid-template-columns: auto auto;
+  }
+  .preview-title {
+    display: none;
+  }
+  .preview-cameras button,
+  .preview-actions a,
+  .preview-actions button {
+    padding-inline: 7px;
   }
 }
 @media (max-width: 535px) {
@@ -136,5 +161,21 @@
   }
   .preview-cameras {
     justify-self: start;
+  }
+}
+@media (max-width: 424px) {
+  .preview-tools {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+  .preview-tools .preview-actions,
+  .preview-tools .preview-cameras {
+    justify-self: center;
+  }
+  .preview-tools .preview-actions {
+    gap: 13px;
+  }
+  .preview-tools .preview-cameras button {
+    padding-inline: 22px;
   }
 }

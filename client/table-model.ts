@@ -70,7 +70,7 @@ void main(){
     // remains on the felt when a palm moves over an existing tile.
     vec2 air=textureLod(overhead,w.xz/24.+.5,level+4.44).ba;
     float height=air.x*8./max(air.y,.001);
-    color*=1.-air.y*(.421-.293*smoothstep(.86,3.7,height));
+    color*=1.-air.y*(.529-.369*smoothstep(.86,3.7,height));
     // A broad sky shadow alone misses the last millimetres where a
     // finger rests against the baize. Only sample the small patch
     // beneath the active hand, using its existing animated pad centres.
@@ -80,8 +80,8 @@ void main(){
         vec3 d=fingers[2*i+1]-w;
         float radius=i==4?.21:(i==3?.127:.16);
         float gap=max(.0,d.y-radius);
-        float span=radius+.087+.31*gap;
-        cover+=.487*(1.-smoothstep(.0,.817,gap))/(1.+dot(d.xz,d.xz)/(span*span));
+        float span=radius+.074+.279*gap;
+        cover+=.541*(1.-smoothstep(.0,1.43,gap))/(1.+dot(d.xz,d.xz)/(span*span));
       }
       color*=1.-min(.60,cover);
     }

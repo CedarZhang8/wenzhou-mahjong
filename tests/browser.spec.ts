@@ -277,6 +277,46 @@ for (const capacity of [3, 4] as const)
       });
       await ipad.waitForTimeout(150);
       expect(states[2].hand.length).toBe(beforeCancel);
+      // The larger controls use the same server order. Sliding in the
+      // drawer must never be interpreted as throwing onto the felt.
+      await ipad.getByRole("button", { name: "展开手牌操作" }).tap();
+      const tileAt = async (index: number) => {
+        const b = (await ipad
+          .locator(".tile-buttons button")
+          .nth(index)
+          .boundingBox())!;
+        return { id: 5, x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      };
+      const initial = states[2].hand.map((t) => t.id);
+      const startRack = await tileAt(3),
+        endRack = await tileAt(11);
+      for (const finish of ["touchCancel", "touchEnd"] as const) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [startRack],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [endRack],
+        });
+        await expect(
+          ipad.locator(".tile-buttons [data-shift=held]"),
+        ).toHaveAttribute("data-tile-id", initial[3]);
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: finish,
+          touchPoints: [],
+        });
+        await expect(ipad.locator(".tile-buttons [data-shift]")).toHaveCount(0);
+        if (finish === "touchCancel")
+          expect(states[2].hand.map((t) => t.id)).toEqual(initial);
+        else await expect.poll(() => states[2].hand[11]?.id).toBe(initial[3]);
+      }
+      expect(states[2].publicTiles).toHaveLength(0);
+      await ipad.getByRole("button", { name: "关闭手牌操作" }).tap();
+      await expect(ipad.locator("canvas")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
       // Closing a socket mid-drag cancels the gesture even if release happens after reconnection.
       box = (await dealer.locator("canvas").boundingBox())!;
       const interrupted = states[dealerIndex].hand[6];
@@ -636,6 +676,8 @@ for (const scenario of ["claims", "win"] as const)
       ),
       pages = await Promise.all(contexts.map((c) => c.newPage()));
     const states: Snapshot[] = [];
+    const choices = new Map<string, string>();
+    const accepted = new Set<string>();
     try {
       for (let i = 0; i < 3; i++) {
         await pages[i].addInitScript(
@@ -646,12 +688,19 @@ for (const scenario of ["claims", "win"] as const)
             ),
           { token: f.tokens[i], code: f.code },
         );
-        pages[i].on("websocket", (ws) =>
+        pages[i].on("websocket", (ws) => {
+          ws.on("framesent", (frame) => {
+            const m = JSON.parse(String(frame.payload));
+            if (m.type === "choose")
+              choices.set(m.requestId, `${i}:${m.optionId.split(":")[0]}`);
+          });
           ws.on("framereceived", (frame) => {
             const m = JSON.parse(String(frame.payload));
             if (m.type === "snapshot") states[i] = m.snapshot;
-          }),
-        );
+            const choice = choices.get(m.requestId);
+            if (m.type === "ack" && choice) accepted.add(choice);
+          });
+        });
         await pages[i].goto(f.url);
       }
       await pages[0]
@@ -743,35 +792,35 @@ for (const scenario of ["claims", "win"] as const)
         await pages[0]
           .getByRole("button", { name: "二万", exact: true })
           .click();
-        await pages[0]
-          .getByRole("button", { name: "打出", exact: true })
-          .click();
-        await Promise.all([
-          expect(pages[1].getByRole("button", { name: /^吃 / })).toHaveCount(2),
-          expect(pages[2].getByRole("button", { name: /^碰 / })).toBeVisible(),
-        ]);
-        expect(await pages[2].locator("canvas").boundingBox()).toEqual(
-          beforeCanvas,
-        );
-        if (!process.env.CI) {
-          await expect(pages[1].locator("canvas")).toHaveAttribute(
-            "aria-busy",
-            "false",
-          );
-          await pages[1].screenshot({ path: "artifacts/claim-choices.png" });
-        }
-        // Keep the real 10-second deadline. Software rendering must not spend
-        // that window on screenshots or sequential layout-stability waits.
-        // Both visible controls receive native keyboard activation in parallel;
-        // physical mouse/touch interactions are covered by the multiplayer cases.
-        await Promise.all([
-          pages[1]
+        // Arm both seats before the discard. A GPU backlog on one browser
+        // must not delay input on the other during the real ten-second window.
+        const chow = async () => {
+          await expect(
+            pages[1].getByRole("button", { name: /^吃 / }),
+          ).toHaveCount(2);
+          if (!process.env.CI)
+            await pages[1].screenshot({ path: "artifacts/claim-choices.png" });
+          await pages[1]
             .getByRole("button", { name: "吃 一万、三万", exact: true })
-            .press("Enter", { timeout: 5000 }),
-          pages[2]
-            .getByRole("button", { name: /^碰 / })
-            .press("Enter", { timeout: 5000 }),
+            .press("Enter", { timeout: 5000 });
+        };
+        const pung = async () => {
+          const option = pages[2].getByRole("button", { name: /^碰 / });
+          await expect(option).toBeVisible();
+          expect(await pages[2].locator("canvas").boundingBox()).toEqual(
+            beforeCanvas,
+          );
+          await option.press("Enter", { timeout: 5000 });
+        };
+        await Promise.all([
+          chow(),
+          pung(),
+          pages[0].getByRole("button", { name: "打出", exact: true }).click(),
         ]);
+        // A timeout followed by an uncontested pung is not a priority test.
+        await expect
+          .poll(() => [...accepted].sort())
+          .toEqual(["1:chow", "2:pung"]);
         await expect.poll(() => states[2].game?.melds[0]?.type).toBe("pung");
         expect(states[2].turnId).toBe(states[2].myId);
         expect(states[2].hand).toHaveLength(14);
@@ -1001,6 +1050,8 @@ test("development scene: a dropped tile stays put through delayed acknowledgemen
     await page.evaluate((ms) => {
       const s = (window as any).testScene;
       window.dispatchEvent(new Event("blur"));
+      s.setActive(true, true);
+      s.setActive(true, false);
       s.setView(ms === 300 ? 48 : 33);
     }, delay);
     await page.waitForTimeout(delay);
@@ -1411,12 +1462,34 @@ test("table preview lets a visitor practise and retrieve one discard without a r
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1180, height: 820 });
+  await page.addInitScript(() => {
+    const a = window as any;
+    a.hits = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      // Only count real decoded impacts, not the finger lift or rack click.
+      if (
+        this.buffer &&
+        this.buffer.duration > 4 &&
+        (args[1] === 0.855 || args[1] === 1.18)
+      )
+        a.hits.push(args[1]);
+      return start.apply(this, args);
+    };
+  });
   await page.goto("/?preview=table&practice=1");
   const canvas = page.getByRole("img", { name: /试手牌桌/ });
   await expect(canvas).toHaveAttribute("aria-busy", "false", {
     timeout: 45000,
   });
   const box = (await canvas.boundingBox())!;
+  // Warm the small bank through the same trusted control as a player.
+  const bank = page.waitForResponse((res) =>
+    /table-foley[^/]*\.wav($|\?)/.test(res.url()),
+  );
+  await page.getByRole("button", { name: "关闭音效" }).click();
+  expect((await bank).ok()).toBe(true);
+  await page.getByRole("button", { name: "开启音效" }).click();
   // A WebKit device context can deliver trusted touch events while
   // reporting zero hardware touch points on a desktop runner.
   if (hasTouch)
@@ -1452,6 +1525,9 @@ test("table preview lets a visitor practise and retrieve one discard without a r
       timeout: 15000,
     });
   }
+  await expect
+    .poll(() => page.evaluate(() => (window as any).hits))
+    .toEqual([0.855, 1.18]);
   await page.getByRole("button", { name: "回放" }).click();
   await expect(
     page.getByRole("img", { name: "四人温州麻将的三维回放" }),
@@ -1775,4 +1851,525 @@ test("table chat: typed and swipe-up quick messages reach every seat without cha
     await Promise.all(pages.map((p) => p.close()));
     await f.close();
   }
+});
+test("development scene: a held rack tile cannot turn into a discard, even across a pause or a second contact", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const box = await interactiveScene(page);
+  const from = project(box, 0, 8),
+    to = project(box, 1.2, 1.3, 0.48);
+  const set = async (turnId: string, turnIndex: number, paused = false) =>
+    page.evaluate(
+      (data) => {
+        const w = window as any;
+        w.testScene.update({ ...w.testState, ...data });
+      },
+      { turnId, turnIndex, paused },
+    );
+  const idle = () =>
+    page.waitForFunction(() => !(window as any).testScene.frame);
+  const begin = async () => {
+    await idle();
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 4 });
+  };
+  const hint = page.locator(".drag-label");
+  const safe = async () => {
+    await idle();
+    await expect(hint).toBeHidden();
+    expect(
+      await page.evaluate(() => (window as any).testCommand),
+    ).toBeUndefined();
+  };
+  await set("them", 10);
+  await begin();
+  await expect(hint).toContainText("只能理牌");
+  await set("me", 11);
+  await expect(hint).toContainText("重新拿牌");
+  await page.mouse.up();
+  await safe();
+  await begin();
+  await expect(hint).toContainText("松手打出");
+  await set("me", 11, true);
+  await set("me", 11, false);
+  await page.mouse.up();
+  await safe();
+  await begin();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await safe();
+  await begin();
+  await expect(hint).toContainText("松手打出");
+  await page.evaluate(() => (window as any).testScene.setActive(true, true));
+  await expect(hint).toBeHidden();
+  await page.evaluate(() => (window as any).testScene.setActive(true, false));
+  await page.mouse.up();
+  await safe();
+  await begin();
+  await page.evaluate(() => {
+    const menu = document.createElement("button");
+    menu.textContent = "邀请好友";
+    document.body.append(menu);
+    menu.focus();
+    menu.remove();
+  });
+  await page.mouse.up();
+  await safe();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.testScene.update({ ...w.testState, turnIndex: 11, pendingAction: true });
+  });
+  await begin();
+  await expect(hint).toContainText("等待确认");
+  await set("me", 11);
+  await page.mouse.up();
+  await safe();
+  const cdp = await page.context().newCDPSession(page);
+  const first = { id: 1, ...to },
+    second = { id: 2, ...project(box, 2.95, 1.35, 0.48) };
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ id: 1, ...from }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [first],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [first, second],
+  });
+  await expect(hint).toContainText("松手打出");
+  await set("me", 13);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await cdp.detach();
+  await safe();
+  await begin();
+  await page.mouse.up();
+  expect(await page.evaluate(() => (window as any).testCommand)).toMatchObject({
+    type: "discard",
+    turnIndex: 13,
+  });
+  await page.evaluate(() => (window as any).testScene.dispose());
+});
+
+test("table actions: timed choices stay visible, keep chat drafts and survive slow rack acknowledgements", async ({
+  page,
+  hasTouch,
+}) => {
+  const positions = JSON.parse(
+    (await import("node:fs")).readFileSync(
+      "client/preview/positions.json",
+      "utf8",
+    ),
+  ) as Snapshot[];
+  const last = positions.at(-1)!;
+  const s = {
+    ...last,
+    code: "168888",
+    version: 111,
+    capacity: 4,
+    hostId: last.myId,
+    turnIndex: 32,
+    ackCount: 4,
+    roundNumber: 3,
+    remaining: 43,
+    commitment: null,
+    audit: null,
+    allOfflineSince: null,
+    turnId: "p3",
+    players: last.players.map((p, i) => ({
+      ...p,
+      name: ["瓯江慢慢打", "阿舟", "小鹿", "江心屿边一起喝茶的老朋友"][i],
+      ready: false,
+      rolls: [],
+      online: true,
+    })),
+    game: {
+      ...last.game,
+      mode: "wenzhou",
+      base: 2,
+      streak: 1,
+      circle: 1,
+      matchEnded: false,
+      totals: [8, 5, -6, -7],
+      wild: "p4",
+      luckyDice: [3, 5],
+      options: [],
+      response: null,
+      revision: 32,
+      settlement: null,
+      win: null,
+    },
+  } as unknown as Snapshot;
+  // An intentionally dense synthetic offer. Keep the feed and the face
+  // on the felt consistent with the action bar in layout captures.
+  const offerTile = s.publicTiles.at(-1)!;
+  offerTile.kind = "m5";
+  s.game!.motions = [
+    {
+      kind: "discard",
+      seat: 3,
+      id: 56,
+      tile: { id: offerTile.id, kind: "m5" },
+    },
+  ];
+  const { reorderHand } = await import("../shared/hand-row");
+  const changes: {
+    type: string;
+    requestId: string;
+    tileId: string;
+    x: number;
+    optionId: string;
+    revision: number;
+  }[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  let emit!: (data: unknown) => void;
+  const send = () =>
+    emit({ type: "snapshot", snapshot: { ...s, version: ++s.version } });
+  const ack = (requestId: string) => emit({ type: "ack", requestId });
+  await page.routeWebSocket("**/ws", (ws) => {
+    emit = (v) => ws.send(JSON.stringify(v));
+    ws.onMessage((v) => {
+      const m = JSON.parse(String(v));
+      if (m.type === "resume") {
+        emit({ type: "session", code: s.code, playerId: s.myId });
+        send();
+        ack(m.requestId);
+      } else changes.push(m);
+    });
+  });
+  await page.routeWebSocket("**/ws/chat", (ws) =>
+    ws.onMessage(() => ws.send('{"type":"ready"}')),
+  );
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "oujian.session.v1",
+      JSON.stringify({ code: "168888", name: "玩家", token: "d".repeat(64) }),
+    );
+    localStorage.setItem("oujian.economy", "1");
+    const a = window as any;
+    a.clips = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      a.clips.push({
+        at: args[1],
+        length: args[2],
+        frames: this.buffer?.length,
+      });
+      return start.apply(this, args);
+    };
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const tap = async (name: string) => {
+    if (hasTouch) await button(name).tap();
+    else await button(name).click();
+  };
+  await expect(page.getByTestId("hand-count")).toBeVisible();
+  await expect(page.locator(".table-canvas canvas")).toHaveAttribute(
+    "aria-busy",
+    "false",
+    { timeout: 45000 },
+  );
+  const clips = () =>
+    page.evaluate(
+      () =>
+        (window as any).clips as {
+          at: number;
+          length: number;
+          frames: number;
+        }[],
+    );
+  for (const width of [940, 744, 1366, 1180]) {
+    await page.setViewportSize({ width, height: width === 1180 ? 820 : 625 });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const status = document
+            .querySelector(".turn-status strong")!
+            .getBoundingClientRect();
+          const rack = document
+            .querySelector(".bottom-actions button")!
+            .getBoundingClientRect();
+          return status.right < rack.left && rack.right <= innerWidth;
+        }),
+      )
+      .toBe(true);
+  }
+  await tap("关闭音效");
+  await expect(button("开启音效")).toBeVisible();
+  await tap("开启音效");
+  await tap("展开手牌操作");
+  const tile = s.hand[4];
+  const choice = page.locator(`[data-tile-id="${tile.id}"]`);
+  if (hasTouch) await choice.tap();
+  else await choice.click();
+  await tap("向右移动");
+  await tap("关闭手牌操作");
+  await tap("展开手牌操作");
+  await page.keyboard.press("ArrowRight");
+  await tap("向右移动");
+  await expect.poll(() => changes.length).toBe(3);
+  expect(changes.map((m) => m.x)).toEqual(s.hand.slice(5, 8).map((t) => t.x));
+  await expect(page.getByTestId("selection-position")).toContainText("第 8 张");
+  for (const m of changes.splice(0)) {
+    reorderHand(s.hand, m.tileId, m.x);
+    send();
+    ack(m.requestId);
+  }
+  await expect(page.getByTestId("selection-position")).toContainText("第 8 张");
+  await expect(page.locator(".tile-buttons button").nth(7)).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const at = async (index: number) => {
+    const b = (await page
+      .locator(".tile-buttons button")
+      .nth(index)
+      .boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  const first = await at(7),
+    lastSlot = await at(14);
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(lastSlot.x, lastSlot.y, { steps: 5 });
+  await expect(page.getByTestId("selection-position")).toContainText(
+    "第 15 张",
+  );
+  await expect(page.locator(".tile-buttons [data-shift=left]")).toHaveCount(7);
+  expect(changes).toHaveLength(0);
+  await page.screenshot({ path: "artifacts/rack-insertion.png", scale: "css" });
+  await page.mouse.up();
+  await expect.poll(() => changes.length).toBe(1);
+  expect(changes[0]).toMatchObject({
+    type: "moveHand",
+    roundId: s.roundId,
+    tileId: tile.id,
+    x: s.hand[14].x,
+  });
+  const moved = changes.shift()!;
+  reorderHand(s.hand, moved.tileId, moved.x);
+  send();
+  ack(moved.requestId);
+  await expect(page.locator(".tile-buttons button").nth(14)).toHaveAttribute(
+    "data-tile-id",
+    tile.id,
+  );
+  await page.mouse.move(lastSlot.x, lastSlot.y);
+  await page.mouse.down();
+  await page.mouse.move(first.x, first.y, { steps: 3 });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(page.locator(".hand-tray")).toHaveCount(0);
+  await tap("展开手牌操作");
+  await expect(page.getByTestId("selection-position")).toContainText(
+    "第 15 张",
+  );
+  expect(changes).toHaveLength(0);
+  await tap("关闭手牌操作");
+  const chat = page.getByLabel("给同桌发消息");
+  await chat.fill("这句还没写完");
+  await tap("快捷消息");
+  await expect(page.getByRole("region", { name: "快捷消息" })).toBeVisible();
+  s.turnId = s.myId;
+  s.turnIndex++;
+  send();
+  await expect(page.getByRole("region", { name: "快捷消息" })).toHaveCount(0);
+  await expect(chat).toHaveValue("这句还没写完");
+  await tap("邀请好友");
+  await expect(page.getByLabel("邀请链接")).toBeVisible();
+  const options = [
+    ["win"],
+    ["pung", "m5", "m5"],
+    ["kong", "m5", "m5", "m5"],
+    ["chow", "m3", "m4"],
+    ["chow", "m4", "m6"],
+    ["chow", "m6", "m7"],
+    ["pass"],
+  ] as const;
+  const mixed = [
+    ["win"],
+    ["pung", "m5", "m5"],
+    ["pung", "m5", "z7"],
+    ["pung", "z7", "z7"],
+    ["kong", "m5", "m5", "z7"],
+    ["kong", "m5", "z7", "z7"],
+    ["kong", "z7", "z7", "z7"],
+    ["chow", "m3", "m4"],
+    ["chow", "m4", "m6"],
+    ["chow", "m6", "m7"],
+    ["pass"],
+  ] as const;
+  function offer(rob: boolean) {
+    s.turnId = "p3";
+    s.turnIndex++;
+    const g = s.game!;
+    g.phase = "response";
+    g.revision = s.turnIndex;
+    g.response = {
+      source: 3,
+      kind: rob ? "robKong" : "discard",
+      tile: { id: "offer" + s.turnIndex, kind: "m5" },
+      remainingMs: 9750,
+      answered: false,
+    };
+    g.options = options
+      .filter(([t]) => !rob || t === "pass" || t === "win")
+      .map(([type, ...kinds], i) => ({
+        id: type + i,
+        type,
+        kinds,
+        tileIds: [],
+      }));
+    send();
+  }
+  offer(false);
+  await expect(page.getByLabel("邀请链接")).toHaveCount(0);
+  await expect(button("邀请好友")).toBeDisabled();
+  await expect(button("胡")).toBeEnabled();
+  async function checkChoices(count: number, width: number, height: number) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator(".claim-bar button")).toHaveCount(count);
+    await page.evaluate(async () => {
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+    });
+    const missed = await page
+      .locator(".claim-bar button")
+      .evaluateAll((buttons) =>
+        buttons
+          .filter((b) => {
+            const r = b.getBoundingClientRect();
+            const hit = document.elementFromPoint(
+              r.x + r.width / 2,
+              r.y + r.height / 2,
+            );
+            return (
+              r.left < 0 ||
+              r.right > innerWidth + 0.5 ||
+              r.bottom > innerHeight + 0.5 ||
+              r.height < 42 ||
+              !b.contains(hit)
+            );
+          })
+          .map((b) => b.getAttribute("aria-label")),
+      );
+    expect(missed, "every action must be tappable at " + width).toEqual([]);
+    const fits = await page
+      .locator(".claim-choices")
+      .evaluate(
+        (x) =>
+          x.scrollWidth <= x.clientWidth + 1 &&
+          x.scrollHeight <= x.clientHeight + 1,
+      );
+    expect(fits, "visible actions at " + width).toBe(true);
+    if (width === 1180 || width === 844)
+      await page.screenshot({
+        path: "artifacts/choices-" + count + "-" + width + ".png",
+        scale: "css",
+      });
+  }
+  const screens = [
+    [1180, 820],
+    [1024, 768],
+    [1366, 768],
+    [844, 390],
+    [667, 375],
+  ] as const;
+  for (const [w, h] of screens) await checkChoices(7, w, h);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await expect
+    .poll(async () => (await clips()).filter((c) => c.at === 0.39).length)
+    .toBeGreaterThan(0);
+  expect((await clips()).every((c) => c.frames > 90000)).toBeTruthy();
+  const hitCount = (await clips()).length;
+  // Withhold all incoming packets beyond a short sample. The display
+  // can count down locally, but only the server may pass for a player.
+  s.game!.response!.remainingMs = 475;
+  send();
+  await expect(page.getByRole("timer")).toContainText("等结果");
+  await expect(button("过")).toBeDisabled();
+  expect(changes).toHaveLength(0);
+  s.paused = true;
+  s.game!.response!.remainingMs = 2950;
+  send();
+  await expect(button("过")).toBeDisabled();
+  await expect(page.getByRole("timer")).toContainText("暂停");
+  s.paused = false;
+  send();
+  await expect(page.getByRole("timer")).toContainText("3");
+  await tap("吃 四万、六万");
+  await expect.poll(() => changes.length).toBe(1);
+  await expect(page.getByRole("timer")).toContainText("确认中");
+  await expect(button("过")).toBeDisabled();
+  expect(changes[0]).toMatchObject({
+    optionId: "chow4",
+    roundId: s.roundId,
+    revision: s.game!.revision,
+  });
+  expect((await clips()).length).toBe(hitCount);
+  s.game!.options = [];
+  s.game!.response!.answered = true;
+  send();
+  ack(changes.shift()!.requestId);
+  await expect(page.getByText("已选吃，等其他家")).toBeVisible();
+  await expect(chat).toHaveValue("这句还没写完");
+  await tap("视角");
+  await tap("沉浸牌桌");
+  await expect(page.locator(".immersive-turn")).toContainText("已选吃");
+  const beforePause = (await clips()).length;
+  s.paused = true;
+  s.game!.wild = "m5";
+  offer(false);
+  s.game!.options = mixed.map(([type, ...kinds], i) => ({
+    type,
+    id: type + i,
+    kinds,
+    tileIds: [],
+  }));
+  send();
+  await expect(button("过")).toBeDisabled();
+  expect((await clips()).length).toBe(beforePause);
+  s.paused = false;
+  send();
+  await expect(button("过")).toBeEnabled();
+  await expect.poll(async () => (await clips()).length).toBe(beforePause + 2);
+  for (const [w, h] of screens) await checkChoices(11, w, h);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await tap("明杠 五万、白板、白板");
+  await expect.poll(() => changes.length).toBe(1);
+  expect(changes[0].optionId).toBe("kong5");
+  s.game!.options = [];
+  s.game!.response!.answered = true;
+  send();
+  ack(changes.shift()!.requestId);
+  await expect(page.locator(".immersive-turn")).toContainText("已选明杠");
+  await tap("显示操作栏");
+  await tap("牌墙校验");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await tap("关闭校验");
+  await tap("关闭音效");
+  const prior = await clips();
+  await tap("牌墙校验");
+  offer(true);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(button("胡")).toBeEnabled();
+  await tap("过");
+  await expect.poll(() => changes.length).toBe(1);
+  expect(changes[0].optionId).toBe("pass1");
+  expect(await clips()).toEqual(prior);
+  expect(
+    await page.evaluate(() => localStorage.getItem("oujian.table-volume")),
+  ).toBe("0");
+  expect(errors).toEqual([]);
 });

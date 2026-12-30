@@ -6,6 +6,7 @@ import { overlap } from "../shared/tile-overlap.js";
 import { frameTable, HandShutter } from "../client/camera.js";
 import { Movements, type Transfer } from "../client/movements.js";
 import { NEAR_RACK, tableRow } from "../shared/hand-row.js";
+import { rackSlotX } from "../client/placement.js";
 
 test("changing the lens never drags a stationary sleeve across the cup", () => {
   const path = new HandShutter(),
@@ -24,7 +25,8 @@ test("changing the lens never drags a stationary sleeve across the cup", () => {
       );
       assert.equal(path.track(camera, side, still, 1000 / 24, swipe), false);
     }
-    const next = still.clone().add(new Vector3(0.86, 0, 0));
+    // Use a gentle motion to measure exposure below the safety limit.
+    const next = still.clone().add(new Vector3(0.31, 0, 0));
     frameTable(camera, 1249, 585, 32, 94, 0);
     assert.equal(path.track(camera, side, next, 16.7, swipe), true);
     const expected = next
@@ -40,6 +42,36 @@ test("changing the lens never drags a stationary sleeve across the cup", () => {
   }
 });
 
+test("rapid reaches preserve a readable face at the grip depth across viewing angles", () => {
+  for (const [width, height, pitch, zoom, yaw] of [
+    [960, 540, 25, 75, -7],
+    [1180, 820, 33, 98, 0],
+    [1440, 720, 76, 94, 9],
+  ]) {
+    const camera = new PerspectiveCamera(),
+      path = new HandShutter(),
+      swipe = new Vector4();
+    frameTable(camera, width, height, pitch, zoom, yaw, 38);
+    // Project a physical tile lying across the optical plane at each
+    // grip. This checks the user-visible length in pixels, including
+    // diagonal sweeps on very wide screens.
+    const right = new Vector3(0.84, 0, 0).applyQuaternion(camera.quaternion);
+    for (const z of [-8.62, 0, 8.62])
+      for (const dx of [-4, 0, 4]) {
+        const grip = new Vector3(0, 1.07, z);
+        const from = grip.clone().add(new Vector3(dx, 3.5, -1.2));
+        const a = grip.clone().project(camera);
+        const b = grip.clone().add(right).project(camera);
+        const tilePx =
+          Math.hypot((a.x - b.x) * width, (a.y - b.y) * height) / 2;
+        path.track(camera, 2, from, 16.67, swipe);
+        assert.equal(path.track(camera, 2, grip, 16.67, swipe), true);
+        const exposure = Math.hypot(swipe.x * width, swipe.y * height);
+        assert.ok(exposure > 0 && exposure <= 0.42 * tilePx + 1e-6);
+      }
+  }
+});
+
 test("even a rapid reach keeps the shutter streak narrower than a near tile", () => {
   const camera = new PerspectiveCamera(),
     path = new HandShutter(),
@@ -51,6 +83,19 @@ test("even a rapid reach keeps the shutter streak narrower than a near tile", ()
     const pixels = Math.hypot(swipe.x * 1280, swipe.y * 720);
     assert.ok(pixels <= 34 && pixels > 0);
   }
+});
+
+test("a grip crossing the camera plane never seeds a streak on its way back", () => {
+  const camera = new PerspectiveCamera(),
+    path = new HandShutter(),
+    swipe = new Vector4();
+  frameTable(camera, 1280, 720, 33, 98);
+  const grip = new Vector3(2, 1, 8);
+  assert.equal(path.track(camera, 0, grip, 16, swipe), false);
+  assert.equal(path.track(camera, 0, camera.position, 16, swipe), false);
+  assert.equal(path.track(camera, 0, grip, 16, swipe), false);
+  assert.equal(path.track(camera, 0, grip.setX(2.21), 16, swipe), true);
+  assert.ok(swipe.toArray().every(Number.isFinite));
 });
 
 test("the lens keeps the near and far racks visible at the extremes of the controls", () => {
@@ -220,6 +265,52 @@ test("a seated draw nudges one adjacent tile without changing its hit box or slo
   assert.equal(queue.rackPose("next", source), source);
   queue.advance(duration * (release + 0.09));
   assert.equal(queue.rackPose("next", source), source);
+});
+
+test("thumb contact follows a spaced draw slot but lets go of a departing neighbour", () => {
+  for (const groups of [[], [3], [3, 4, 3, 4, 3]]) {
+    const count = 17 - 3 * groups.length;
+    const row = tableRow(count, groups).hand;
+    const { queue, visible, move } = actor();
+    const tile = new Object3D(),
+      neighbour = new Object3D();
+    const proxies = new Map([
+      ["piece", tile],
+      ["edge", neighbour],
+    ]);
+    tile.position.set(
+      rackSlotX(row[count - 1], count - 1, count) + 0.0215,
+      0.57,
+      NEAR_RACK - 0.076,
+    );
+    neighbour.position.set(
+      rackSlotX(row[count - 2], count - 2, count) - 0.0215,
+      0.57,
+      NEAR_RACK + 0.076,
+    );
+    const target = tile.position.clone(),
+      rest = neighbour.position.clone();
+    const duration = queue.enqueue(
+      {
+        ...move,
+        side: 0,
+        draw: true,
+        to: target,
+        beside: { id: "edge", at: rest.clone(), tilt: 0, yaw: 0 },
+      },
+      0,
+    );
+    const { release } = progress(true, 0, true);
+    queue.advance(duration * (release + 0.077), proxies);
+    assert.notEqual(queue.rackPose("edge", neighbour), neighbour);
+    assert.ok(neighbour.position.equals(rest));
+    assert.ok(tile.position.equals(target));
+    neighbour.position.z -= 0.7;
+    queue.advance(duration * (release + 0.09), proxies);
+    assert.equal(queue.rackPose("edge", neighbour), neighbour);
+    queue.advance(duration * 0.966, proxies);
+    assert.ok(visible()[0].position.distanceTo(target) < 1e-7);
+  }
 });
 
 test("a draw tracks the eased insertion slot and live rack angle until handoff", () => {
@@ -581,7 +672,26 @@ test("a wrist moves outside the upper arm during pickup and the return to the la
       );
       // Three vectors per cross section. Sample from the shoulder seam
       // through the biceps, then compare the cuff axis near the hand.
+      if (side === 1 && !draw && t >= 0.19 && t <= 0.79) {
+        // The cuff tracks the wrist and the shoulder moves with the
+        // torso. Their chord gets short on a fold, but the length of
+        // the actual garment through the elbow must remain stable.
+        let arc = 0;
+        for (let j = 0; j < 39; j += 3)
+          arc += point(pose.sleeve[j]).distanceTo(point(pose.sleeve[j + 3]));
+        assert.ok(arc > 10 && arc < 12.5, "sleeve length " + arc + " at " + t);
+      }
       if (side === 1 && !draw && t >= 0.77) {
+        // At the edge of the table the palm is no longer in front of
+        // the chest. Both the cuff and knuckles must pass on the
+        // sleeve side of the ribs until the fingers are below the rail.
+        if (pivot.x < -10.3 && pivot.y > -1.5) {
+          const knuckle = v(-0.16, -0.007, -0.257).applyMatrix4(hand.matrix);
+          assert.ok(
+            wrist.z > 4.5 && knuckle.z > 3.9,
+            "hand crossed the torso at " + t,
+          );
+        }
         const projected = wrist.clone().project(camera);
         assert.ok(
           projected.x > -0.87,

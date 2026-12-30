@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   chatLimit,
   chatText,
@@ -68,11 +68,15 @@ export function RoomChat({
   playerId,
   token,
   onOpen,
+  priority,
+  locked,
 }: {
   roomId: string;
   playerId: string;
   token?: string;
   onOpen: () => void;
+  priority: string | null;
+  locked: boolean;
 }) {
   const socket = useRef<WebSocket | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -85,6 +89,15 @@ export function RoomChat({
   const swipe = useRef<number | null>(null);
   const swiped = useRef(false);
   const tap = useRef<{ x: number; y: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!priority && !locked) return;
+    swipe.current = null;
+    tap.current = null;
+    setOpen(false);
+    // Keep the text and the existing room socket. Only dismiss the
+    // virtual keyboard and phrase sheet when play needs attention.
+    root.current?.querySelector("input")?.blur();
+  }, [priority, locked]);
   useEffect(() => {
     if (!token) return;
     let disposed = false,
@@ -149,7 +162,12 @@ export function RoomChat({
   useEffect(() => {
     if (!open) return;
     const close = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
+      if (root.current?.contains(e.target as Node)) return;
+      setOpen(false);
+      if (e.target instanceof HTMLCanvasElement) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
     };
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.isComposing) setOpen(false);
@@ -162,6 +180,7 @@ export function RoomChat({
     };
   }, [open]);
   function send(phrase?: string) {
+    if (locked) return;
     const value = chatText(phrase ?? text);
     if (!value || pending.current !== null) return;
     if (!ready || socket.current?.readyState !== WebSocket.OPEN) {
@@ -173,6 +192,7 @@ export function RoomChat({
     setOpen(false);
   }
   function show() {
+    if (locked) return;
     onOpen();
     setOpen(true);
   }
@@ -196,7 +216,7 @@ export function RoomChat({
           </div>
         ))}
       </div>
-      {open && (
+      {open && !locked && (
         <section className="quick-panel" aria-label="快捷消息">
           {phrases.map((p) => (
             <button
@@ -239,6 +259,7 @@ export function RoomChat({
         className="quick-toggle"
         aria-label="快捷消息"
         title="上拉或点击查看快捷消息"
+        disabled={locked}
         aria-expanded={open}
         onPointerDown={(e) => {
           swiped.current = false;
@@ -267,6 +288,7 @@ export function RoomChat({
         autoComplete="off"
         maxLength={chatLimit}
         placeholder={ready ? "发弹幕…" : "连接中…"}
+        disabled={locked}
         enterKeyHint="send"
         value={text}
         onFocus={() => {
@@ -287,7 +309,7 @@ export function RoomChat({
         className="chat-send"
         aria-label="发送弹幕"
         onClick={() => send()}
-        disabled={!ready || !chatText(text)}
+        disabled={locked || !ready || !chatText(text)}
       >
         <Icon name="send" size={18} />
       </button>

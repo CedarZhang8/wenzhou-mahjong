@@ -231,6 +231,55 @@ export class Sleeve {
         T.MathUtils.smoothstep(length, 1.93, 4.57);
       fore.lerp(through, give).setLength(length);
       elbow.copy(wrist).add(fore);
+      if (seat === 1) {
+        // Tucking in for the end tile used to shorten the forearm
+        // dramatically. Project the relaxed elbow towards the circle
+        // where the upper arm and forearm of fixed length would meet.
+        // Soften the constraint as the wrist comes to rest on the knee.
+        const lower = 5.39,
+          upper = 6.08;
+        const along =
+          (distance * distance + lower * lower - upper * upper) /
+          (2 * distance);
+        const height = Math.sqrt(Math.max(0.01, lower * lower - along * along));
+        const radial = fore.addScaledVector(lateral, 0.47);
+        radial.addScaledVector(axis, -radial.dot(axis));
+        const weight =
+          0.78 *
+          unfold *
+          T.MathUtils.smoothstep(distance, 1.17, 2.65) *
+          (1 - T.MathUtils.smoothstep(behind, 11.72, 13.75)) *
+          T.MathUtils.smoothstep(behind, 7.77, 10.27) *
+          T.MathUtils.smoothstep(radial.length(), 0.24, 1.71) *
+          (1 - T.MathUtils.smoothstep(distance, 10.57, 11.43));
+        const projected = radial
+          .setLength(height)
+          .addScaledVector(axis, along)
+          .add(wrist);
+        // The seated chest moves forward during the reach. Keep
+        // the elbow inside the chair, not fixed to the moving yoke.
+        const room = 15.15 - projected.dot(away);
+        projected.addScaledVector(
+          away,
+          0.5 * (room - Math.sqrt(room * room + 0.033)),
+        );
+        elbow.lerp(projected, weight);
+        // When the palm passes outside the knee the elbow trails the
+        // wrist, behind the shoulder. Keep the forearm from collapsing
+        // onto the cuff as the normal seated pole folds inwards.
+        const beside =
+          T.MathUtils.smoothstep(behind, 10.66, 13.22) *
+          T.MathUtils.smoothstep(wrist.dot(lateral), 3.44, 5.04) *
+          T.MathUtils.smoothstep(wrist.y, -2.6, -0.53);
+        if (beside > 0) {
+          const trailing = shoulder
+            .clone()
+            .addScaledVector(away, Math.min(3.28, 16.04 - shoulder.dot(away)))
+            .addScaledVector(lateral, 2.51);
+          trailing.y -= 4.92 - 0.12 * wrist.y;
+          elbow.lerp(trailing, beside);
+        }
+      }
       const d = elbow.y - minimum;
       elbow.y = Math.min(
         shoulder.y - 1.28,

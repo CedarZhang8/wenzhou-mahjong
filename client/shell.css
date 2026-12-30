@@ -389,8 +389,7 @@ input:focus {
 .wild-card {
   gap: 8px;
 }
-.wild-card img,
-.claim-controls img {
+.wild-card img {
   object-fit: contain;
   padding: 2px;
   width: 27px;
@@ -585,45 +584,8 @@ input:focus {
 .bottom-actions {
   font-size: clamp(14px, 1.12vw, 20px);
 }
-.choosing {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr) minmax(0, 1fr);
-}
 .choosing .bottom-actions > button span {
   display: none;
-}
-.claim-controls,
-.claim-controls > div {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  justify-content: safe center;
-  min-width: 0;
-}
-.claim-controls > div {
-  overflow-x: auto;
-  padding: 3px 1px 5px;
-}
-.claim-controls p {
-  font: 500 14px/1.4 system-ui;
-  color: var(--gold);
-  flex: none;
-  max-width: 145px;
-}
-.claim-controls button {
-  flex: none;
-  min-height: 43px;
-  padding: 0 16px;
-  gap: 4px;
-  font-size: 19px;
-}
-.claim-controls img {
-  width: 21px;
-  height: 29px;
-  border-radius: 3px;
-}
-.claim-controls .outline {
-  background: #15433c;
-  border: 1px solid #dab463ab;
 }
 .table-prompt,
 .loading-table,
@@ -745,13 +707,6 @@ input:focus {
   .header-actions {
     gap: 0;
   }
-  .choosing {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr) 180px;
-  }
-  .claim-controls p {
-    font-size: 12px;
-    max-width: 95px;
-  }
   .action-feed {
     font-size: 12px;
   }
@@ -772,16 +727,6 @@ input:focus {
   }
   .lobby-panel {
     width: min(290px, 41vw);
-  }
-  .claim-controls button {
-    padding: 0 10px;
-  }
-  .choosing .me,
-  .choosing .bottom-actions > button:not(:nth-child(2)) {
-    display: none;
-  }
-  .choosing {
-    grid-template-columns: minmax(0, 1fr) auto;
   }
   .action-feed {
     font-size: 11px;
@@ -1438,9 +1383,6 @@ input:focus {
   .bottom-actions > button span {
     display: none;
   }
-  .bottom-bar.choosing {
-    grid-template-columns: minmax(0, 0.85fr) minmax(0, 2fr) auto;
-  }
   .bottom-bar.choosing .bottom-actions {
     gap: 0;
   }
@@ -1448,12 +1390,6 @@ input:focus {
 @media (max-width: 1100px) {
   .room-chat {
     width: 160px;
-  }
-  .bottom-bar.choosing .me {
-    display: none;
-  }
-  .bottom-bar.choosing {
-    grid-template-columns: minmax(0, 1fr) auto;
   }
 }
 @media (max-width: 900px) {

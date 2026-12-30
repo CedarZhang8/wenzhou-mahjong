@@ -98,6 +98,8 @@ export class Fingers {
   private anchor = Array.from({ length: 5 }, () => v());
   private outward = Array.from({ length: 5 }, () => v());
   private supportPlane = Array.from({ length: 5 }, () => v());
+  private supportDepth = new Float64Array(5);
+  private displaced = new Uint8Array(5);
   private tangent = v();
   private toHand = new T.Matrix4();
   private toPiece = new T.Matrix4();
@@ -308,6 +310,14 @@ export class Fingers {
       curl[1] -= 0.185 * loosen;
       shape[2] += 0.63 * trail - 0.611 * guard;
       shape[3] += 0.23 * rotate - 0.467 * loosen + 0.34 * guard;
+      // The index searches for the exposed edge before the middle
+      // finger closes. Avoid a synchronous hook across all four tips.
+      const reachEdge = phase(0.096, 0.17, 0.213, 0.285);
+      const followEdge = phase(0.158, 0.241, 0.27, 0.332);
+      curl[0] -= 0.22 * reachEdge;
+      curl[1] += 0.081 * reachEdge - 0.14 * followEdge;
+      shape[2] -= 0.312 * followEdge;
+      shape[3] += 0.37 * reachEdge;
     }
     if (drop === 3) {
       // From the player's left hand the back of the little finger
@@ -348,13 +358,13 @@ export class Fingers {
     if (turn) {
       // Wrap the free fingers back along the palm on the initial
       // lift. Open the ring finger as the index leads the hand home.
-      const cradle = phase(0.241, 0.341, 0.365, 0.481);
+      const cradle = phase(0.219, 0.31, 0.372, 0.491);
       const extend = phase(0.364, 0.473, 0.565, 0.694);
       const reach = phase(0.526, 0.609, 0.699, 0.794);
       curl[2] += 0.105 * cradle - 0.313 * extend - 0.22 * free;
       curl[3] -= 0.313 * reach + 0.24 * free;
       shape[2] = 0.462 * cradle - 0.714 * extend + 0.198 * reach - 0.364 * free;
-      shape[3] = -0.482 * cradle + 0.587 * extend - 0.53 * reach + 0.062 * free;
+      shape[3] = 0.134 * cradle + 0.387 * extend - 0.53 * reach + 0.062 * free;
       const liftOff = phase(0.46, 0.543, 0.581, 0.657);
       const straighten = phase(0.63, 0.701, 0.742, 0.81);
       curl[1] -= 0.271 * liftOff;
@@ -490,8 +500,10 @@ export class Fingers {
       // instead of reaching into the next tile with all four.
       const cradle = phase(0.118, 0.224, 0.411, 0.573);
       const loose = phase(0.151, 0.266, 0.347, 0.46);
-      shape[2] = T.MathUtils.lerp(shape[2], 0.243, loose);
-      shape[3] = T.MathUtils.lerp(shape[3], 0.635, cradle);
+      shape[2] = T.MathUtils.lerp(shape[2], 0.153, loose);
+      shape[3] = T.MathUtils.lerp(shape[3], 0.054, cradle);
+      curl[3] = T.MathUtils.lerp(curl[3], 0.627, cradle);
+      curl[2] -= 0.103 * loose;
       curl[1] -= 0.183 * loose;
     }
     if (inspect) {
@@ -516,10 +528,34 @@ export class Fingers {
         phase(0.395, 0.463, 0.511, 0.579),
       );
     } else if (piece?.userData.sideDraw) {
+      const liftAway = phase(0.321, 0.411, 0.473, 0.56);
+      shape[3] = T.MathUtils.lerp(shape[3], -0.253, liftAway);
+      shape[2] = T.MathUtils.lerp(shape[2], 0.172, liftAway);
+      curl[3] -= 0.314 * liftAway;
       const trail = phase(0.644, 0.721, 0.797, 0.884);
       shape[3] = T.MathUtils.lerp(shape[3], 0.235, trail);
       curl[3] += 0.33 * trail;
       curl[2] += 0.204 * phase(0.701, 0.797, 0.831, 0.918);
+    }
+    if (turn) {
+      // Keep the middle finger near the thumb during the turn. The
+      // shorter fingers follow the lower lip after clearing the wall.
+      const wrap = phase(0.357, 0.429, 0.524, 0.603);
+      // The ring finger supports the near corner while the short
+      // finger follows it around, well after leaving the wall.
+      const catchLip = phase(0.384, 0.456, 0.48, 0.547);
+      const openHand = phase(0.514, 0.579, 0.62, 0.716);
+      curl[2] += 0.271 * wrap + 0.186 * catchLip - 0.22 * openHand;
+      curl[3] +=
+        0.227 * phase(0.41, 0.492, 0.538, 0.591) -
+        0.301 * phase(0.555, 0.621, 0.675, 0.748);
+      shape[2] = T.MathUtils.lerp(shape[2], -0.16, openHand);
+      shape[3] = T.MathUtils.lerp(
+        shape[3],
+        -0.27,
+        phase(0.541, 0.608, 0.642, 0.716),
+      );
+      curl[1] += 0.152 * wrap;
     }
     shape[0] *= relaxed;
     shape[1] *= relaxed;
@@ -603,6 +639,10 @@ export class Fingers {
                 ? -0.04 * pinch + 0.083 * brace
                 : 0.061 * brace - 0.03 * pinch;
           start.addScaledVector(across, slide);
+          // As the tile turns upright move the pinch towards the
+          // midline. The thumb and index remain on opposite faces.
+          const midline = phase(0.419, 0.488, 0.565, 0.668);
+          start.y -= (i === 1 ? 0.051 : 0.147) * midline * raise.y;
           start.y +=
             i === 0
               ? 0.067 * brace
@@ -814,15 +854,29 @@ export class Fingers {
       const weight = this.weight[j];
       // Local tissue compresses under pressure, not at the knuckle.
       this.pressed[j] = ease * this.padWeight[j];
-      const extent = shape[d];
-      const bend = Math.abs(extent) * Math.min(1, weight * 2.4);
-      const flexPosition = extent > 0 ? this.fist : this.spread;
-      const flexNormal = extent > 0 ? this.fistNormal : this.spreadNormal;
-      for (let l = i; l < i + 3; l++) {
-        const x = this.open[l] + (this.closed[l] - this.open[l]) * k;
-        const n = this.straight[l] + (this.bent[l] - this.straight[l]) * k;
-        a[l] = x + (flexPosition[l] - x) * bend;
-        b[l] = T.MathUtils.clamp(n + (flexNormal[l] - n) * bend, -127, 127);
+      let bend = 0;
+      if (weight > 0) {
+        const extent = shape[d];
+        bend = Math.abs(extent) * Math.min(1, weight * 2.4);
+        const flexPosition = extent > 0 ? this.fist : this.spread;
+        const flexNormal = extent > 0 ? this.fistNormal : this.spreadNormal;
+        for (let l = i; l < i + 3; l++) {
+          const x = this.open[l] + (this.closed[l] - this.open[l]) * k;
+          const n = this.straight[l] + (this.bent[l] - this.straight[l]) * k;
+          a[l] = x + (flexPosition[l] - x) * bend;
+          b[l] = T.MathUtils.clamp(n + (flexNormal[l] - n) * bend, -127, 127);
+        }
+      } else {
+        // The palm shares the main curl but no fingertip bend or
+        // compression. Keep the dorsal tissue and the thumb web below.
+        for (let l = i; l < i + 3; l++) {
+          a[l] = this.open[l] + (this.closed[l] - this.open[l]) * k;
+          b[l] = T.MathUtils.clamp(
+            this.straight[l] + (this.bent[l] - this.straight[l]) * k,
+            -127,
+            127,
+          );
+        }
       }
       if (this.thenar[j] > 0.001 || this.relief[j]) {
         const tissue =
@@ -831,6 +885,7 @@ export class Fingers {
         a[i + 1] += b[i + 1] * tissue;
         a[i + 2] += b[i + 2] * tissue;
       }
+      if (!weight) continue;
       const length = 32767 * weight * (1 - bend);
       a[i] += length * v.x;
       a[i + 1] += length * v.y;
@@ -874,6 +929,8 @@ export class Fingers {
   private avoid = new Float32Array(5);
   private world = new T.Vector3();
   private up = new T.Vector3();
+  private neighbours?: readonly Pose[];
+  private axes: { x: number; z: number; c: number; s: number }[] = [];
   // Goal tiles are immutable. Measure each fingertip above the nearby
   // discards, then lift the distal joint as a unit instead of flattening
   // a finger on the top of another tile. This also handles rotated pieces.
@@ -881,23 +938,31 @@ export class Fingers {
     hand.updateMatrix();
     const a = this.position.array;
     this.avoid.fill(0);
-    const tiles = neighbors.map((q) => ({
-      ...q,
-      c: Math.cos(q.angle),
-      s: Math.sin(q.angle),
-    }));
+    // The motion owns an immutable snapshot. Cache sine and cosine
+    // for its lifetime, without retaining older discards.
+    if (this.neighbours !== neighbors) {
+      this.neighbours = neighbors;
+      this.axes = neighbors.map(({ x, z, angle }) => ({
+        x,
+        z,
+        c: Math.cos(angle),
+        s: Math.sin(angle),
+      }));
+    }
+    const tiles = this.axes;
     const vector = this.world,
       up = this.up.set(0, 1, 0);
     up.applyQuaternion(hand.quaternion.clone().invert()).divide(hand.scale);
     let max = 0;
-    for (let i = 0; i < this.finger.length; i++) {
+    for (let j = 0; j < this.mobile.length; j++) {
+      const i = this.mobile[j];
       const flex = this.weight[i];
       if (flex < 0.001) continue;
       vector
         .fromArray(a, i * 3)
         .multiplyScalar(1 / 32767)
         .applyMatrix4(hand.matrix);
-      if (vector.y > 0.62) continue;
+      if (vector.y >= 0.569) continue;
       const digit = this.finger[i];
       for (const tile of tiles) {
         const x = vector.x - tile.x,
@@ -905,6 +970,7 @@ export class Fingers {
         if (x * x + z * z > 1.38) continue;
         const u = Math.max(0, Math.abs(x * tile.c + z * tile.s) - 0.36);
         const v = Math.max(0, Math.abs(z * tile.c - x * tile.s) - 0.51);
+        if (u * u + v * v >= 0.364 ** 2) continue;
         const overlap =
           1 - T.MathUtils.smoothstep(Math.hypot(u, v), 0.092, 0.364);
         const lift =
@@ -915,7 +981,8 @@ export class Fingers {
     }
     if (max <= 0) return;
     up.multiplyScalar(32767);
-    for (let i = 0; i < this.finger.length; i++) {
+    for (let j = 0; j < this.mobile.length; j++) {
+      const i = this.mobile[j];
       const lift = this.avoid[this.finger[i]] * Math.sqrt(this.weight[i]);
       if (lift <= 0) continue;
       a[3 * i] += up.x * lift;
@@ -953,6 +1020,15 @@ export class Fingers {
         .fromArray(a, j * 3)
         .multiplyScalar(1 / 32767)
         .applyMatrix4(this.toPiece);
+      // This vertex can only improve the existing minimum when its
+      // nearest axial separation fits inside the current radius.
+      const limit = gap[d] + lip;
+      if (
+        Math.abs(point.x) > core.x + limit ||
+        Math.abs(point.y) > core.y + limit ||
+        Math.abs(point.z) > core.z + limit
+      )
+        continue;
       const dist = clearance(point, n);
       if (dist < gap[d]) {
         gap[d] = dist;
@@ -987,21 +1063,39 @@ export class Fingers {
           .normalize()
           .lerp(this.outward[d], 1 - blend)
           .normalize();
+        this.supportDepth[d] =
+          lip +
+          skinGap +
+          Math.abs(plane.x) * core.x +
+          Math.abs(plane.y) * core.y +
+          Math.abs(plane.z) * core.z;
       }
       this.push[d].multiplyScalar(
         -shift * support * T.MathUtils.smoothstep(support, 0.55, 0.97),
       );
+      this.displaced[d] = this.push[d].lengthSq() > 0 ? 1 : 0;
     }
     for (let h = 0; h < this.mobile.length; h++) {
       const j = this.mobile[h];
       const d = this.finger[j],
         i = 3 * j;
-      const push = this.push[d];
+      const loaded = this.load[d] > 0 && this.weight[j] > 0.58;
+      const moved = this.displaced[d];
       point
         .fromArray(a, i)
         .multiplyScalar(1 / 32767)
         .applyMatrix4(this.toPiece);
-      if (this.load[d] > 0 && this.weight[j] > 0.58) {
+      // Outside the contact box a vertex with neither pressure nor
+      // support already has the right quantised coordinates.
+      if (
+        !moved &&
+        !loaded &&
+        (Math.abs(point.x) >= 0.43 ||
+          Math.abs(point.y) >= 0.58 ||
+          Math.abs(point.z) >= 0.25)
+      )
+        continue;
+      if (loaded) {
         const delta = this.tangent.subVectors(point, this.anchor[d]);
         const radius2 = delta.lengthSq();
         if (radius2 < 0.095) {
@@ -1015,23 +1109,17 @@ export class Fingers {
           this.pressed[j] *= 1 + 15 * load;
         }
       }
-      if (push.lengthSq() > 0) point.addScaledVector(push, this.weight[j]);
+      if (moved) point.addScaledVector(this.push[d], this.weight[j]);
       // A fingertip is a connected patch. Projecting its vertices
       // independently onto two sides of a bevel leaves the triangle
       // between them cutting through the corner. Share one tangent
       // plane near the centre of pressure, relaxing at the pad rim.
-      if (this.load[d] > 0 && this.weight[j] > 0.58) {
+      if (loaded) {
         const delta = this.tangent.subVectors(point, this.anchor[d]);
         const radius2 = delta.lengthSq();
         if (radius2 < 0.091) {
           const normal = this.supportPlane[d];
-          const depth =
-            lip +
-            skinGap +
-            Math.abs(normal.x) * core.x +
-            Math.abs(normal.y) * core.y +
-            Math.abs(normal.z) * core.z -
-            point.dot(normal);
+          const depth = this.supportDepth[d] - point.dot(normal);
           if (depth > 0) {
             const rim = 1 - T.MathUtils.smoothstep(radius2, 0.033, 0.091);
             point.addScaledVector(

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { TableScene, type TablePosition } from "../TableScene";
 import { Icon } from "../components/Icon";
+import { SoundButton } from "../components/Sound";
 import positions from "./positions.json";
 import { views } from "../views";
 import { Practice } from "./practice";
@@ -176,6 +177,7 @@ export default function TablePreview() {
           ))}
         </div>
         <div className="preview-actions">
+          <SoundButton />
           <button
             disabled={!ready}
             onClick={() => {

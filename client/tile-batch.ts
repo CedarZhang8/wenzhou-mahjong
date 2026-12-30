@@ -202,8 +202,12 @@ void main(){
   // Seat-space gradients are independent of pixel size and viewing angle.
   // Opposite walls of the same groove catch the window and felt differently.
   vec2 stepXY=vec2(.0087,.0064);
-  if(p.z>.228 && tile.x>=0.){
-    vec2 cell=vec2(mod(tile.x,8.),3.-floor(tile.x/8.));
+  // Perspective interpolation can turn a constant 24 into 23.999998.
+  // Restore the discrete face index before mod/floor, or fragments at
+  // each row boundary (9m, 8p, 7s) sample the wrong row of the atlas.
+  float faceIndex=floor(tile.x+.5);
+  if(p.z>.228 && faceIndex>=0.){
+    vec2 cell=vec2(mod(faceIndex,8.),3.-floor(faceIndex/8.));
     float drift=(offset-.5)*.034;
     vec2 die=mat2(1.,drift,-drift,1.)*(uv-.5);
     vec2 faceUV=clamp(die*(1.084+.025*taper)+.5+(vec2(seed,glaze)-.5)*.014,.01,.99);
@@ -233,12 +237,12 @@ void main(){
   col*=.988+.024*dust;
   // A tilted foot exposes the felt on one side. Draw the reflected
   // green light over a shorter distance on that side of the bevel.
-  float reach=.112+.19*offset+.169*stain+.078*(batch-.51)*radial.x;
+  float reach=.084+.228*offset+.169*stain+.104*(batch-.51)*radial.x;
   float base=1.-smoothstep(.005,reach,w.y);
   vec3 diffuse=col*illumination(w,n,ao,shadow);
   // Light reflected by the felt darkens the ivory toe and tints the
   // translucent lower band. Keep it legible against the contact shadow.
-  diffuse=mix(diffuse,diffuse*vec3(.67,.77,.68)*(.861+.336*batch),base);
+  diffuse=mix(diffuse,diffuse*vec3(.61,.745,.634)*(.812+.414*batch),base);
   diffuse+=green*vec3(.004,.011,.008)*(.84+.15*n.y)*(.35+.65*smoothstep(0.,.052,w.y));
   float seam=stacked*(1.-smoothstep(.482,.587,w.y));
   diffuse*=1.-.46*seam;
@@ -259,8 +263,14 @@ void main(){
   }
   float scuffBand = crown * smoothstep(.18,.87,amber+.2*scratch);
   spec*=(1.-.71*buff*rim)*(1.+.63*burnish-.51*glaze*crown)*(1.-.68*join);
-  spec*=1.-.62*scuffBand;
-  diffuse*=1.-.19*handling*rim-.079*glaze*crown+.029*burnish;
+  spec*=1.-.74*scuffBand;
+  // A thumb-sized patch scatters the window on the upper bevel. The
+  // underside stays in ambient light, even when the tile is turned.
+  float rail=crown*smoothstep(.42,.99,n.y);
+  float dull=smoothstep(.25,.88,amber+.24*scratch+.081*radial.x);
+  spec*=1.-.39*rail*dull;
+  diffuse*=1.-.19*handling*rim-.079*glaze*crown+.029*burnish
+           +rail*(.139*(polish-.48)-.14*dull);
   vec3 total=diffuse+spec*(1.+.44*recess);
   total+=max(.0,tile.y)*vec3(.046,.032,.011);
   gl_FragColor=photograph(total,w);

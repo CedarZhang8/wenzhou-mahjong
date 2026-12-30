@@ -153,7 +153,9 @@ export function foot(tilt: number) {
 // Reserve a short lift before crossing the seam. The lower edge clears
 // the rack at 0.443 units of travel, before the next slot at 0.555.
 // A fast swipe can reach full travel in a single event.
-const carryDistance = 1.56;
+// At either end of the rack perspective pushes a rising tile outwards.
+// Give it just under two slots to catch a swipe back towards the centre.
+const carryDistance = 1.86;
 const clearAt = 0.443 / carryDistance;
 const liftEnd = 0.484 / carryDistance;
 export function pickupProgress(dx: number, dz: number, lateral: number) {
@@ -266,9 +268,9 @@ export function carry(
   // outside pieces sideways as the face rises towards the eye.
   if (pickup < 1) {
     const travel = clamp((pickup - clearAt) / (1 - clearAt), 0, 1);
-    // Recover the small lateral delay over the next slot, rather than
-    // jumping to match the pointer the moment the edges separate.
-    out.x = lerp(anchor.x, out.x, (1.17 * travel) / (0.17 + travel));
+    // The shallower initial slope spreads parallax correction across
+    // the stroke. Reach the pointer exactly as pickup completes.
+    out.x = lerp(anchor.x, out.x, (1.27 * travel) / (0.27 + travel));
   }
   return tilt;
 }
@@ -341,6 +343,16 @@ export function place(
     0.024 * Math.sin(Math.PI * smoothstep(t, 0.91 + delay, 1));
 }
 
+// A short acceleration and braking phase with a uniform middle.
+// Keep the same total duration without a large peak at mid-stroke.
+function returnStroke(t: number, begin: number, end: number) {
+  const u = clamp((t - begin) / (end - begin), 0, 1);
+  const ramp = 0.19;
+  const d = Math.min(u, 1 - u);
+  const s = (d < ramp ? (d * d) / (2 * ramp) : d - ramp / 2) / (1 - ramp);
+  return u <= 0.5 ? s : 1 - s;
+}
+
 export function recover(
   path: ReturnPath,
   position: Vector3,
@@ -371,17 +383,24 @@ export function recover(
   }
   const out = smoothstep(Math.abs(from.z - NEAR_RACK), 0.35, 2.2);
   const up = 0.2 * out;
-  const travel = smoothstep(t, up * 0.6, 0.77);
+  // A rotated corner at the edge of the field can be almost touching
+  // the wall. Wait for clearance there. In the middle of the felt,
+  // start travelling as the tile rises.
+  const edge = Math.max(Math.abs(from.x), Math.abs(from.z));
+  const hold = smoothstep(edge, 3.25, 5.63) * (1 - smoothstep(from.y, 1, 1.72));
+  const stroke = returnStroke(t, out * (0.014 + 0.218 * hold), 0.746);
+  // The same world velocity near the hand covers more of the screen.
+  const travel = stroke + 0.217 * out * stroke * (1 - stroke);
   position.lerpVectors(from, to, travel);
-  rotation.slerpQuaternions(path.rotation, rest, smoothstep(t, 0.045, 0.79));
+  rotation.slerpQuaternions(path.rotation, rest, returnStroke(t, 0.018, 0.747));
   if (span > 0.06) {
-    const crest = Math.max(from.y, to.y, 1.86);
+    const crest = Math.max(from.y, to.y, 1.86, supportRadius(rotation) + 1.235);
     const high = lerp(
       from.y,
       crest,
       smoothstep(t, 0, Math.max(0.08, up + 0.1)),
     );
-    const settle = smoothstep(t, 0.27 + 0.4 * out, 1);
+    const settle = smoothstep(t, 0.27 + 0.445 * out, 1);
     const clearance = lerp(high, to.y, settle);
     position.y = lerp(position.y, clearance, smoothstep(span, 0.06, 1.2));
   }
