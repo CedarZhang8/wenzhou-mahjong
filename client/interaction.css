@@ -117,6 +117,8 @@ button.sound-toggle[aria-label="开启音效"] {
    never resize the 3D viewport. Only the available play choices wrap. */
 .bottom-bar.choosing {
   grid-template-columns: minmax(0, 1fr) auto;
+  min-height: var(--foot);
+  height: auto;
   gap: 10px;
 }
 .bottom-bar.choosing .me {
@@ -156,10 +158,8 @@ button.sound-toggle[aria-label="开启音效"] {
 .claim-choices {
   min-width: 0;
   flex-wrap: wrap;
-  /* A rare combination of multiple kong options on a small display. */
-  max-height: min(36dvh, 160px);
-  overflow-y: auto;
-  align-content: safe center;
+  /* A white dragon substituting for the wild face can give nine
+     different printed combinations. All rows remain clickable. */
   padding: 2px;
 }
 .claim-fixed,
@@ -194,6 +194,11 @@ button.sound-toggle[aria-label="开启音效"] {
   width: 30px;
   height: 40px;
   border-radius: 4px;
+}
+.claim-bar img[alt="白板"],
+.drag-label img[src$="/Haku.svg"] {
+  outline: 1px solid #586f70;
+  outline-offset: -4px;
 }
 .turn-prompt {
   color: var(--gold);
@@ -382,9 +387,6 @@ button.sound-toggle[aria-label="开启音效"] {
     background: #092823;
     border: 1px solid var(--line);
     border-radius: 10px;
-  }
-  .bottom-bar.responding:has(.dense) {
-    height: 100px;
   }
   .topbar .match-status > span:first-child {
     display: none;

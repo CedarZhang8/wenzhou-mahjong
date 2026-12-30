@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TableScene, type SceneCommand } from "./TableScene";
 import type { Showdown } from "./showdown";
 import type { Snapshot } from "../shared/protocol";
@@ -7,6 +7,7 @@ export default function TableView({
   reveal,
   replay,
   active,
+  pendingAction,
   send,
   selected,
   onSelect,
@@ -19,6 +20,7 @@ export default function TableView({
   reveal: Showdown | null;
   replay: number;
   active: boolean;
+  pendingAction: boolean;
   send: SceneCommand;
   selected: string | null;
   onSelect: (id: string | null) => void;
@@ -34,7 +36,7 @@ export default function TableView({
   const [error, setError] = useState("");
   sendRef.current = send;
   selectRef.current = onSelect;
-  useEffect(() => {
+  useLayoutEffect(() => {
     try {
       scene.current = new TableScene(
         ref.current!,
@@ -47,12 +49,14 @@ export default function TableView({
     return () => scene.current?.dispose();
   }, []);
   useEffect(() => scene.current?.setEconomy(economy), [economy]);
-  useEffect(() => scene.current?.setActive(active), [active]);
-  useEffect(() => {
+  useLayoutEffect(() => scene.current?.setActive(active), [active]);
+  useLayoutEffect(() => {
     scene.current?.update(
-      snapshot && reveal ? { ...snapshot, reveal, replay } : snapshot,
+      snapshot && (reveal || pendingAction)
+        ? { ...snapshot, ...(reveal ? { reveal, replay } : {}), pendingAction }
+        : snapshot,
     );
-  }, [snapshot, reveal, replay]);
+  }, [snapshot, reveal, replay, pendingAction]);
   useEffect(() => scene.current?.setSelection(selected), [selected]);
   useEffect(
     () => scene.current?.setView(pitch, zoom, yaw, true),

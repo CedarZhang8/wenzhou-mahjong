@@ -109,8 +109,9 @@ export default function App() {
         playCue("rack");
         playCue("tap", 0, 122);
       } else if (s?.phase === "playing") playCue("tap");
+      lastPriority.current = priority;
     }
-    lastPriority.current = priority;
+    if (!priority) lastPriority.current = null;
   }, [priority, responding, room.status, s?.paused]);
   const [receipt, setReceipt] = useState<{ key: string; label: string } | null>(
     null,
@@ -391,6 +392,7 @@ export default function App() {
                 reveal={reveal}
                 replay={replay}
                 active={canAct && s.phase === "playing"}
+                pendingAction={room.busy}
                 send={room.send}
                 selected={selected}
                 onSelect={setSelected}
@@ -410,11 +412,15 @@ export default function App() {
                 <Icon name="view" size={21} />
               </button>
             )}
-            {minimal && mine && (
-              <div role="status" className="immersive-turn">
-                轮到你出牌
-              </div>
-            )}
+            {minimal &&
+              (mine ||
+                (decision &&
+                  receipt?.key === decision &&
+                  s.game?.response?.answered)) && (
+                <div role="status" className="immersive-turn">
+                  {title}
+                </div>
+              )}
             {!reveal && (
               <>
                 <div className="opponents">
@@ -713,9 +719,10 @@ export default function App() {
           </button>
         </section>
       )}
-      {tray && s && !responding && (
+      {s?.phase === "playing" && (
         <HandTray
           key={s.roundId}
+          visible={tray && !responding && !audit && !invite && !minimal}
           s={s}
           enabled={canAct && !room.busy}
           selected={selected}

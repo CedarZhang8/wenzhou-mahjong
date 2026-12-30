@@ -47,7 +47,17 @@ export function ClaimBar({
       >
         <strong>{actionNames[o.type]}</strong>
         {(same ? o.kinds.slice(0, 1) : o.kinds).map((k, i) => (
-          <img key={i} src={tileAsset(k)} alt={tileName(k)} draggable={false} />
+          <img
+            key={i}
+            src={tileAsset(k)}
+            alt={tileName(k)}
+            draggable={false}
+            title={
+              k === "z7" && g.wild && g.wild !== "z7"
+                ? "白板代" + tileName(g.wild)
+                : tileName(k)
+            }
+          />
         ))}
         {same && <small>×{o.kinds.length}</small>}
       </button>

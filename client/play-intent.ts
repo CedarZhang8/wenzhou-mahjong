@@ -7,10 +7,12 @@ export type TurnState = Pick<
   "phase" | "paused" | "turnId" | "myId"
 > & {
   turnIndex?: number;
+  pendingAction?: boolean;
   game?: { phase: string | null };
 };
 export function discardTurn(s: TurnState | null, pending: boolean) {
   return s?.phase === "playing" &&
+    !s.pendingAction &&
     !pending &&
     !s.paused &&
     s.turnId === s.myId &&

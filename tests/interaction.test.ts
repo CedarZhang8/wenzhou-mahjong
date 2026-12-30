@@ -30,6 +30,7 @@ test("a drag must start and end on the same eligible turn", () => {
   assert.equal(pickup, 27);
   for (const other of [
     { ...turn, paused: true },
+    { ...turn, pendingAction: true },
     { ...turn, turnId: "opponent" },
     { ...turn, game: { phase: "response" } },
     { ...turn, phase: "exhausted" as const },

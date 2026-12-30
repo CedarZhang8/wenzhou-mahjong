@@ -67,6 +67,7 @@ export type TablePosition = Pick<
   | "cut"
 > & {
   turnIndex?: number;
+  pendingAction?: boolean;
   reveal?: Showdown;
   replay?: number;
   players: Pick<Snapshot["players"][number], "id" | "seat" | "handCount">[];
@@ -535,6 +536,8 @@ export class TableScene {
         } else if (
           this.held.size &&
           (previous.paused !== snapshot.paused ||
+            previous.pendingAction !== snapshot.pendingAction ||
+            previous.turnIndex !== snapshot.turnIndex ||
             previous.turnId !== snapshot.turnId ||
             previous.game?.phase !== snapshot.game?.phase)
         )
@@ -651,6 +654,7 @@ export class TableScene {
           ...p,
           type: "public",
           owner: t.ownerId,
+          seat: snapshot.players.find((p) => p.id === t.ownerId)?.seat,
           angle: t.angle - (this.seat() * Math.PI) / 2,
           y: 0.24,
           flat: true,
@@ -1327,9 +1331,11 @@ export class TableScene {
         ? "松手打出"
         : eligible
           ? "松手收回"
-          : discardTurn(snapshot, false) !== null
-            ? "重新拿牌再打"
-            : "只能理牌";
+          : snapshot?.pendingAction
+            ? "等待确认"
+            : discardTurn(snapshot, false) !== null
+              ? "重新拿牌再打"
+              : "只能理牌";
     this.label.show(drag.pointer, kind, action, ready);
   }
   private sendDrag(drag: Drag, final: boolean) {
@@ -1354,7 +1360,6 @@ export class TableScene {
         if (inField(x, z, this.seat())) {
           const placement = { x, z, angle };
           this.drops.set(drag.id, placement);
-          playCue("drop");
           for (const other of this.drags.values())
             if (other !== drag) {
               other.turn = null;
@@ -1383,6 +1388,9 @@ export class TableScene {
               }
             },
           );
+          // A second event can arrive before React sees the new turn.
+          // The send guard rejects that intent synchronously.
+          if (this.drops.get(drag.id) === placement) playCue("drop");
         }
       }
     } else {

@@ -8,6 +8,7 @@ import { playCue } from "../sounds";
 
 export function HandTray({
   s,
+  visible,
   enabled,
   selected,
   select,
@@ -15,6 +16,7 @@ export function HandTray({
   send,
 }: {
   s: Snapshot;
+  visible: boolean;
   enabled: boolean;
   selected: string | null;
   select: (id: string) => void;
@@ -55,6 +57,7 @@ export function HandTray({
     );
   };
   useEffect(() => {
+    if (!visible) return;
     const key = (e: KeyboardEvent) => {
       if (
         e.isComposing ||
@@ -79,7 +82,8 @@ export function HandTray({
     const el = strip.current?.children.item(index);
     if (el instanceof HTMLElement)
       el.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [index, selected]);
+  }, [index, selected, visible]);
+  if (!visible) return null;
   return (
     <section className="hand-tray" aria-label="手牌操作">
       <div className="tray-title">

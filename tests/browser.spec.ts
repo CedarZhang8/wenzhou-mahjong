@@ -1833,6 +1833,15 @@ test("development scene: a held rack tile cannot turn into a discard, even acros
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await safe();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.testScene.update({ ...w.testState, turnIndex: 11, pendingAction: true });
+  });
+  await begin();
+  await expect(hint).toContainText("等待确认");
+  await set("me", 11);
+  await page.mouse.up();
+  await safe();
   const cdp = await page.context().newCDPSession(page);
   const first = { id: 1, ...to },
     second = { id: 2, ...project(box, 2.95, 1.35, 0.48) };
@@ -1869,7 +1878,12 @@ test("table actions: timed choices stay visible, keep chat drafts and survive sl
   page,
   hasTouch,
 }) => {
-  const positions = (await import("../client/preview/positions.json")).default;
+  const positions = JSON.parse(
+    (await import("node:fs")).readFileSync(
+      "client/preview/positions.json",
+      "utf8",
+    ),
+  ) as Snapshot[];
   const last = positions.at(-1)!;
   const s = {
     ...last,
@@ -1988,6 +2002,8 @@ test("table actions: timed choices stay visible, keep chat drafts and survive sl
   const choice = page.locator(`[data-tile-id="${tile.id}"]`);
   await choice.click();
   await tap("向右移动");
+  await tap("关闭手牌操作");
+  await tap("展开手牌操作");
   await page.keyboard.press("ArrowRight");
   await tap("向右移动");
   await expect.poll(() => changes.length).toBe(3);
@@ -2024,6 +2040,19 @@ test("table actions: timed choices stay visible, keep chat drafts and survive sl
     ["chow", "m6", "m7"],
     ["pass"],
   ] as const;
+  const mixed = [
+    ["win"],
+    ["pung", "m5", "m5"],
+    ["pung", "m5", "z7"],
+    ["pung", "z7", "z7"],
+    ["kong", "m5", "m5", "z7"],
+    ["kong", "m5", "z7", "z7"],
+    ["kong", "z7", "z7", "z7"],
+    ["chow", "m3", "m4"],
+    ["chow", "m4", "m6"],
+    ["chow", "m6", "m7"],
+    ["pass"],
+  ] as const;
   function offer(rob: boolean) {
     s.turnId = "p3";
     s.turnIndex++;
@@ -2051,37 +2080,33 @@ test("table actions: timed choices stay visible, keep chat drafts and survive sl
   await expect(page.getByLabel("邀请链接")).toHaveCount(0);
   await expect(button("邀请好友")).toBeDisabled();
   await expect(button("胡")).toBeEnabled();
-  for (const [width, height] of [
-    [1180, 820],
-    [1024, 768],
-    [1366, 768],
-    [844, 390],
-    [667, 375],
-  ]) {
+  async function checkChoices(count: number, width: number, height: number) {
     await page.setViewportSize({ width, height });
-    await expect
-      .poll(() =>
-        page.locator(".claim-bar button").evaluateAll((buttons) =>
-          buttons
-            .filter((b) => {
-              const r = b.getBoundingClientRect();
-              const hit = document.elementFromPoint(
-                r.x + r.width / 2,
-                r.y + r.height / 2,
-              );
-              return (
-                r.left < 0 ||
-                r.right > innerWidth + 0.5 ||
-                r.bottom > innerHeight + 0.5 ||
-                r.height < 42 ||
-                !b.contains(hit)
-              );
-            })
-            .map((b) => b.getAttribute("aria-label")),
-        ),
-      )
-      .toEqual([]);
-    await expect(page.locator(".claim-bar button")).toHaveCount(7);
+    await expect(page.locator(".claim-bar button")).toHaveCount(count);
+    await page.evaluate(async () => {
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+    });
+    const missed = await page
+      .locator(".claim-bar button")
+      .evaluateAll((buttons) =>
+        buttons
+          .filter((b) => {
+            const r = b.getBoundingClientRect();
+            const hit = document.elementFromPoint(
+              r.x + r.width / 2,
+              r.y + r.height / 2,
+            );
+            return (
+              r.left < 0 ||
+              r.right > innerWidth + 0.5 ||
+              r.bottom > innerHeight + 0.5 ||
+              r.height < 42 ||
+              !b.contains(hit)
+            );
+          })
+          .map((b) => b.getAttribute("aria-label")),
+      );
+    expect(missed, "every action must be tappable at " + width).toEqual([]);
     const fits = await page
       .locator(".claim-choices")
       .evaluate(
@@ -2092,10 +2117,18 @@ test("table actions: timed choices stay visible, keep chat drafts and survive sl
     expect(fits, "visible actions at " + width).toBe(true);
     if (width === 1180 || width === 844)
       await page.screenshot({
-        path: "artifacts/choices-" + width + ".png",
+        path: "artifacts/choices-" + count + "-" + width + ".png",
         scale: "css",
       });
   }
+  const screens = [
+    [1180, 820],
+    [1024, 768],
+    [1366, 768],
+    [844, 390],
+    [667, 375],
+  ] as const;
+  for (const [w, h] of screens) await checkChoices(7, w, h);
   await page.setViewportSize({ width: 1180, height: 820 });
   await expect
     .poll(async () => (await clips()).filter((c) => c.at === 0.39).length)
@@ -2123,6 +2156,37 @@ test("table actions: timed choices stay visible, keep chat drafts and survive sl
   ack(changes.shift()!.requestId);
   await expect(page.getByText("已选吃，等其他家")).toBeVisible();
   await expect(chat).toHaveValue("这句还没写完");
+  await tap("视角");
+  await tap("沉浸牌桌");
+  await expect(page.locator(".immersive-turn")).toContainText("已选吃");
+  const beforePause = (await clips()).length;
+  s.paused = true;
+  s.game!.wild = "m5";
+  offer(false);
+  s.game!.options = mixed.map(([type, ...kinds], i) => ({
+    type,
+    id: type + i,
+    kinds,
+    tileIds: [],
+  }));
+  send();
+  await expect(button("过")).toBeDisabled();
+  expect((await clips()).length).toBe(beforePause);
+  s.paused = false;
+  send();
+  await expect(button("过")).toBeEnabled();
+  await expect.poll(async () => (await clips()).length).toBe(beforePause + 2);
+  for (const [w, h] of screens) await checkChoices(11, w, h);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await tap("明杠 五万、白板、白板");
+  await expect.poll(() => changes.length).toBe(1);
+  expect(changes[0].optionId).toBe("kong5");
+  s.game!.options = [];
+  s.game!.response!.answered = true;
+  send();
+  ack(changes.shift()!.requestId);
+  await expect(page.locator(".immersive-turn")).toContainText("已选明杠");
+  await tap("显示操作栏");
   await tap("牌墙校验");
   await expect(page.getByRole("dialog")).toBeVisible();
   await tap("关闭校验");

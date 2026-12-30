@@ -29,6 +29,8 @@ let ctx: AudioContext | undefined;
 let master: GainNode | undefined;
 let samples: AudioBuffer | undefined;
 let loading: Promise<void> | undefined;
+let waking: Promise<void> | undefined;
+let retryAfter = 0;
 let request: AbortController | undefined;
 let variation = 0;
 let drops = 0;
@@ -52,8 +54,17 @@ export function unlockSound() {
       master.gain.value = volume / 100;
       master.connect(ctx.destination);
     }
-    if (ctx.state !== "running") void ctx.resume().catch(() => {});
-    if (!loading && !samples) {
+    if (ctx.state !== "running") {
+      const current = ctx;
+      const resumed = current
+        .resume()
+        .catch(() => {})
+        .finally(() => {
+          if (waking === resumed) waking = undefined;
+        });
+      waking = resumed;
+    }
+    if (!loading && !samples && performance.now() >= retryAfter) {
       const current = ctx;
       const controller = (request = new AbortController());
       loading = fetch(url, { signal: controller.signal })
@@ -66,7 +77,9 @@ export function unlockSound() {
           if (current === ctx) samples = data;
         })
         .catch(() => {
-          /* A missing bank never blocks a move. */
+          // A missing bank must not turn every pointer move into a retry.
+          if (!controller.signal.aborted)
+            retryAfter = performance.now() + 30000;
         })
         .finally(() => {
           if (controller === request) loading = undefined;
@@ -95,6 +108,7 @@ export function mountSound() {
     request?.abort();
     request = undefined;
     loading = undefined;
+    waking = undefined;
     if (ctx && ctx.state !== "closed") void ctx.close().catch(() => {});
     ctx = master = undefined;
   };
@@ -135,11 +149,16 @@ export function playCue(name: Cue, side = 0, delay = 0) {
     !master
   )
     return;
-  if (!samples) {
-    if (loading) {
+  const ready = !samples
+    ? loading
+    : ctx.state !== "running"
+      ? waking
+      : undefined;
+  if (!samples || ready) {
+    if (ready) {
       const now = performance.now(),
         id = generation;
-      void loading.then(() => {
+      void ready.then(() => {
         const elapsed = performance.now() - now;
         if (id === generation && samples && elapsed < 155 + delay)
           playCue(name, side, Math.max(0, delay - elapsed));
